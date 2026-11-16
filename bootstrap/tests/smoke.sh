@@ -28,13 +28,11 @@ assert_not_contains() {
   fi
 }
 
-/bin/bash -n \
-  "$BOOTSTRAP_ENTRY" \
-  "${REPO_DIR}"/bootstrap/lib/*.sh \
-  "${REPO_DIR}"/bootstrap/installers/*.sh \
-  "${REPO_DIR}"/bootstrap/custom/*.sh \
-  "${REPO_DIR}"/bootstrap/platforms/*.sh \
-  "${REPO_DIR}/bootstrap/workflow.sh"
+for script in "$BOOTSTRAP_ENTRY" "${REPO_DIR}"/bootstrap/lib/*.sh \
+  "${REPO_DIR}"/bootstrap/installers/*.sh "${REPO_DIR}"/bootstrap/custom/*.sh \
+  "${REPO_DIR}"/bootstrap/platforms/*.sh "${REPO_DIR}/bootstrap/workflow.sh"; do
+  /bin/bash -n "$script"
+done
 
 "$BOOTSTRAP_ENTRY" --list > "${TEST_TMP_DIR}/list.txt"
 assert_contains "${TEST_TMP_DIR}/list.txt" '^codex[[:space:]]+npm[[:space:]]+all'
@@ -59,6 +57,20 @@ assert_contains "${TEST_TMP_DIR}/macos-sshfs.txt" 'sshfs[[:space:]]+custom[[:spa
 BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only codex --skip node > "${TEST_TMP_DIR}/skip-node.txt"
 assert_not_contains "${TEST_TMP_DIR}/skip-node.txt" 'node[[:space:]]+(brew|custom)'
 
+for platform in macos ubuntu; do
+  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --only claude > "${TEST_TMP_DIR}/${platform}-claude.txt"
+  assert_contains "${TEST_TMP_DIR}/${platform}-claude.txt" 'claude[[:space:]]+custom[[:space:]]+official-native-installer'
+  assert_contains "${TEST_TMP_DIR}/${platform}-claude.txt" 'curl[[:space:]]+(brew|apt)'
+  assert_not_contains "${TEST_TMP_DIR}/${platform}-claude.txt" '(node|npm)[[:space:]]+(brew|custom|npm)'
+done
+
+for platform in macos ubuntu; do
+  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --only opencode,lark-cli > "${TEST_TMP_DIR}/${platform}-cli.txt"
+  assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'opencode[[:space:]]+custom[[:space:]]+@opencode/cli@latest'
+  assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'lark-cli[[:space:]]+custom[[:space:]]+npx-official-install'
+  assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'lark-skills[[:space:]]+custom'
+done
+
 if "$BOOTSTRAP_ENTRY" --dry-run --only not-a-managed-tool > /dev/null 2>&1; then
   fail "unknown tool selection was accepted"
 fi
@@ -74,25 +86,55 @@ cat > "${TEST_TMP_DIR}/node-index.json" <<'EOF'
 EOF
 
 BOOTSTRAP_SOURCE_ONLY=1 . "$BOOTSTRAP_ENTRY"
+# Prefix setup must not overwrite the user's registry setting.
+(
+  npm() { printf '%s\n' "$*" >> "${TEST_TMP_DIR}/npm-prefix.txt"; }
+  mkdir() { return 0; }
+  prepend_path_if_dir() { return 0; }
+  ensure_npm_user_prefix
+)
+assert_not_contains "${TEST_TMP_DIR}/npm-prefix.txt" 'config set registry'
+
+# An unsuccessful V2 migration must attempt to restore the exact V1 version.
+mkdir -p "${TEST_TMP_DIR}/npm-root/opencode-ai"
+printf '{}\n' > "${TEST_TMP_DIR}/npm-root/opencode-ai/package.json"
+(
+  npm() {
+    printf '%s\n' "$*" >> "${TEST_TMP_DIR}/opencode-npm.txt"
+    if [[ "$1" == root ]]; then printf '%s\n' "${TEST_TMP_DIR}/npm-root"; fi
+    return 0
+  }
+  node() { printf '1.2.3\n'; }
+  install_npm_global_package() {
+    printf '%s\n' "$1" >> "${TEST_TMP_DIR}/opencode-install.txt"
+    [[ "$1" == opencode-ai@1.2.3 ]]
+  }
+  if install_opencode_v2; then fail "failed migration reported success"; fi
+)
+assert_contains "${TEST_TMP_DIR}/opencode-npm.txt" '^cache add opencode-ai@1.2.3'
+assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^@opencode/cli@latest$'
+assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
+
 NODE_TARGET_MAJOR=""
 NODE_RELEASE_INDEX="file://${TEST_TMP_DIR}/node-index.json"
 resolve_node_target_major
 [[ "$NODE_TARGET_MAJOR" == 30 ]] || fail "latest Node.js major parser returned ${NODE_TARGET_MAJOR}"
 
+touch "${TEST_TMP_DIR}/tailscale.plist"
 plutil() {
   printf '9.8.7\n'
 }
 pkgutil() {
   fail "pkgutil fallback ran even though plutil succeeded"
 }
-[[ "$(installed_tailscale_macos_version)" == 9.8.7 ]] || fail "Tailscale plist version detection failed"
+[[ "$(installed_tailscale_macos_version "${TEST_TMP_DIR}/tailscale.plist")" == 9.8.7 ]] || fail "Tailscale plist version detection failed"
 plutil() {
   return 1
 }
 pkgutil() {
   printf 'package-id: com.tailscale.ipn.macsys\nversion: 8.7.6\n'
 }
-[[ "$(installed_tailscale_macos_version)" == 8.7.6 ]] || fail "Tailscale receipt version fallback failed"
+[[ "$(installed_tailscale_macos_version "${TEST_TMP_DIR}/tailscale.plist")" == 8.7.6 ]] || fail "Tailscale receipt version fallback failed"
 unset -f plutil pkgutil
 
 sudo() {

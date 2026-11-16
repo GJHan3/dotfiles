@@ -118,13 +118,13 @@ dependency:
   source build is installed under `~/.local`, and the resolved release is
   recorded under `~/.local/state/dotfiles-bootstrap/`
 - Ubuntu/Debian: installs the `sshfs` package; standalone Neovim, LazyGit, Yazi,
-  and StyLua release binaries are installed under `~/.local` to avoid unnecessary
-  writes to `/opt` and `/usr/local`
+  and StyLua release binaries are checked with `--version` before activation
+  under `~/.local` to avoid unnecessary writes to `/opt` and `/usr/local`
 
 After bootstrap, follow the highlighted terminal prompts from `bootstrap.sh`.
 Actionable follow-up items are printed with status prefixes such as `[NEXT]`,
 `[WARN]`, `[INFO]`, and `[DONE]`, and the command text itself is shown with ANSI
-emphasis in interactive terminals. If npm-based CLI tools such as `codex`,
+emphasis in interactive terminals. If CLI tools such as `codex`,
 `lark-cli`, `opencode`, or `claude` are still missing after bootstrap, the
 script now prints a `[WARN]` block so the missing command is obvious.
 
@@ -217,9 +217,22 @@ machine, not just this machine itself.
   interactive `zsh`. It auto-detects Homebrew/Linuxbrew and adds common
   user-level tool bins such as `~/.local/bin`, npm global bin, `pnpm`, `cargo`,
   `go`, and `bun`.
-- Claude Code runs directly from the npm package installed under `~/.npm-global`.
-- OpenCode runs directly from the current `opencode-ai` package installed under
-  `~/.npm-global`; it does not use a repo-managed wrapper.
+- Claude Code uses the [official native installer](https://code.claude.com/docs/en/setup)
+  on macOS and Linux, with its managed launcher at `~/.local/bin/claude`.
+  Run `./bootstrap.sh --only claude` to install or migrate from npm; run
+  `./bootstrap.sh --update --only claude` to refresh the latest native release.
+  Bootstrap removes an existing npm global Claude package only after the native
+  binary passes its version check. Native installs support automatic updates
+  and do not require Node.js or npm.
+- OpenCode V2 uses the official `@opencode/cli@latest` npm package under
+  `~/.npm-global`. Bootstrap caches the installed V1 package before removing it,
+  installs V2, and attempts to restore the exact previous version if V2 fails.
+  Existing configuration is kept; review the
+  [V2 migration guide](https://opencode.ai/docs/migrate-v1/) for plugin and API
+  changes before running `./bootstrap.sh --only opencode`.
+- Lark CLI uses `npx @larksuite/cli@latest install` with non-interactive stdin,
+  then verifies the global command. Its selected skills are also checked by the
+  bootstrap skills installer; application configuration and login remain manual.
 - Machine-specific overrides can go in `~/.config/zsh/local/*.zsh`.
 - Private environment variables can go in `~/.zsh.secrets`.
 - `bootstrap.sh` supports macOS and Ubuntu/Debian.
@@ -233,8 +246,7 @@ machine, not just this machine itself.
   installs `nodejs` from it. The package already provides `npm`; do not run
   `apt install npm` separately. If NodeSource setup fails, bootstrap warns and
   falls back to the distro `nodejs` package for the rest of the run.
-- `bootstrap.sh` sets the user npm registry to `https://registry.npmmirror.com`
-  when npm is still using the official default registry. Managed npm CLI updates
+- `bootstrap.sh` preserves the user npm registry setting. Managed npm CLI updates
   use `https://registry.npmjs.org` first so `@latest` resolves authoritatively,
   then fall back to the mirror if the official registry is unavailable or a
   package health check fails.

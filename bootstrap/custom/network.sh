@@ -25,7 +25,7 @@ ensure_tailscale_apt_repository() {
 }
 
 installed_tailscale_macos_version() {
-  local app_plist=/Applications/Tailscale.app/Contents/Info.plist installed_version
+  local app_plist=${1:-/Applications/Tailscale.app/Contents/Info.plist} installed_version
 
   installed_version=""
   if [[ -r "$app_plist" ]] && need_cmd plutil; then

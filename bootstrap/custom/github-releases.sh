@@ -20,6 +20,7 @@ install_neovim_ubuntu() {
   rm -rf "$install_dir" || return 1
   mkdir -p "${HOME}/.local/opt" "${HOME}/.local/bin" || return 1
   tar -C "${HOME}/.local/opt" -xzf "$tmp_archive" || return 1
+  "${install_dir}/bin/nvim" --version >/dev/null || return 1
   ln -sfn "${install_dir}/bin/nvim" "${HOME}/.local/bin/nvim" || return 1
 }
 
@@ -41,6 +42,7 @@ install_lazygit_ubuntu() {
   rm -rf "$tmp_dir" || return 1
   mkdir -p "$tmp_dir" || return 1
   tar -C "$tmp_dir" -xzf "$tmp_archive" lazygit || return 1
+  "$tmp_dir/lazygit" --version >/dev/null || return 1
   mkdir -p "${HOME}/.local/bin" || return 1
   install -m 0755 "$tmp_dir/lazygit" "${HOME}/.local/bin/lazygit" || return 1
 }
@@ -63,6 +65,8 @@ install_yazi_ubuntu() {
   mkdir -p "$tmp_dir" || return 1
   unzip -q "$tmp_archive" -d "$tmp_dir" || return 1
   mkdir -p "${HOME}/.local/bin" || return 1
+  "$tmp_dir"/yazi-*/yazi --version >/dev/null || return 1
+  "$tmp_dir"/yazi-*/ya --version >/dev/null || return 1
   install -m 0755 "$tmp_dir"/yazi-*/yazi "${HOME}/.local/bin/yazi" || return 1
   install -m 0755 "$tmp_dir"/yazi-*/ya "${HOME}/.local/bin/ya" || return 1
 }
@@ -85,5 +89,6 @@ install_stylua_ubuntu() {
   mkdir -p "$tmp_dir" || return 1
   unzip -q "$tmp_archive" -d "$tmp_dir" || return 1
   mkdir -p "${HOME}/.local/bin" || return 1
+  "$tmp_dir/stylua" --version >/dev/null || return 1
   install -m 0755 "$tmp_dir/stylua" "${HOME}/.local/bin/stylua" || return 1
 }

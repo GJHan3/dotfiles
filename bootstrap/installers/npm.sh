@@ -1,17 +1,12 @@
 #!/usr/bin/env bash
 
 ensure_npm_user_prefix() {
-  local npm_registry
   need_cmd npm || return 0
 
   mkdir -p "${HOME}/.npm-global" || return 1
   npm config set prefix "${HOME}/.npm-global" --location=user 2>/dev/null || true
   export NPM_CONFIG_PREFIX="${HOME}/.npm-global"
 
-  npm_registry="$(npm config get registry 2>/dev/null || true)"
-  if [[ -z "$npm_registry" || "$npm_registry" == undefined || "$npm_registry" == "$NPM_OFFICIAL_REGISTRY/" || "$npm_registry" == "$NPM_OFFICIAL_REGISTRY" ]]; then
-    npm config set registry "$NPM_MIRROR_REGISTRY" 2>/dev/null || true
-  fi
   prepend_path_if_dir "${HOME}/.npm-global/bin"
 }
 

@@ -39,9 +39,9 @@ poppler|apt|poppler-utils|pdftoppm|-v|ubuntu|Poppler utilities|
 
 npm|npm|npm@latest|npm|--version|all|npm|
 codex|npm|@openai/codex@latest|codex|--version|all|Codex CLI|
-opencode|npm|opencode-ai@latest|opencode|--version|all|OpenCode CLI|
-claude|npm|@anthropic-ai/claude-code@latest|claude|--version|all|Claude Code CLI|
-lark-cli|npm|@larksuite/cli@latest|lark-cli|--version|all|Lark CLI|
+opencode|custom|@opencode/cli@latest|opencode|--version|all|OpenCode CLI|
+claude|custom|official-native-installer|claude|--version|all|Claude Code CLI|
+lark-cli|custom|npx-official-install|lark-cli|--version|all|Lark CLI|
 whiteboard-cli|npm|@larksuite/whiteboard-cli@latest|whiteboard-cli|--help|all|Lark Whiteboard CLI|
 
 node|custom|nodesource-current|node|--version|ubuntu|Node.js latest current|

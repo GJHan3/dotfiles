@@ -108,14 +108,14 @@ print_post_install_notes() {
     print_command_hint "Optional:" "opencode auth login"
     printf '  Sign in with the model provider you want to use, then start a session.\n'
   else
-    print_missing_command_warning "OpenCode CLI" opencode "OpenCode terminal workflows are unavailable until it is installed." "npm i -g opencode-ai@latest"
+    print_missing_command_warning "OpenCode CLI" opencode "OpenCode terminal workflows are unavailable until it is installed." "./bootstrap.sh --only opencode"
   fi
   if command_runs claude --version; then
     print_status_header NEXT "Claude Code CLI"
     print_command_hint "Run:" claude
     printf '  Sign in with your Anthropic account when prompted, then start a session.\n'
   else
-    print_missing_command_warning "Claude Code CLI" claude "Claude Code is unavailable until it is installed." "npm i -g @anthropic-ai/claude-code@latest"
+    print_missing_command_warning "Claude Code CLI" claude "Claude Code is unavailable until it is installed." "./bootstrap.sh --only claude"
   fi
   if command_runs lark-cli --version; then
     print_status_header NEXT "Lark CLI"
@@ -123,7 +123,7 @@ print_post_install_notes() {
     print_command_hint "Optional:" "lark-cli auth login"
     printf '  Use the optional login if you want user-level access.\n'
   else
-    print_missing_command_warning "Lark CLI" lark-cli "Feishu/Lark command workflows are unavailable until it is installed." "npm i -g @larksuite/cli@latest"
+    print_missing_command_warning "Lark CLI" lark-cli "Feishu/Lark command workflows are unavailable until it is installed." "npx @larksuite/cli@latest install"
   fi
   if command_runs whiteboard-cli --help; then
     print_status_header NEXT "Lark Whiteboard CLI"

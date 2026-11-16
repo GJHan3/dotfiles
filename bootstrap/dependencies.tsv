@@ -2,8 +2,8 @@
 npm|node
 codex|node,npm
 opencode|node,npm
-claude|node,npm
-lark-cli|node,npm
+claude|curl
+lark-cli|node,npm,lark-skills
 whiteboard-cli|node,npm
 lark-skills|node,npm
 sshfs|glib,meson,ninja,pkgconf

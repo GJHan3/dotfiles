@@ -57,6 +57,10 @@ COLOR_COMMAND=""
 . "${BOOTSTRAP_DIR}/lib/manifest.sh"
 # shellcheck source=bootstrap/installers/npm.sh
 . "${BOOTSTRAP_DIR}/installers/npm.sh"
+# shellcheck source=bootstrap/custom/cli.sh
+. "${BOOTSTRAP_DIR}/custom/cli.sh"
+# shellcheck source=bootstrap/custom/claude.sh
+. "${BOOTSTRAP_DIR}/custom/claude.sh"
 # shellcheck source=bootstrap/custom/node.sh
 . "${BOOTSTRAP_DIR}/custom/node.sh"
 # shellcheck source=bootstrap/custom/github-releases.sh
@@ -116,7 +120,17 @@ main() {
     run_optional_step "Meslo font" install_meslo_fonts "${HOME}/.local/share/fonts"
   fi
 
+  if tool_selected claude; then
+    run_optional_step "Claude Code" install_claude_native
+  fi
+
   install_manifest_npm_tools
+  if tool_selected opencode; then
+    run_optional_step "OpenCode V2" install_opencode_v2
+  fi
+  if tool_selected lark-cli; then
+    run_optional_step "Lark CLI" install_lark_cli
+  fi
   install_lark_skills
 
   if [[ $UPDATE_ONLY -eq 0 ]]; then
