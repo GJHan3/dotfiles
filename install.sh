@@ -32,9 +32,6 @@ link_managed "$DOTFILES_DIR/zsh/.p10k.zsh" "$HOME/.p10k.zsh"
 link_managed "$DOTFILES_DIR/config/wezterm/wezterm.lua" "$HOME/.wezterm.lua"
 link_managed "$DOTFILES_DIR/config/zsh/path.zsh" "$HOME/.config/zsh/path.zsh"
 link_managed "$DOTFILES_DIR/bin/clipimg" "$HOME/bin/clipimg"
-if [[ -L "$HOME/bin/opencode" ]] && [[ "$(readlink "$HOME/bin/opencode")" == "$DOTFILES_DIR/bin/opencode" ]]; then
-  rm -f "$HOME/bin/opencode"
-fi
 link_managed "$DOTFILES_DIR/tmux/.tmux.conf" "$HOME/.tmux.conf"
 link_managed "$DOTFILES_DIR/tmux" "$HOME/.config/tmux"
 link_managed "$DOTFILES_DIR/config/git" "$HOME/.config/git"
