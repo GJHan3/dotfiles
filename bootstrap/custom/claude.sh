@@ -3,7 +3,12 @@
 install_claude_native() {
   local launcher="${HOME}/.local/bin/claude" installer npm_root
 
-  if [[ $FORCE_INSTALL -eq 1 ]] || ! "$launcher" --version >/dev/null 2>&1; then
+  if "$launcher" --version >/dev/null 2>&1; then
+    # A healthy native build updates itself and skips the download when current.
+    if [[ $UPDATE_ONLY -eq 1 ]]; then
+      "$launcher" install latest || return 1
+    fi
+  else
     installer="$(mktemp "${TMPDIR:-/tmp}/dotfiles-claude-install.XXXXXX")" || return 1
     if ! curl -fsSL https://claude.ai/install.sh -o "$installer"; then
       rm -f "$installer"

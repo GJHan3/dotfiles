@@ -37,22 +37,16 @@ For a fresh macOS or Ubuntu machine, run:
 `install.sh` never deletes existing files: anything real at a managed path is moved
 to `~/.local/state/dotfiles-backup/<timestamp>/` before the link is created.
 
-By default, `bootstrap.sh` skips tools that are already installed. Use `--force`
-to reinstall or refresh managed tools:
-
-```sh
-~/dotfiles/bootstrap.sh --force
-```
-
-To refresh managed tools without relinking dotfiles or touching user config
-steps, run:
+By default, `bootstrap.sh` installs missing tools and skips the ones already
+installed without checking for newer versions. To update managed tools, run:
 
 ```sh
 ~/dotfiles/bootstrap.sh --update
 ```
 
-This update mode reuses the normal tool install flow with refresh behavior, then
-exits before `install.sh` can replace any existing `~/.config` data.
+Update mode also installs missing tools, and does not download healthy tools again
+when they are already at the latest version. It leaves dotfile links, Git identity,
+and the default shell alone; run `./install.sh` separately to relink.
 On macOS, it upgrades outdated managed Homebrew formulae instead of asking
 Homebrew to reinstall formulae that are already current. Node.js is also upgraded
 when its unversioned Homebrew formula is outdated, because npm-based tools depend
@@ -60,6 +54,12 @@ on a supported runtime. npm CLIs are installed from the official registry first,
 verified from `~/.npm-global/bin`, and then exposed ahead of older global installs.
 For npm 12+, lifecycle scripts are permitted only for the exact manifest package
 being installed; bootstrap does not enable arbitrary global install scripts.
+
+Homebrew and apt packages are installed as one batch, falling back to one-by-one
+installs only when the batch fails. npm CLIs, GitHub releases, and SSHFS compare the
+installed version with the latest one first. Each run ends with a `Time spent`
+summary per phase, which shows where a slow install is waiting. If downloads are
+slow, run `proxy_on` in the same shell before bootstrap.
 
 The bootstrap entry point also supports inspecting and narrowing the manifest:
 
@@ -72,7 +72,7 @@ BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
 ```
 
 `--only` accepts manifest names, automatically includes Node.js and npm for an
-npm CLI, and implies `--update --force`. `--skip` always wins over an implicit
+npm CLI, and implies `--update`. `--skip` always wins over an implicit
 dependency. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
 other platform's plan can be checked without changing the host system.
 

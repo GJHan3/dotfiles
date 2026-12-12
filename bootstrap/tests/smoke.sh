@@ -74,6 +74,9 @@ done
 if "$BOOTSTRAP_ENTRY" --dry-run --only not-a-managed-tool > /dev/null 2>&1; then
   fail "unknown tool selection was accepted"
 fi
+if "$BOOTSTRAP_ENTRY" --dry-run --force > /dev/null 2>&1; then
+  fail "removed --force option was accepted"
+fi
 if BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --only git > /dev/null 2>&1; then
   fail "OS override was accepted outside dry-run mode"
 fi
@@ -114,6 +117,47 @@ printf '{}\n' > "${TEST_TMP_DIR}/npm-root/opencode-ai/package.json"
 assert_contains "${TEST_TMP_DIR}/opencode-npm.txt" '^cache add opencode-ai@1.2.3'
 assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^@opencode/cli@latest$'
 assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
+
+# A healthy npm CLI at the registry version is skipped; an older one is not.
+(
+  HOME="${TEST_TMP_DIR}/npm-home"
+  mkdir -p "${HOME}/.npm-global/bin" "${HOME}/.npm-global/lib/node_modules/@scope/cli"
+  printf '{"version":"1.2.3"}\n' > "${HOME}/.npm-global/lib/node_modules/@scope/cli/package.json"
+  printf '#!/bin/sh\nexit 0\n' > "${HOME}/.npm-global/bin/scoped"
+  chmod +x "${HOME}/.npm-global/bin/scoped"
+  ensure_npm_user_prefix() { return 0; }
+  refresh_command_paths() { return 0; }
+  check_node_runtime() { return 0; }
+  node() { printf '1.2.3\n'; }
+  npm() { printf '%s\n' "$REGISTRY_VERSION"; }
+  run_npm_global_install() { printf '%s\n' "$REGISTRY_VERSION" >> "${TEST_TMP_DIR}/npm-installs.txt"; }
+  REGISTRY_VERSION=1.2.3
+  install_npm_global_package @scope/cli@latest Scoped scoped --version > /dev/null
+  REGISTRY_VERSION=1.2.4
+  install_npm_global_package @scope/cli@latest Scoped scoped --version > /dev/null
+)
+[[ "$(cat "${TEST_TMP_DIR}/npm-installs.txt")" == 1.2.4 ]] || fail "npm current-version check is wrong"
+
+# Release binaries are compared by exact version, not by prefix.
+(
+  HOME="${TEST_TMP_DIR}/release-home"
+  mkdir -p "${HOME}/.local/bin"
+  printf '#!/bin/sh\necho "NVIM v0.13.0"\n' > "${HOME}/.local/bin/nvim"
+  chmod +x "${HOME}/.local/bin/nvim"
+  release_is_current nvim 0.13.0 || fail "current release was not recognized"
+  if release_is_current nvim 0.13; then fail "version prefix was treated as current"; fi
+  if release_is_current nvim ""; then fail "empty version was treated as current"; fi
+)
+
+# A failed Homebrew batch is retried per formula and reports only the broken one.
+(
+  fake_brew() { shift; case " $* " in *" broken "*) return 1 ;; esac; }
+  BREW_BIN=fake_brew
+  run_brew_batch install good broken > /dev/null
+  [[ $INSTALL_FAILURE_COUNT -eq 1 && "${INSTALL_FAILURE_MESSAGES[0]}" == broken:* ]] || fail "Homebrew batch fallback is wrong"
+)
+line_list_contains $'node\npkgconf' node || fail "installed formula was not matched"
+if line_list_contains $'node@20\npkgconf' node; then fail "partial formula name was matched"; fi
 
 # install.sh must move real files aside instead of deleting them.
 if command -v zsh > /dev/null 2>&1; then

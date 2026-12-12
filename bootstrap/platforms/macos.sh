@@ -8,15 +8,37 @@ install_homebrew() {
   /bin/bash -c "$installer"
 }
 
+line_list_contains() {
+  case $'\n'"$1"$'\n' in
+    *$'\n'"$2"$'\n'*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# Let Homebrew resolve and download everything together, then retry one by one
+# only when the batch fails so each broken formula is reported by name.
+run_brew_batch() {
+  local action=$1 formula
+  shift
+  (( $# > 0 )) || return 0
+  "$BREW_BIN" "$action" "$@" && return 0
+  for formula in "$@"; do
+    if ! "$BREW_BIN" "$action" "$formula"; then
+      print_warning "Homebrew formula ${action} failed" "Continuing after ${formula} failed."
+      record_install_failure "$formula" "Homebrew ${action} failed"
+    fi
+  done
+}
+
 collect_brew_manifest_row() {
   local name=$1 kind=$2 package=$3 command=$4 health=$5 platform=$6 label=$7 fallback=$8
   [[ "$kind" == brew ]] || return 0
   tool_selected "$name" || return 0
   platform_matches "$platform" || return 0
 
-  if ! "$BREW_BIN" list --formula "$package" >/dev/null 2>&1; then
+  if ! line_list_contains "$BREW_INSTALLED" "$package"; then
     BREW_FORMULAE+=("$package")
-  elif [[ $FORCE_INSTALL -eq 1 || "$name" == node ]] && [[ -n "$("$BREW_BIN" outdated --formula --quiet "$package" 2>/dev/null)" ]]; then
+  elif [[ $UPDATE_ONLY -eq 1 || "$name" == node ]] && line_list_contains "$BREW_OUTDATED" "$package"; then
     BREW_UPGRADES+=("$package")
   fi
 }
@@ -24,6 +46,10 @@ collect_brew_manifest_row() {
 install_im_select_macos() {
   local brew_bin=$1
   tool_selected im-select || return 0
+  if "$brew_bin" list --formula im-select >/dev/null 2>&1; then
+    [[ $UPDATE_ONLY -eq 1 ]] || return 0
+    [[ -n "$("$brew_bin" outdated --formula --quiet im-select 2>/dev/null)" ]] || return 0
+  fi
   "$brew_bin" tap daipeihust/tap || return 1
   if "$brew_bin" help trust >/dev/null 2>&1; then
     # Homebrew 5+ requires explicit trust for third-party tap content. Limit
@@ -32,20 +58,15 @@ install_im_select_macos() {
   fi
   if ! "$brew_bin" list --formula im-select >/dev/null 2>&1; then
     "$brew_bin" install im-select || return 1
-  elif [[ $FORCE_INSTALL -eq 1 ]]; then
-    if [[ -n "$("$brew_bin" outdated --formula --quiet im-select 2>/dev/null)" ]]; then
-      "$brew_bin" upgrade im-select || return 1
-    else
-      "$brew_bin" reinstall im-select || return 1
-    fi
+  else
+    "$brew_bin" upgrade im-select || return 1
   fi
   refresh_command_paths || return 1
 }
 
 install_packages_macos() {
-  local formula
   local -a BREW_FORMULAE=() BREW_UPGRADES=()
-  local BREW_BIN
+  local BREW_BIN BREW_INSTALLED BREW_OUTDATED
   if ! install_homebrew; then
     print_warning "Homebrew install failed" "Managed macOS packages could not be installed."
     record_install_failure homebrew "installation failed"
@@ -60,29 +81,19 @@ install_packages_macos() {
     BREW_BIN="$(command -v brew)"
   fi
 
-  if [[ $FORCE_INSTALL -eq 1 ]]; then
+  if [[ $UPDATE_ONLY -eq 1 ]]; then
     if ! "$BREW_BIN" update; then
       print_warning "Homebrew update failed" "Continuing with the existing package metadata."
       record_install_failure homebrew "package metadata update failed; latest versions cannot be guaranteed"
     fi
   fi
+  # Query Homebrew once instead of starting it for every manifest row.
+  BREW_INSTALLED="$("$BREW_BIN" list --formula -1 2>/dev/null || true)"
+  BREW_OUTDATED="$("$BREW_BIN" outdated --formula --quiet 2>/dev/null || true)"
   for_each_manifest_tool collect_brew_manifest_row
-  if (( ${#BREW_FORMULAE[@]} > 0 )); then
-    for formula in "${BREW_FORMULAE[@]}"; do
-      if ! "$BREW_BIN" install "$formula"; then
-        print_warning "Homebrew formula install failed" "Continuing after ${formula} failed."
-        record_install_failure "$formula" "Homebrew install failed"
-      fi
-    done
-  fi
-  if (( ${#BREW_UPGRADES[@]} > 0 )); then
-    for formula in "${BREW_UPGRADES[@]}"; do
-      if ! "$BREW_BIN" upgrade "$formula"; then
-        print_warning "Homebrew formula upgrade failed" "Continuing after ${formula} failed."
-        record_install_failure "$formula" "Homebrew upgrade failed"
-      fi
-    done
-  fi
+  # Bash 3.2 treats expanding an empty array as unset under set -u.
+  (( ${#BREW_FORMULAE[@]} == 0 )) || run_brew_batch install "${BREW_FORMULAE[@]}"
+  (( ${#BREW_UPGRADES[@]} == 0 )) || run_brew_batch upgrade "${BREW_UPGRADES[@]}"
   refresh_command_paths
   run_optional_step im-select install_im_select_macos "$BREW_BIN"
   run_optional_step SSHFS install_sshfs_macos "$BREW_BIN"

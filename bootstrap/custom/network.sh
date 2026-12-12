@@ -3,7 +3,7 @@
 ensure_tailscale_apt_repository() {
   local distro_id distro_codename
   tool_selected tailscale || return 1
-  if [[ $FORCE_INSTALL -eq 0 ]] && [[ -f "$TAILSCALE_SOURCE_FILE" ]] && [[ -f "$TAILSCALE_KEYRING" ]]; then
+  if [[ $UPDATE_ONLY -eq 0 ]] && [[ -f "$TAILSCALE_SOURCE_FILE" ]] && [[ -f "$TAILSCALE_KEYRING" ]]; then
     return 0
   fi
   if [[ ! -r /etc/os-release ]]; then
@@ -41,6 +41,9 @@ installed_tailscale_macos_version() {
 install_tailscale_macos() {
   local pkg_href pkg_url pkg_name latest_version installed_version tmp_pkg
   tool_selected tailscale || return 0
+  if [[ $UPDATE_ONLY -eq 0 ]] && installed_tailscale_macos_version >/dev/null; then
+    return 0
+  fi
   pkg_href="$(curl -fsSL "${TAILSCALE_STABLE_URL}/" | sed -n 's/.*href="\([^"]*Tailscale-[^"]*-macos\.pkg\)".*/\1/p' | head -n 1)" || return 1
   [[ -n "$pkg_href" ]] || { echo "Failed to detect latest Tailscale macOS package." >&2; return 1; }
   case "$pkg_href" in

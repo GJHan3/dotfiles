@@ -24,7 +24,8 @@ resolve_node_target_major() {
 install_nodesource_ubuntu() {
   local arch key_url source_url
   resolve_node_target_major
-  if [[ $FORCE_INSTALL -eq 0 ]] && [[ -f "$NODESOURCE_SOURCE_FILE" ]] && [[ -f "$NODESOURCE_KEYRING" ]] && grep -q "node_${NODE_TARGET_MAJOR}\.x" "$NODESOURCE_SOURCE_FILE"; then
+  # Package updates come from apt; the source only changes with the major version.
+  if [[ -f "$NODESOURCE_SOURCE_FILE" ]] && [[ -f "$NODESOURCE_KEYRING" ]] && grep -q "node_${NODE_TARGET_MAJOR}\.x" "$NODESOURCE_SOURCE_FILE"; then
     return 0
   fi
 
@@ -32,8 +33,10 @@ install_nodesource_ubuntu() {
   key_url="https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key"
   source_url="https://deb.nodesource.com/node_${NODE_TARGET_MAJOR}.x"
   ensure_sudo_session || return 1
-  sudo apt-get update || return 1
-  sudo apt-get install -y ca-certificates curl gnupg || return 1
+  if ! need_apt_package ca-certificates || ! need_cmd curl || ! need_cmd gpg; then
+    sudo apt-get update || return 1
+    sudo apt-get install -y ca-certificates curl gnupg || return 1
+  fi
   sudo mkdir -p "$(dirname "$NODESOURCE_KEYRING")" "$(dirname "$NODESOURCE_SOURCE_FILE")" || return 1
   curl -fsSL "$key_url" | sudo gpg --dearmor --yes -o "$NODESOURCE_KEYRING" || return 1
   sudo chmod 0644 "$NODESOURCE_KEYRING" || return 1

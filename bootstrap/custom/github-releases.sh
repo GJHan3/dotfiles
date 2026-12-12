@@ -4,8 +4,16 @@ latest_github_version() {
   curl -fsSL "$1" | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
 }
 
+# True when the bootstrap-managed binary already reports this exact version.
+release_is_current() {
+  local binary="${HOME}/.local/bin/$1" version=$2 output
+  [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ && -x "$binary" ]] || return 1
+  output="$("$binary" --version 2>/dev/null)" || return 1
+  printf '%s\n' "$output" | grep -Eq "(^|[^0-9.])${version//./\\.}([^0-9.]|\$)"
+}
+
 install_neovim_ubuntu() {
-  local arch archive_name download_url tmp_archive install_dir
+  local arch archive_name download_url tmp_archive install_dir version
   should_install_cmd nvim || return 0
   arch="$(detect_arch)" || return 1
   case "$arch" in
@@ -13,6 +21,10 @@ install_neovim_ubuntu() {
     arm64) archive_name=nvim-linux-arm64.tar.gz ;;
     *) echo "Skipping Neovim install: unsupported architecture $(uname -m)" >&2; return 1 ;;
   esac
+  version="$(latest_github_version https://api.github.com/repos/neovim/neovim/releases/latest || true)"
+  if release_is_current nvim "$version"; then
+    return 0
+  fi
   download_url="https://github.com/neovim/neovim/releases/download/stable/${archive_name}"
   tmp_archive="/tmp/${archive_name}"
   install_dir="${HOME}/.local/opt/nvim-linux-${arch}"
@@ -35,6 +47,9 @@ install_lazygit_ubuntu() {
   esac
   version="$(latest_github_version https://api.github.com/repos/jesseduffield/lazygit/releases/latest)" || return 1
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest LazyGit version." >&2; return 1; }
+  if release_is_current lazygit "$version"; then
+    return 0
+  fi
   archive_name="lazygit_${version}_linux_${suffix}.tar.gz"
   tmp_archive="/tmp/${archive_name}"
   tmp_dir="/tmp/lazygit-${version}-${arch}"
@@ -58,6 +73,9 @@ install_yazi_ubuntu() {
   esac
   version="$(latest_github_version https://api.github.com/repos/sxyazi/yazi/releases/latest)" || return 1
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest Yazi version." >&2; return 1; }
+  if release_is_current yazi "$version"; then
+    return 0
+  fi
   tmp_archive="/tmp/${archive_name}"
   tmp_dir="/tmp/yazi-${version}-${arch}"
   curl -fL "https://github.com/sxyazi/yazi/releases/download/v${version}/${archive_name}" -o "$tmp_archive" || return 1
@@ -82,6 +100,9 @@ install_stylua_ubuntu() {
   esac
   version="$(latest_github_version https://api.github.com/repos/JohnnyMorganz/StyLua/releases/latest)" || return 1
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest StyLua version." >&2; return 1; }
+  if release_is_current stylua "$version"; then
+    return 0
+  fi
   tmp_archive="/tmp/${archive_name}"
   tmp_dir="/tmp/stylua-${version}-${arch}"
   curl -fL "https://github.com/JohnnyMorganz/StyLua/releases/download/v${version}/${archive_name}" -o "$tmp_archive" || return 1

@@ -154,15 +154,15 @@ need_apt_package() {
 }
 
 should_install_cmd() {
-  [[ $FORCE_INSTALL -eq 1 ]] || ! need_cmd "$1"
+  [[ $UPDATE_ONLY -eq 1 ]] || ! need_cmd "$1"
 }
 
 should_install_apt_package() {
-  [[ $FORCE_INSTALL -eq 1 ]] || ! need_apt_package "$1"
+  [[ $UPDATE_ONLY -eq 1 ]] || ! need_apt_package "$1"
 }
 
 should_update_existing() {
-  [[ $FORCE_INSTALL -eq 1 ]]
+  [[ $UPDATE_ONLY -eq 1 ]]
 }
 
 need_macos_pkg() {
@@ -206,6 +206,26 @@ detect_os() {
   esac
 }
 
+# Record wall-clock time per phase so slow installs can be located.
+begin_phase() {
+  end_phase
+  PHASE_NAME=$1
+  PHASE_STARTED_AT=$SECONDS
+}
+
+end_phase() {
+  [[ -n "${PHASE_NAME:-}" ]] || return 0
+  PHASE_TIMINGS="${PHASE_TIMINGS}$(printf '  %5ds  %s' "$((SECONDS - PHASE_STARTED_AT))" "$PHASE_NAME")"$'\n'
+  PHASE_NAME=""
+}
+
+print_phase_timings() {
+  end_phase
+  [[ -n "$PHASE_TIMINGS" ]] || return 0
+  print_status_header INFO "Time spent"
+  printf '%s' "$PHASE_TIMINGS"
+}
+
 run_optional_step() {
   local title=$1
   shift
@@ -220,11 +240,11 @@ usage() {
 Usage: ./bootstrap.sh [options]
 
 Options:
-  --force          Reinstall or update managed tools even if they already exist.
-  --update         Update managed tools only; skip relinking and user config.
+  --update         Install missing and update existing tools only; skip relinking and
+                   user config. Healthy tools already at the latest version are kept.
   --list           List all tools in the manifest and exit.
   --dry-run        Print the selected installation plan without changing the system.
-  --only NAMES     Manage only comma-separated tool names; implies --update --force.
+  --only NAMES     Manage only comma-separated tool names; implies --update.
   --skip NAMES     Skip comma-separated tool names.
   -h, --help       Show this help message.
 
@@ -236,21 +256,18 @@ EOF
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
-      --force) FORCE_INSTALL=1 ;;
-      --update) UPDATE_ONLY=1; FORCE_INSTALL=1 ;;
+      --update) UPDATE_ONLY=1 ;;
       --list) LIST_TOOLS=1 ;;
       --dry-run) DRY_RUN=1 ;;
       --only)
         [[ $# -ge 2 ]] || { echo "--only requires a comma-separated value." >&2; exit 1; }
         ONLY_TOOLS=$2
         UPDATE_ONLY=1
-        FORCE_INSTALL=1
         shift
         ;;
       --only=*)
         ONLY_TOOLS=${1#*=}
         UPDATE_ONLY=1
-        FORCE_INSTALL=1
         ;;
       --skip)
         [[ $# -ge 2 ]] || { echo "--skip requires a comma-separated value." >&2; exit 1; }

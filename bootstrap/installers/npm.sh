@@ -26,14 +26,29 @@ check_node_runtime() {
   fi
 }
 
+npm_package_name() {
+  case "$1" in
+    @*/*@*) printf '%s\n' "${1%@*}" ;;
+    @*/*) printf '%s\n' "$1" ;;
+    *@*) printf '%s\n' "${1%@*}" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+# True only when the package under ~/.npm-global matches the version the
+# registry resolves for this spec. Any lookup failure means "not current".
+npm_package_is_current() {
+  local package=$1 package_json installed latest
+  package_json="${HOME}/.npm-global/lib/node_modules/$(npm_package_name "$package")/package.json"
+  [[ -f "$package_json" ]] || return 1
+  installed="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version' "$package_json" 2>/dev/null)" || return 1
+  latest="$(npm view "$package" version --registry="$NPM_OFFICIAL_REGISTRY" 2>/dev/null)" || return 1
+  [[ -n "$latest" && "$installed" == "$latest" ]]
+}
+
 run_npm_global_install() {
   local package=$1 registry=$2 package_name
-  case "$package" in
-    @*/*@*) package_name=${package%@*} ;;
-    @*/*) package_name=$package ;;
-    *@*) package_name=${package%@*} ;;
-    *) package_name=$package ;;
-  esac
+  package_name="$(npm_package_name "$package")"
 
   # npm 12 blocks dependency lifecycle scripts unless each package is allowed.
   # Restrict permission to the manifest package being installed instead of
@@ -58,10 +73,15 @@ install_npm_global_package() {
   check_node_runtime || return 1
   [[ -z "$health" ]] || read -r -a health_args <<<"$health"
 
+  installed_cmd="${HOME}/.npm-global/bin/${command}"
+  if command_runs "$installed_cmd" "${health_args[@]}" && npm_package_is_current "$package"; then
+    printf '%s is already current.\n' "$label"
+    return 0
+  fi
+
   for registry in "$NPM_OFFICIAL_REGISTRY" "$NPM_MIRROR_REGISTRY"; do
     if run_npm_global_install "$package" "$registry"; then
       refresh_command_paths
-      installed_cmd="${HOME}/.npm-global/bin/${command}"
       if [[ -x "$installed_cmd" ]] && "$installed_cmd" "${health_args[@]}" >/dev/null 2>&1; then
         return 0
       fi
@@ -86,9 +106,15 @@ install_npm_manifest_row() {
   tool_selected "$name" || return 0
   platform_matches "$platform" || return 0
 
-  if [[ "$name" != npm ]] && command_runs_health "$command" "$health"; then
-    [[ $FORCE_INSTALL -eq 0 ]] && return 0
-  elif [[ "$name" != npm ]] && need_cmd "$command"; then
+  # Homebrew and NodeSource ship their own npm, so only the copy managed under
+  # ~/.npm-global counts as installed here.
+  if [[ "$name" == npm ]]; then
+    if [[ $UPDATE_ONLY -eq 0 ]] && command_runs_health "${HOME}/.npm-global/bin/npm" "$health"; then
+      return 0
+    fi
+  elif command_runs_health "$command" "$health"; then
+    [[ $UPDATE_ONLY -eq 0 ]] && return 0
+  elif need_cmd "$command"; then
     print_warning "${label} needs reinstall" "The command exists but failed its health check, so bootstrap will reinstall ${package} under ~/.npm-global."
   fi
 
@@ -112,6 +138,10 @@ install_manifest_npm_tools() {
 
 install_lark_skills() {
   tool_selected lark-skills || return 0
+  if [[ -f "${HOME}/.agents/skills/lark-shared/SKILL.md" ]]; then
+    # The Lark CLI installer already refreshes these skills when it runs.
+    [[ $UPDATE_ONLY -eq 1 && $LARK_SKILLS_REFRESHED -eq 0 ]] || return 0
+  fi
   if ! need_cmd npx; then
     echo "Skipping Lark skills install: npx is not available." >&2
     record_install_failure lark-skills "npx is not available"

@@ -17,22 +17,28 @@ clone_or_update_repo() {
 }
 
 install_shell_framework() {
-  local failed=0
+  local failed=0 pid
+  local -a pids=()
   tool_selected shell-framework || return 0
   clone_or_update_repo https://github.com/ohmyzsh/ohmyzsh.git "$OH_MY_ZSH_DIR" || failed=1
-  clone_or_update_repo https://github.com/romkatv/powerlevel10k.git "$P10K_DIR" || failed=1
-  clone_or_update_repo https://github.com/zsh-users/zsh-autosuggestions "$ZSH_AUTOSUGGESTIONS_DIR" || failed=1
-  clone_or_update_repo https://github.com/zsh-users/zsh-syntax-highlighting.git "$ZSH_SYNTAX_HIGHLIGHTING_DIR" || failed=1
+  # These live inside the Oh My Zsh checkout, so start them after it exists.
+  clone_or_update_repo https://github.com/romkatv/powerlevel10k.git "$P10K_DIR" & pids+=("$!")
+  clone_or_update_repo https://github.com/zsh-users/zsh-autosuggestions "$ZSH_AUTOSUGGESTIONS_DIR" & pids+=("$!")
+  clone_or_update_repo https://github.com/zsh-users/zsh-syntax-highlighting.git "$ZSH_SYNTAX_HIGHLIGHTING_DIR" & pids+=("$!")
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
   return "$failed"
 }
 
 install_meslo_fonts() {
-  local font_dir=$1 file encoded_file failed=0
+  local font_dir=$1 file encoded_file failed=0 pid
+  local -a pids=()
   local base_url=https://github.com/romkatv/powerlevel10k-media/raw/master
   local -a files=("MesloLGS NF Regular.ttf" "MesloLGS NF Bold.ttf" "MesloLGS NF Italic.ttf" "MesloLGS NF Bold Italic.ttf")
 
   tool_selected fonts || return 0
-  if [[ $FORCE_INSTALL -eq 0 ]]; then
+  if [[ $UPDATE_ONLY -eq 0 ]]; then
     local all_present=1
     for file in "${files[@]}"; do
       [[ -f "${font_dir}/${file}" ]] || all_present=0
@@ -42,7 +48,10 @@ install_meslo_fonts() {
   mkdir -p "$font_dir" || return 1
   for file in "${files[@]}"; do
     encoded_file=${file// /%20}
-    curl -fsSL "${base_url}/${encoded_file}" -o "${font_dir}/${file}" || failed=1
+    curl -fsSL "${base_url}/${encoded_file}" -o "${font_dir}/${file}" & pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
   done
   if [[ "$CURRENT_OS" == ubuntu ]] && need_cmd fc-cache; then
     fc-cache -f "$font_dir" || failed=1

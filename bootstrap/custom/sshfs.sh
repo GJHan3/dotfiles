@@ -2,6 +2,9 @@
 
 install_latest_sshfs_macos() {
   local build_cmd version current_version release_json pkg_url source_url archive_path source_dir build_dir install_prefix
+  if [[ $UPDATE_ONLY -eq 0 ]] && command_runs sshfs --version; then
+    return 0
+  fi
   release_json="$(curl -fsSL "$SSHFS_RELEASE_API")" || return 1
   version="$(printf '%s' "$release_json" | sed -n 's/.*"tag_name":[[:space:]]*"sshfs-\([^"]*\)".*/\1/p' | head -n 1)"
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest SSHFS version." >&2; return 1; }
@@ -14,7 +17,8 @@ install_latest_sshfs_macos() {
       current_version="$(pkgutil --pkg-info io.macfuse.installer.components.sshfs 2>/dev/null | sed -n 's/^version: //p')"
     fi
   fi
-  if [[ $FORCE_INSTALL -eq 0 && "$current_version" == "$version" ]]; then
+  # Avoid rebuilding from source when the latest release already works.
+  if [[ "$current_version" == "$version" ]] && command_runs sshfs --version; then
     return 0
   fi
 
@@ -69,7 +73,7 @@ install_sshfs_macos() {
     else
       macfuse_failed=1
     fi
-  elif [[ -n "$("$brew_bin" outdated --cask --greedy --quiet "$MACFUSE_CASK" 2>/dev/null)" ]]; then
+  elif [[ $UPDATE_ONLY -eq 1 ]] && [[ -n "$("$brew_bin" outdated --cask --greedy --quiet "$MACFUSE_CASK" 2>/dev/null)" ]]; then
     if ensure_sudo_session; then
       "$brew_bin" upgrade --cask --greedy "$MACFUSE_CASK" || macfuse_failed=1
     else

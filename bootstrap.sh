@@ -14,7 +14,6 @@ ZSH_AUTOSUGGESTIONS_DIR="${ZSH_CUSTOM_DIR}/plugins/zsh-autosuggestions"
 ZSH_SYNTAX_HIGHLIGHTING_DIR="${ZSH_CUSTOM_DIR}/plugins/zsh-syntax-highlighting"
 
 INTERACTIVE=0
-FORCE_INSTALL=0
 UPDATE_ONLY=0
 LIST_TOOLS=0
 DRY_RUN=0
@@ -26,6 +25,10 @@ INSTALL_FAILURE_MESSAGES=()
 SUDO_SESSION_STARTED=0
 SUDO_KEEPALIVE_PID=""
 SUDO_KEEPALIVE_INTERVAL_SECONDS=50
+PHASE_NAME=""
+PHASE_STARTED_AT=0
+PHASE_TIMINGS=""
+LARK_SKILLS_REFRESHED=0
 
 NPM_MIRROR_REGISTRY="https://registry.npmmirror.com"
 NPM_OFFICIAL_REGISTRY="https://registry.npmjs.org"
@@ -107,12 +110,14 @@ main() {
     printf '  Dotfile relinking, Git identity setup, and default shell changes will be skipped.\n'
   fi
 
+  begin_phase "System packages"
   case "$CURRENT_OS" in
     macos) install_packages_macos ;;
     ubuntu) install_packages_ubuntu ;;
   esac
   ensure_npm_user_prefix
 
+  begin_phase "Shell framework and fonts"
   run_optional_step "Shell framework" install_shell_framework
   if [[ "$CURRENT_OS" == macos ]]; then
     run_optional_step "Meslo font" install_meslo_fonts "${HOME}/Library/Fonts"
@@ -120,27 +125,34 @@ main() {
     run_optional_step "Meslo font" install_meslo_fonts "${HOME}/.local/share/fonts"
   fi
 
+  begin_phase "Claude Code"
   if tool_selected claude; then
     run_optional_step "Claude Code" install_claude_native
   fi
 
+  begin_phase "npm CLIs"
   install_manifest_npm_tools
   if tool_selected opencode; then
     run_optional_step "OpenCode V2" install_opencode_v2
   fi
+  begin_phase "Lark CLI and skills"
   if tool_selected lark-cli; then
     run_optional_step "Lark CLI" install_lark_cli
   fi
   install_lark_skills
+  end_phase
 
   if [[ $UPDATE_ONLY -eq 0 ]]; then
+    begin_phase "Dotfile links"
     ensure_codex_xauthority_bridge
     "${DOTFILES_DIR}/install.sh"
+    end_phase
     configure_git_identity
     set_default_shell_to_zsh
   fi
 
   print_post_install_notes
+  print_phase_timings
   if ! print_bootstrap_result; then
     return 1
   fi

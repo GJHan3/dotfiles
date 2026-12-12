@@ -44,12 +44,15 @@ install_packages_ubuntu() {
       print_warning "APT update failed" "Continuing with existing package metadata; latest versions cannot be guaranteed."
       record_install_failure apt "package metadata update failed"
     fi
-    for package in "${APT_PACKAGES[@]}"; do
-      if ! run_sudo apt-get install -y "$package"; then
-        print_warning "APT package install failed" "Continuing after ${package} failed."
-        record_install_failure "$package" "apt install failed"
-      fi
-    done
+    # Install in one transaction; retry one by one only to isolate failures.
+    if ! run_sudo apt-get install -y "${APT_PACKAGES[@]}"; then
+      for package in "${APT_PACKAGES[@]}"; do
+        if ! run_sudo apt-get install -y "$package"; then
+          print_warning "APT package install failed" "Continuing after ${package} failed."
+          record_install_failure "$package" "apt install failed"
+        fi
+      done
+    fi
   fi
   if tool_selected tailscale && need_cmd systemctl && need_cmd tailscale; then
     if ! systemctl is-enabled --quiet tailscaled 2>/dev/null || ! systemctl is-active --quiet tailscaled 2>/dev/null; then
