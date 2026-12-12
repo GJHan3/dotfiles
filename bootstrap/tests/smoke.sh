@@ -57,6 +57,11 @@ assert_contains "${TEST_TMP_DIR}/macos-sshfs.txt" 'sshfs[[:space:]]+custom[[:spa
 BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only codex --skip node > "${TEST_TMP_DIR}/skip-node.txt"
 assert_not_contains "${TEST_TMP_DIR}/skip-node.txt" 'node[[:space:]]+(brew|custom)'
 
+BOOTSTRAP_OS_OVERRIDE=macos "$BOOTSTRAP_ENTRY" --dry-run --only agy > "${TEST_TMP_DIR}/macos-agy.txt"
+assert_contains "${TEST_TMP_DIR}/macos-agy.txt" 'agy[[:space:]]+brew[[:space:]]+antigravity-cli'
+BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only agy > "${TEST_TMP_DIR}/ubuntu-agy.txt"
+assert_contains "${TEST_TMP_DIR}/ubuntu-agy.txt" 'agy[[:space:]]+custom[[:space:]]+official-release'
+
 for platform in macos ubuntu; do
   BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --only claude > "${TEST_TMP_DIR}/${platform}-claude.txt"
   assert_contains "${TEST_TMP_DIR}/${platform}-claude.txt" 'claude[[:space:]]+custom[[:space:]]+official-native-installer'

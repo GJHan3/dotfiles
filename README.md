@@ -98,6 +98,7 @@ only after its installed version matches the resolved stable release.
 
 - install `git`, `zsh`, `tmux`, `neovim`, `ripgrep`, `fd`, `fzf`, `lazygit`,
   `stylua`, `yazi`, `sshfs`, `tailscale`, `node`, `codex`, `claude`,
+  `agy`,
   `lark-cli`, and `whiteboard-cli`
 - install `oh-my-zsh` and `powerlevel10k`
 - install Meslo Nerd Font
@@ -233,6 +234,10 @@ machine, not just this machine itself.
   interactive `zsh`. It auto-detects Homebrew/Linuxbrew and adds common
   user-level tool bins such as `~/.local/bin`, npm global bin, `pnpm`, `cargo`,
   `go`, and `bun`.
+- `agy` is the Google Antigravity CLI. On macOS it is installed from the
+  `antigravity-cli` Homebrew cask, which turns off its self-update. On Linux the
+  official binary is downloaded, checked against its published SHA-512, and placed in
+  `~/.local/bin`. Run `./bootstrap.sh --update --only agy` to upgrade it.
 - Claude Code uses the [official native installer](https://code.claude.com/docs/en/setup)
   on macOS and Linux, with its managed launcher at `~/.local/bin/claude`.
   Run `./bootstrap.sh --only claude` to install or migrate from npm; run

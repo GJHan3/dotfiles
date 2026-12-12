@@ -68,6 +68,8 @@ COLOR_COMMAND=""
 . "${BOOTSTRAP_DIR}/custom/node.sh"
 # shellcheck source=bootstrap/custom/github-releases.sh
 . "${BOOTSTRAP_DIR}/custom/github-releases.sh"
+# shellcheck source=bootstrap/custom/agy.sh
+. "${BOOTSTRAP_DIR}/custom/agy.sh"
 # shellcheck source=bootstrap/custom/network.sh
 . "${BOOTSTRAP_DIR}/custom/network.sh"
 # shellcheck source=bootstrap/custom/sshfs.sh

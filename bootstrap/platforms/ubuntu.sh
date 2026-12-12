@@ -13,6 +13,7 @@ run_ubuntu_release_installers() {
   tool_selected lazygit && run_optional_step LazyGit install_lazygit_ubuntu
   tool_selected stylua && run_optional_step StyLua install_stylua_ubuntu
   tool_selected yazi && run_optional_step Yazi install_yazi_ubuntu
+  tool_selected agy && run_optional_step "Antigravity CLI" install_agy_ubuntu
   return 0
 }
 

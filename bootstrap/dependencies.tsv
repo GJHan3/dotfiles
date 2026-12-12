@@ -2,6 +2,7 @@
 npm|node
 codex|node,npm
 claude|curl
+agy|curl
 lark-cli|node,npm,lark-skills
 whiteboard-cli|node,npm
 lark-skills|node,npm

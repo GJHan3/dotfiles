@@ -87,9 +87,10 @@ install_packages_macos() {
       record_install_failure homebrew "package metadata update failed; latest versions cannot be guaranteed"
     fi
   fi
-  # Query Homebrew once instead of starting it for every manifest row.
-  BREW_INSTALLED="$("$BREW_BIN" list --formula -1 2>/dev/null || true)"
-  BREW_OUTDATED="$("$BREW_BIN" outdated --formula --quiet 2>/dev/null || true)"
+  # Query Homebrew once instead of starting it for every manifest row. Manifest
+  # packages can be formulae or casks, so both are listed.
+  BREW_INSTALLED="$("$BREW_BIN" list --formula -1 2>/dev/null; "$BREW_BIN" list --cask -1 2>/dev/null || true)"
+  BREW_OUTDATED="$("$BREW_BIN" outdated --quiet 2>/dev/null || true)"
   for_each_manifest_tool collect_brew_manifest_row
   # Bash 3.2 treats expanding an empty array as unset under set -u.
   (( ${#BREW_FORMULAE[@]} == 0 )) || run_brew_batch install "${BREW_FORMULAE[@]}"
