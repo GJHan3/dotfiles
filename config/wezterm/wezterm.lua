@@ -28,10 +28,20 @@ config.window_decorations = "TITLE | RESIZE"
 config.text_background_opacity = 1.0
 config.window_background_opacity = 1.0
 
+-- Soft diagonal gradient around the Tokyo Night Moon background, blue to violet. It shows wherever a program
+-- keeps the default background, so tmux panes and Neovim stay transparent.
+config.window_background_gradient = {
+  colors = { "#1b2136", "#1f2238", "#26233d" },
+  orientation = { Linear = { angle = -45.0 } },
+  interpolation = "Linear",
+  blend = "Rgb",
+}
+
 -- Built-in scheme: Tokyo Night Moon.
 config.color_scheme = "Tokyo Night Moon"
 config.colors = {
-  background = "#1e2030",
+  -- Middle of the gradient, reported to programs that ask for the background.
+  background = "#1f2238",
   foreground = "#d6dde8",
   cursor_bg = "#8bd49c",
   cursor_border = "#8bd49c",
