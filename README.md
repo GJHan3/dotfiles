@@ -114,6 +114,10 @@ After changing the installation architecture, run:
 ./bootstrap/tests/smoke.sh
 ```
 
+GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on Ubuntu and macOS
+for every push and weekly, and performs a real install of selected tools on Ubuntu.
+Release lookups use `GITHUB_TOKEN` when it is set, to avoid anonymous API limits.
+
 For Yazi's `sshfs.yazi` workflow, `bootstrap.sh` also installs the platform SSHFS
 dependency:
 

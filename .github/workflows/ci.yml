@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    # Weekly, to notice upstream release or package changes.
+    - cron: "23 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Zsh
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Smoke tests
+        run: ./bootstrap/tests/smoke.sh
+      - name: Zsh syntax
+        run: |
+          for file in install.sh zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh; do
+            zsh -n "$file"
+          done
+      - name: Full install plans
+        run: |
+          BOOTSTRAP_OS_OVERRIDE=macos ./bootstrap.sh --dry-run
+          BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
+
+  ubuntu-install:
+    name: Real install (Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ./bootstrap.sh --only zsh,neovim,lazygit,yazi,stylua,shell-framework
+      - name: Run installed tools
+        run: |
+          for tool in nvim lazygit yazi ya stylua; do
+            "$HOME/.local/bin/$tool" --version
+          done
+      - name: Second update keeps current tools
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$HOME/.local/bin"
+          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua > "$RUNNER_TEMP/before"
+          "$GITHUB_WORKSPACE/bootstrap.sh" --only neovim,lazygit,yazi,stylua
+          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua | diff "$RUNNER_TEMP/before" -
+      - name: Link dotfiles and back up existing config
+        run: |
+          rm -rf "$HOME/.config/nvim"
+          mkdir -p "$HOME/.config/nvim"
+          echo mine > "$HOME/.config/nvim/init.lua"
+          ./install.sh
+          test "$(readlink "$HOME/.config/nvim")" = "$GITHUB_WORKSPACE/config/nvim"
+          test "$(readlink "$HOME/.zshrc")" = "$GITHUB_WORKSPACE/zsh/.zshrc"
+          grep -qx mine "$HOME"/.local/state/dotfiles-backup/*/.config/nvim/init.lua
+      - name: Load the interactive shell
+        run: |
+          zsh -ic 'whence -w proxy_on sshhosts sshm sshx11 tn y p10k'
+      - name: Lua format
+        run: |
+          "$HOME/.local/bin/stylua" --check config/nvim

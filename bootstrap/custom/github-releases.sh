@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 
+# Anonymous API calls are rate-limited per IP, which shared CI runners exhaust.
+# Use GITHUB_TOKEN when present and fall back to an anonymous request.
+fetch_github_api() {
+  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -fsSL -H @- "$1" 2>/dev/null && return 0
+  fi
+  curl -fsSL "$1"
+}
+
 latest_github_version() {
-  curl -fsSL "$1" | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
+  fetch_github_api "$1" | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
 }
 
 # True when the bootstrap-managed binary already reports this exact version.

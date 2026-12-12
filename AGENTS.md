@@ -105,6 +105,7 @@ Neovim 结构规则见 `config/nvim/README.md`：`lua/config/autocmds.lua` 只�
 - `./bootstrap.sh --dry-run --only <改动的软件名>`：检查本机平台选择和隐式依赖。
 - `BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run --only <改动的软件名>` 与对应的
   `macos` 检查：确认两个平台均不会选择错误的安装器；覆盖值禁止用于真实安装。
+- 推送后 GitHub Actions（`.github/workflows/ci.yml`）会在 Ubuntu 和 macOS 跑上述检查，并在 Ubuntu 真实安装部分软件；新增 GitHub Release 软件时把它加进该安装列表。
 - `git diff --check`：检查清单分隔、脚本和文档没有空白错误。
 
 凡是修改 `zsh`、`tmux`、`config/nvim`、`yazi` 或其他交互式工具的快捷键、命令入口、
