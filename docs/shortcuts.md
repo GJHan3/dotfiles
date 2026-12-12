@@ -252,6 +252,9 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - `prefix + S`: 打开放大的 session / window 树选择器
 - `prefix + C-s`: 用 `fzf` 选择 session
 - `prefix + L`: 切回上一个 session
+- `prefix + X`: 只保留当前面板，关闭同一窗口里的其他面板
+- `prefix + K`: 只保留当前窗口，关闭同一会话里的其他窗口
+- `prefix + Q`: 关闭整个会话；以上三个都会先要求按 `y` 确认
 - `prefix + C-n`: 提示输入并创建新 session
 - `prefix + g`: 临时显示所有 pane 的编号；随后直接按编号可跳转到对应 pane
 - `prefix + -`: 上下分屏
