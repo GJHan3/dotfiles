@@ -9,6 +9,8 @@ collect_apt_manifest_row() {
 }
 
 run_ubuntu_release_installers() {
+  tool_selected tmux && run_optional_step Tmux install_tmux_ubuntu
+  tool_selected fzf && run_optional_step fzf install_fzf_ubuntu
   tool_selected neovim && run_optional_step Neovim install_neovim_ubuntu
   tool_selected lazygit && run_optional_step LazyGit install_lazygit_ubuntu
   tool_selected stylua && run_optional_step StyLua install_stylua_ubuntu

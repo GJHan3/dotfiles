@@ -62,6 +62,7 @@ Ubuntu/Debian 分支判断，不要假设 Homebrew、apt、字体路径或二进
 - 更新前先比较版本：健康且已是最新版的软件直接跳过，不重复下载；brew/apt 批量安装，仅在批量失败时逐个重试。
 - `install.sh` 统一用 `link_managed` 建立链接，已有的真实文件会移到 `~/.local/state/dotfiles-backup/`，不要改回 `rm -rf`。
 - 网络操作统一加重试：下载到文件用 `retry curl ... -o`，需要读取或通过管道传递内容时用 `fetch_url`（下载完整后才输出），Git 用 `retry git`。
+- macOS 与 Ubuntu 的软件保持一致：新增软件时两个平台都要有清单行；确实只属于单个平台的辅助包，才加入 `bootstrap/tests/smoke.sh` 的例外列表。
 - 每个软件只保留一个安装来源。更换来源时，安装器应在新版本验证通过后清理自己以前装的旧副本；其他途径装的副本由 `warn_duplicate_installs` 提示，不自动删除。版本号从命令本身读取，不另存记录文件。
 - GitHub Release 的独立二进制统一用 `install_github_release` 安装，只传仓库、各架构资产名和二进制名；需要整个目录的软件（如 Neovim）才单独写函数。
 - `bootstrap.sh` 只负责定义全局常量、加载模块和编排生命周期；共享选择/PATH/输出逻辑放进

@@ -16,12 +16,25 @@ latest_github_version() {
   fetch_github_api "$1" | sed -n 's/.*"tag_name":[[:space:]]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1
 }
 
+# tmux uses -V; the other release binaries use --version.
+print_release_version() {
+  case "${1##*/}" in
+    tmux) "$1" -V ;;
+    *) "$1" --version ;;
+  esac
+}
+
+# Release versions look like 1.2.3; tmux adds a letter, such as 3.8a.
+is_release_version() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)*[a-z]?$ ]]
+}
+
 # True when the bootstrap-managed binary already reports this exact version.
 release_is_current() {
   local binary="${HOME}/.local/bin/$1" version=$2 output
-  [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ && -x "$binary" ]] || return 1
-  output="$("$binary" --version 2>/dev/null)" || return 1
-  printf '%s\n' "$output" | grep -Eq "(^|[^0-9.])${version//./\\.}([^0-9.]|\$)"
+  is_release_version "$version" && [[ -x "$binary" ]] || return 1
+  output="$(print_release_version "$binary" 2>/dev/null)" || return 1
+  printf '%s\n' "$output" | grep -Eq "(^|[^0-9.])${version//./\\.}([^0-9A-Za-z.]|\$)"
 }
 
 install_neovim_ubuntu() {
@@ -67,7 +80,7 @@ unpack_github_release() {
   for binary in "$@"; do
     binary_path="$(find "$unpacked" -type f -name "$binary" | head -n 1)"
     [[ -n "$binary_path" ]] || { echo "${binary} was not found in ${archive##*/}." >&2; return 1; }
-    "$binary_path" --version >/dev/null || return 1
+    print_release_version "$binary_path" >/dev/null || return 1
   done
   for binary in "$@"; do
     binary_path="$(find "$unpacked" -type f -name "$binary" | head -n 1)"
@@ -82,14 +95,15 @@ unpack_github_release() {
 install_github_release() {
   local label=$1 repo=$2 asset_x86_64=$3 asset_arm64=$4 asset version work_dir result=0
   shift 4
-  should_install_cmd "$1" || return 0
+  # An apt copy is usually much older, so it does not count as installed.
+  should_install_cmd "$1" || need_apt_package "$1" || return 0
   case "$(detect_arch)" in
     x86_64) asset=$asset_x86_64 ;;
     arm64) asset=$asset_arm64 ;;
     *) echo "Skipping ${label}: unsupported architecture $(uname -m)" >&2; return 1 ;;
   esac
   version="$(latest_github_version "https://api.github.com/repos/${repo}/releases/latest")" || return 1
-  [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest ${label} version." >&2; return 1; }
+  is_release_version "$version" || { echo "Failed to detect a safe latest ${label} version." >&2; return 1; }
   if release_is_current "$1" "$version"; then
     return 0
   fi
@@ -98,6 +112,33 @@ install_github_release() {
   unpack_github_release "https://github.com/${repo}/releases/download/v${version}/${asset//\{version\}/$version}" "$work_dir" "$@" || result=1
   rm -rf "$work_dir"
   return "$result"
+}
+
+# Remove the apt copy that bootstrap used to install, once the release works. Keep it
+# when other packages need it, such as a server metapackage that includes tmux.
+remove_replaced_apt_package() {
+  local package=$1 removals
+  need_apt_package "$package" || return 0
+  release_binary_works "$package" || return 1
+  removals="$(apt-get -s remove "$package" 2>/dev/null | grep -c '^Remv ' || true)"
+  [[ "$removals" == 1 ]] || return 0
+  run_sudo apt-get remove -y "$package"
+}
+
+release_binary_works() {
+  print_release_version "${HOME}/.local/bin/$1" >/dev/null 2>&1
+}
+
+install_tmux_ubuntu() {
+  install_github_release Tmux tmux/tmux-builds \
+    "tmux-{version}-linux-x86_64.tar.gz" "tmux-{version}-linux-arm64.tar.gz" tmux || return 1
+  remove_replaced_apt_package tmux
+}
+
+install_fzf_ubuntu() {
+  install_github_release fzf junegunn/fzf \
+    "fzf-{version}-linux_amd64.tar.gz" "fzf-{version}-linux_arm64.tar.gz" fzf || return 1
+  remove_replaced_apt_package fzf
 }
 
 install_lazygit_ubuntu() {

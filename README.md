@@ -234,6 +234,12 @@ machine, not just this machine itself.
   interactive `zsh`. It auto-detects Homebrew/Linuxbrew and adds common
   user-level tool bins such as `~/.local/bin`, npm global bin, `pnpm`, `cargo`,
   `go`, and `bun`.
+- macOS and Ubuntu install the same tools; only platform helpers differ, and the smoke
+  test fails when a tool is declared for just one platform. Ubuntu takes `tmux` (from
+  the official `tmux/tmux-builds`), `fzf`, `neovim`, `lazygit`, `yazi`, and `stylua`
+  from GitHub releases, because apt versions are much older. After the new `tmux` or
+  `fzf` works, bootstrap removes the old apt copy unless another package needs it.
+- `ffmpeg` and `poppler` provide Yazi's video and PDF previews.
 - `agy` is the Google Antigravity CLI. On macOS it is installed from the
   `antigravity-cli` Homebrew cask, which turns off its self-update. On Linux the
   official binary is downloaded, checked against its published SHA-512, and placed in

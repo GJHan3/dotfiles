@@ -49,20 +49,27 @@ jobs:
       - name: Install tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./bootstrap.sh --only zsh,neovim,lazygit,yazi,stylua,agy,shell-framework
+        run: ./bootstrap.sh --only zsh,neovim,lazygit,yazi,stylua,agy,tmux,fzf,shell-framework
       - name: Run installed tools
         run: |
-          for tool in nvim lazygit yazi ya stylua agy; do
+          for tool in nvim lazygit yazi ya stylua agy fzf; do
             "$HOME/.local/bin/$tool" --version
           done
+      - name: Load the tmux config
+        run: |
+          tmux="$HOME/.local/bin/tmux"
+          "$tmux" -V
+          "$tmux" -f /dev/null new-session -d
+          "$tmux" source-file tmux/.tmux.conf
+          "$tmux" kill-server
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           cd "$HOME/.local/bin"
-          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua agy > "$RUNNER_TEMP/before"
-          "$GITHUB_WORKSPACE/bootstrap.sh" --only neovim,lazygit,yazi,stylua,agy
-          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua agy | diff "$RUNNER_TEMP/before" -
+          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua agy fzf tmux > "$RUNNER_TEMP/before"
+          "$GITHUB_WORKSPACE/bootstrap.sh" --only neovim,lazygit,yazi,stylua,agy,tmux,fzf
+          stat -L -c '%n %i %Y' nvim lazygit yazi ya stylua agy fzf tmux | diff "$RUNNER_TEMP/before" -
       - name: Link dotfiles and back up existing config
         run: |
           rm -rf "$HOME/.config/nvim"

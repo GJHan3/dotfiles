@@ -10,6 +10,8 @@ sshfs|glib,meson,ninja,pkgconf
 shell-framework|git
 fonts|curl
 neovim|curl
+tmux|curl
+fzf|curl
 lazygit|curl
 stylua|curl,unzip
 yazi|curl,unzip

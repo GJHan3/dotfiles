@@ -57,6 +57,17 @@ assert_contains "${TEST_TMP_DIR}/macos-sshfs.txt" 'sshfs[[:space:]]+custom[[:spa
 BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only codex --skip node > "${TEST_TMP_DIR}/skip-node.txt"
 assert_not_contains "${TEST_TMP_DIR}/skip-node.txt" 'node[[:space:]]+(brew|custom)'
 
+# Every tool must be managed on both platforms, except helpers only one of them needs:
+# SSHFS build tools and the input-method switcher on macOS, system packages on Ubuntu.
+single_platform="$(awk -F'|' '
+  /^#/ || NF < 8 || $6 == "all" { next }
+  { seen[$1] = seen[$1] $6 }
+  END { for (name in seen) if (seen[name] == "macos" || seen[name] == "ubuntu") print name }
+' "${REPO_DIR}/bootstrap/tools.tsv")"
+single_platform="$(printf '%s\n' "$single_platform" |
+  grep -vxE 'glib|meson|ninja|pkgconf|im-select|xclip|build-essential|unzip|software-properties-common|fontconfig|file' || true)"
+[[ -z "$single_platform" ]] || fail "tools managed on only one platform: ${single_platform}"
+
 BOOTSTRAP_OS_OVERRIDE=macos "$BOOTSTRAP_ENTRY" --dry-run --only agy > "${TEST_TMP_DIR}/macos-agy.txt"
 assert_contains "${TEST_TMP_DIR}/macos-agy.txt" 'agy[[:space:]]+brew[[:space:]]+antigravity-cli'
 BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only agy > "${TEST_TMP_DIR}/ubuntu-agy.txt"
