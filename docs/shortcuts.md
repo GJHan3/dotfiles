@@ -240,7 +240,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - `default-terminal` 使用 `tmux-256color`，减少现代终端能力声明和 `screen-256color` 之间的偏差
 - 整体配色为 Tokyo Night Moon，与 WezTerm 一致；色板写在 `.tmux.conf` 的 `# Theme` 注释里，不依赖插件管理器
 - 面板和状态栏使用透明底，透出 WezTerm 蓝到紫的柔和渐变背景；渐变在 `config/wezterm/wezterm.lua` 的 `window_background_gradient` 调整
-- 面板分界线使用 `║` 双线，当前面板四周的线为柔和青色配浅一档的底色，模拟光晕；线条上嵌入面板编号、当前命令和所在目录，当前面板的标签由青色渐变到淡紫，有多个面板时当前面板带一层青蓝色淡底，其他面板保持透明并略微调暗文字
+- 面板分界线使用 `║` 双线，当前面板四周的线为柔和青色配浅一档的底色，模拟光晕；线条上嵌入面板编号、当前命令（或自定义名称）和所在目录，当前面板的标签由青色渐变到淡紫，有多个面板时当前面板带一层青蓝色淡底，其他面板保持透明并略微调暗文字
 - 当前目录固定显示在每个面板顶部的标签行，过长时从左侧省略；tmux 内的 Zsh 提示符因此只保留 Git 状态和 `❯`，tmux 外仍显示目录
 - 对 `xterm*` 终端关闭左右边距能力，避免 WezTerm 在新分屏时擦掉分界线；修改后需要 detach 再重新 attach 才生效
 - 状态栏保留少量科技风图标，并通过 [tmux/status-cpu.sh](../tmux/status-cpu.sh)
@@ -249,6 +249,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - 当前窗口显示为青色箭头标签 `🎯 #I:#W`，非当前窗口为灰蓝色文字 `#I:#W`；箭头需要 Nerd Font
 - `set -g set-clipboard on`: 启用 OSC 52 剪贴板支持
 - 鼠标点击窗口标签会切换窗口；点击左侧 session 名会打开放大的 session / window 树选择器
+- 双击底部窗口标签可原地重命名窗口，双击面板顶部的标签行可原地命名面板（由 `tmux/rename-inline.sh` 实现，tmux 3.3 以下改为在底部输入）；按回车保存，按 `Esc` 取消，清空后回车恢复自动名称
 - `prefix + S`: 打开放大的 session / window 树选择器
 - `prefix + C-s`: 用 `fzf` 选择 session
 - `prefix + L`: 切回上一个 session
