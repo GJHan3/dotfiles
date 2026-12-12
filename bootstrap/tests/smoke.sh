@@ -149,6 +149,35 @@ assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
   if release_is_current nvim ""; then fail "empty version was treated as current"; fi
 )
 
+# The shared release installer picks the asset by architecture, installs every
+# binary, cleans up, and keeps the old binary when the new one does not run.
+(
+  HOME="${TEST_TMP_DIR}/github-home"
+  TMPDIR="${TEST_TMP_DIR}/github-tmp"
+  mkdir -p "${HOME}/.local/bin" "$TMPDIR" "${TEST_TMP_DIR}/asset/demo-dir"
+  UPDATE_ONLY=1
+  detect_arch() { echo arm64; }
+  latest_github_version() { echo 2.0.0; }
+  curl() { printf '%s\n' "$2" >> "${TEST_TMP_DIR}/release-urls.txt"; cp "${TEST_TMP_DIR}/demo.tar.gz" "$4"; }
+  make_asset() {
+    printf '#!/bin/sh\necho "demo 2.0.0"\nexit %s\n' "$1" > "${TEST_TMP_DIR}/asset/demo-dir/demo"
+    cp "${TEST_TMP_DIR}/asset/demo-dir/demo" "${TEST_TMP_DIR}/asset/demo-dir/helper"
+    chmod +x "${TEST_TMP_DIR}"/asset/demo-dir/*
+    tar -C "${TEST_TMP_DIR}/asset" -czf "${TEST_TMP_DIR}/demo.tar.gz" demo-dir
+  }
+  install_demo() { install_github_release Demo owner/demo "demo_{version}_x86.tar.gz" "demo_{version}_arm.tar.gz" demo helper; }
+  printf 'old\n' > "${HOME}/.local/bin/demo"
+  make_asset 1
+  if install_demo; then fail "broken release binary was accepted"; fi
+  grep -qx old "${HOME}/.local/bin/demo" || fail "broken release replaced the installed binary"
+  make_asset 0
+  install_demo || fail "release install failed"
+  "${HOME}/.local/bin/helper" > /dev/null || fail "secondary release binary was not installed"
+  install_demo || fail "current release check failed"
+  [[ "$(grep -c '^https://github.com/owner/demo/releases/download/v2.0.0/demo_2.0.0_arm.tar.gz$' "${TEST_TMP_DIR}/release-urls.txt")" -eq 2 ]] || fail "release asset URL or current-version skip is wrong"
+  [[ -z "$(ls -A "$TMPDIR")" ]] || fail "release temporary files were not removed"
+)
+
 # A failed Homebrew batch is retried per formula and reports only the broken one.
 (
   fake_brew() { shift; case " $* " in *" broken "*) return 1 ;; esac; }
