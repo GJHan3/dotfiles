@@ -114,6 +114,33 @@ need_cmd() {
   command -v "$1" >/dev/null 2>&1
 }
 
+# Run a network command up to three times, so short interruptions do not fail a
+# step. HTTP errors such as 404 (curl exit 22) are final and are not retried.
+# Do not pipe the output of a retried command; use fetch_url for that.
+retry() {
+  local attempt status=0
+  for attempt in 1 2 3; do
+    status=0
+    "$@" || status=$?
+    (( status != 0 )) || return 0
+    [[ "$1" != curl || $status -ne 22 ]] || return "$status"
+    (( attempt < 3 )) || break
+    printf 'Attempt %s of 3 failed; retrying: %s\n' "$attempt" "$1" >&2
+    sleep "$((attempt * RETRY_DELAY_SECONDS))"
+  done
+  return "$status"
+}
+
+# Print a URL's content only after a complete download, so a retried transfer
+# never sends partial data down a pipe.
+fetch_url() {
+  local url=$1 tmp_file status=0
+  tmp_file="$(mktemp "${TMPDIR:-/tmp}/dotfiles-fetch.XXXXXX")" || return 1
+  retry curl -fsSL "$url" -o "$tmp_file" && cat "$tmp_file" || status=1
+  rm -f "$tmp_file"
+  return "$status"
+}
+
 command_runs() {
   local cmd=$1
   shift

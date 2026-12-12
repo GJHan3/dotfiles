@@ -3,7 +3,7 @@
 install_homebrew() {
   need_cmd brew && return 0
   local installer
-  installer="$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || return 1
+  installer="$(fetch_url https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || return 1
   ensure_sudo_session || return 1
   /bin/bash -c "$installer"
 }
@@ -82,7 +82,7 @@ install_packages_macos() {
   fi
 
   if [[ $UPDATE_ONLY -eq 1 ]]; then
-    if ! "$BREW_BIN" update; then
+    if ! retry "$BREW_BIN" update; then
       print_warning "Homebrew update failed" "Continuing with the existing package metadata."
       record_install_failure homebrew "package metadata update failed; latest versions cannot be guaranteed"
     fi

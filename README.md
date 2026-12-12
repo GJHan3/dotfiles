@@ -58,7 +58,7 @@ being installed; bootstrap does not enable arbitrary global install scripts.
 
 Homebrew and apt packages are installed as one batch, falling back to one-by-one
 installs only when the batch fails. npm CLIs, GitHub releases, and SSHFS compare the
-installed version with the latest one first. Each run ends with a `Time spent`
+installed version with the latest one first; fonts and Lark skills compare Git hashes. Each run ends with a `Time spent`
 summary per phase, which shows where a slow install is waiting. If downloads are
 slow, run `proxy_on` in the same shell before bootstrap.
 
@@ -76,6 +76,9 @@ BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
 npm CLI, and implies `--update`. `--skip` always wins over an implicit
 dependency. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
 other platform's plan can be checked without changing the host system.
+
+Downloads, Git updates, and `brew update` are attempted up to three times, so short network
+interruptions do not fail a step.
 
 Independent tool failures are collected instead of stopping later installers.
 The final summary returns a non-zero status and lists failed tool names; `[DONE]`

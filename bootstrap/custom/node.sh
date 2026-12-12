@@ -7,7 +7,7 @@ resolve_node_target_major() {
   fi
 
   latest_major="$(
-    curl -fsSL "$NODE_RELEASE_INDEX" 2>/dev/null |
+    fetch_url "$NODE_RELEASE_INDEX" 2>/dev/null |
       sed -n 's/^[[:space:]]*{"version":"v\([0-9][0-9]*\)\..*/\1/p' |
       head -n 1 || true
   )"
@@ -38,7 +38,7 @@ install_nodesource_ubuntu() {
     sudo apt-get install -y ca-certificates curl gnupg || return 1
   fi
   sudo mkdir -p "$(dirname "$NODESOURCE_KEYRING")" "$(dirname "$NODESOURCE_SOURCE_FILE")" || return 1
-  curl -fsSL "$key_url" | sudo gpg --dearmor --yes -o "$NODESOURCE_KEYRING" || return 1
+  fetch_url "$key_url" | sudo gpg --dearmor --yes -o "$NODESOURCE_KEYRING" || return 1
   sudo chmod 0644 "$NODESOURCE_KEYRING" || return 1
   printf 'Types: deb\nURIs: %s\nSuites: nodistro\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' \
     "$source_url" "$arch" "$NODESOURCE_KEYRING" | sudo tee "$NODESOURCE_SOURCE_FILE" >/dev/null || return 1

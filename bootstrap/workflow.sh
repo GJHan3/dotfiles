@@ -8,11 +8,11 @@ clone_or_update_repo() {
         print_warning "Repository update skipped" "Local changes exist in ${target_dir}; preserving them instead of running git pull."
         return 0
       fi
-      git -C "$target_dir" pull --ff-only
+      retry git -C "$target_dir" pull --ff-only
     fi
   else
     mkdir -p "$(dirname "$target_dir")"
-    git clone --depth=1 "$repo_url" "$target_dir"
+    retry git clone --depth=1 "$repo_url" "$target_dir"
   fi
 }
 
@@ -31,8 +31,21 @@ install_shell_framework() {
   return "$failed"
 }
 
+# Download one font unless the local file already matches an upstream blob.
+install_font_file() {
+  local url=$1 target=$2 upstream_tree=$3 hash
+  if [[ -f "$target" && -n "$upstream_tree" ]] && hash="$(git hash-object --no-filters "$target" 2>/dev/null)"; then
+    case "$upstream_tree" in *"\"${hash}\""*) return 0 ;; esac
+  fi
+  if retry curl -fsSL "$url" -o "${target}.part" && mv -f "${target}.part" "$target"; then
+    return 0
+  fi
+  rm -f "${target}.part"
+  return 1
+}
+
 install_meslo_fonts() {
-  local font_dir=$1 file encoded_file failed=0 pid
+  local font_dir=$1 file encoded_file upstream_tree failed=0 pid
   local -a pids=()
   local base_url=https://github.com/romkatv/powerlevel10k-media/raw/master
   local -a files=("MesloLGS NF Regular.ttf" "MesloLGS NF Bold.ttf" "MesloLGS NF Italic.ttf" "MesloLGS NF Bold Italic.ttf")
@@ -46,9 +59,10 @@ install_meslo_fonts() {
     (( all_present == 0 )) || return 0
   fi
   mkdir -p "$font_dir" || return 1
+  upstream_tree="$(fetch_github_api https://api.github.com/repos/romkatv/powerlevel10k-media/git/trees/master 2>/dev/null || true)"
   for file in "${files[@]}"; do
     encoded_file=${file// /%20}
-    curl -fsSL "${base_url}/${encoded_file}" -o "${font_dir}/${file}" & pids+=("$!")
+    install_font_file "${base_url}/${encoded_file}" "${font_dir}/${file}" "$upstream_tree" & pids+=("$!")
   done
   for pid in "${pids[@]}"; do
     wait "$pid" || failed=1

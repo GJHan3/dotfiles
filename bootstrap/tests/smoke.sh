@@ -88,6 +88,26 @@ cat > "${TEST_TMP_DIR}/node-index.json" <<'EOF'
 EOF
 
 BOOTSTRAP_SOURCE_ONLY=1 . "$BOOTSTRAP_ENTRY"
+RETRY_DELAY_SECONDS=0
+
+# Network commands recover from short failures, stop after three attempts, do
+# not repeat HTTP errors, and never emit partial downloads.
+(
+  curl() {
+    calls=$((calls + 1))
+    printf 'part%s' "$calls" > "$4"
+    (( calls >= succeed_at )) || return "$curl_status"
+  }
+  calls=0 succeed_at=3 curl_status=56
+  fetch_url https://example.invalid > "${TEST_TMP_DIR}/fetch.txt" 2> /dev/null || fail "retry did not recover"
+  [[ "$(cat "${TEST_TMP_DIR}/fetch.txt")" == part3 ]] || fail "partial download was emitted"
+  calls=0 succeed_at=9
+  if fetch_url https://example.invalid > "${TEST_TMP_DIR}/fetch.txt" 2> /dev/null; then fail "failed download was accepted"; fi
+  [[ $calls -eq 3 && ! -s "${TEST_TMP_DIR}/fetch.txt" ]] || fail "retry limit is wrong"
+  calls=0 curl_status=22
+  if fetch_url https://example.invalid > /dev/null 2>&1; then fail "HTTP error was accepted"; fi
+  [[ $calls -eq 1 ]] || fail "HTTP error was retried"
+)
 # Prefix setup must not overwrite the user's registry setting.
 (
   npm() { printf '%s\n' "$*" >> "${TEST_TMP_DIR}/npm-prefix.txt"; }
@@ -156,6 +176,43 @@ assert_not_contains "${TEST_TMP_DIR}/npm-prefix.txt" 'config set registry'
   [[ "$(grep -c '^https://github.com/owner/demo/releases/download/v2.0.0/demo_2.0.0_arm.tar.gz$' "${TEST_TMP_DIR}/release-urls.txt")" -eq 2 ]] || fail "release asset URL or current-version skip is wrong"
   [[ -z "$(ls -A "$TMPDIR")" ]] || fail "release temporary files were not removed"
 )
+
+# Fonts matching an upstream Git blob are kept; others are downloaded, and a
+# failed download leaves the installed file alone.
+(
+  font="${TEST_TMP_DIR}/font.ttf"
+  printf 'same' > "$font"
+  tree="{\"sha\": \"$(git hash-object --no-filters "$font")\"}"
+  curl() { printf 'new' > "$4"; return "$CURL_RESULT"; }
+  CURL_RESULT=0
+  install_font_file url "$font" "$tree"
+  [[ "$(cat "$font")" == same ]] || fail "current font was downloaded again"
+  CURL_RESULT=1
+  if install_font_file url "$font" '{"sha": "other"}'; then fail "failed font download was accepted"; fi
+  [[ "$(cat "$font")" == same && ! -e "${font}.part" ]] || fail "failed download damaged the font"
+  CURL_RESULT=0
+  install_font_file url "$font" '{"sha": "other"}'
+  [[ "$(cat "$font")" == new ]] || fail "outdated font was not replaced"
+)
+
+# Lark skills are current only when every upstream folder hash is locked.
+if command -v node > /dev/null 2>&1; then
+  (
+    HOME="${TEST_TMP_DIR}/skills-home"
+    mkdir -p "${HOME}/.agents/skills/lark-a"
+    touch "${HOME}/.agents/skills/lark-a/SKILL.md"
+    printf '{"skills":{"lark-a":{"skillFolderHash":"abc"}}}' > "${HOME}/.agents/.skill-lock.json"
+    fetch_github_api() { printf '%s' "$TREE"; }
+    TREE='{"tree":[{"path":"lark-a","type":"tree","sha":"abc"},{"path":"README.md","type":"blob","sha":"x"}]}'
+    lark_skills_are_current || fail "current Lark skills were not recognized"
+    TREE='{"tree":[{"path":"lark-a","type":"tree","sha":"def"}]}'
+    if lark_skills_are_current; then fail "changed Lark skill was missed"; fi
+    TREE='{"tree":[{"path":"lark-a","type":"tree","sha":"abc"},{"path":"lark-b","type":"tree","sha":"abc"}]}'
+    if lark_skills_are_current; then fail "new Lark skill was missed"; fi
+    TREE='not json'
+    if lark_skills_are_current; then fail "invalid response was treated as current"; fi
+  )
+fi
 
 # Extra copies of a managed command are reported; links to the same file are not.
 (

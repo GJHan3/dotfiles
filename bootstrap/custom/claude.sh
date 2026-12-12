@@ -10,7 +10,7 @@ install_claude_native() {
     fi
   else
     installer="$(mktemp "${TMPDIR:-/tmp}/dotfiles-claude-install.XXXXXX")" || return 1
-    if ! curl -fsSL https://claude.ai/install.sh -o "$installer"; then
+    if ! retry curl -fsSL https://claude.ai/install.sh -o "$installer"; then
       rm -f "$installer"
       return 1
     fi

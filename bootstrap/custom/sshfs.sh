@@ -10,7 +10,7 @@ install_latest_sshfs_macos() {
   if [[ $UPDATE_ONLY -eq 0 ]] && command_runs sshfs --version; then
     return 0
   fi
-  release_json="$(curl -fsSL "$SSHFS_RELEASE_API")" || return 1
+  release_json="$(fetch_github_api "$SSHFS_RELEASE_API")" || return 1
   version="$(printf '%s' "$release_json" | sed -n 's/.*"tag_name":[[:space:]]*"sshfs-\([^"]*\)".*/\1/p' | head -n 1)"
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest SSHFS version." >&2; return 1; }
 
@@ -21,9 +21,9 @@ install_latest_sshfs_macos() {
   fi
 
   pkg_url="https://github.com/libfuse/sshfs/releases/download/sshfs-${version}/sshfs-${version}.pkg"
-  if curl -fsIL "$pkg_url" >/dev/null 2>&1; then
+  if retry curl -fsIL "$pkg_url" >/dev/null 2>&1; then
     archive_path="/tmp/sshfs-${version}.pkg"
-    curl -fL "$pkg_url" -o "$archive_path" || return 1
+    retry curl -fL "$pkg_url" -o "$archive_path" || return 1
     run_sudo /usr/sbin/installer -pkg "$archive_path" -target / || return 1
     # Remove the copy built by earlier runs so it cannot shadow the package.
     rm -f "${HOME}/.local/bin/sshfs" || return 1
@@ -44,7 +44,7 @@ install_latest_sshfs_macos() {
   source_dir="/tmp/sshfs-${version}-source"
   build_dir="/tmp/sshfs-${version}-build"
   install_prefix="${HOME}/.local"
-  curl -fL "$source_url" -o "$archive_path" || return 1
+  retry curl -fL "$source_url" -o "$archive_path" || return 1
   rm -rf "$source_dir" "$build_dir" || return 1
   mkdir -p "$source_dir" || return 1
   tar -C "$source_dir" --strip-components=1 -xJf "$archive_path" || return 1

@@ -136,11 +136,32 @@ install_manifest_npm_tools() {
   for_each_manifest_tool install_npm_manifest_row
 }
 
+# The skills CLI locks each skill to the Git tree hash of its folder. Compare
+# those with the upstream tree; any lookup failure means "not current".
+lark_skills_are_current() {
+  local tree
+  need_cmd node || return 1
+  tree="$(fetch_github_api "https://api.github.com/repos/larksuite/cli/git/trees/HEAD:skills")" || return 1
+  printf '%s' "$tree" | node -e '
+    const fs = require("fs");
+    const dir = process.argv[1];
+    const locked = JSON.parse(fs.readFileSync(dir + "/.skill-lock.json", "utf8")).skills;
+    const upstream = JSON.parse(fs.readFileSync(0, "utf8")).tree.filter((entry) => entry.type === "tree");
+    const current = upstream.length > 0 && upstream.every(({ path, sha }) =>
+      locked[path] && locked[path].skillFolderHash === sha && fs.existsSync(`${dir}/skills/${path}/SKILL.md`));
+    process.exit(current ? 0 : 1);
+  ' "${HOME}/.agents" 2>/dev/null
+}
+
 install_lark_skills() {
   tool_selected lark-skills || return 0
   if [[ -f "${HOME}/.agents/skills/lark-shared/SKILL.md" ]]; then
     # The Lark CLI installer already refreshes these skills when it runs.
     [[ $UPDATE_ONLY -eq 1 && $LARK_SKILLS_REFRESHED -eq 0 ]] || return 0
+    if lark_skills_are_current; then
+      echo "Lark skills are already current."
+      return 0
+    fi
   fi
   if ! need_cmd npx; then
     echo "Skipping Lark skills install: npx is not available." >&2

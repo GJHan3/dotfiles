@@ -3,10 +3,13 @@
 # Anonymous API calls are rate-limited per IP, which shared CI runners exhaust.
 # Use GITHUB_TOKEN when present and fall back to an anonymous request.
 fetch_github_api() {
-  if [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -fsSL -H @- "$1" 2>/dev/null && return 0
+  local response
+  if [[ -n "${GITHUB_TOKEN:-}" ]] &&
+    response="$(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" | curl -fsSL -H @- "$1" 2>/dev/null)"; then
+    printf '%s\n' "$response"
+    return 0
   fi
-  curl -fsSL "$1"
+  fetch_url "$1"
 }
 
 latest_github_version() {
@@ -37,7 +40,7 @@ install_neovim_ubuntu() {
   download_url="https://github.com/neovim/neovim/releases/download/stable/${archive_name}"
   tmp_archive="/tmp/${archive_name}"
   install_dir="${HOME}/.local/opt/nvim-linux-${arch}"
-  curl -fL "$download_url" -o "$tmp_archive" || return 1
+  retry curl -fL "$download_url" -o "$tmp_archive" || return 1
   rm -rf "$install_dir" || return 1
   mkdir -p "${HOME}/.local/opt" "${HOME}/.local/bin" || return 1
   tar -C "${HOME}/.local/opt" -xzf "$tmp_archive" || return 1
@@ -53,7 +56,7 @@ unpack_github_release() {
   archive="${work_dir}/${url##*/}"
   unpacked="${work_dir}/unpacked"
   mkdir -p "$unpacked" "${HOME}/.local/bin" || return 1
-  curl -fL "$url" -o "$archive" || return 1
+  retry curl -fL "$url" -o "$archive" || return 1
   case "$archive" in
     *.tar.gz) tar -C "$unpacked" -xzf "$archive" || return 1 ;;
     *.zip) unzip -q "$archive" -d "$unpacked" || return 1 ;;

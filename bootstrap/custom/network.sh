@@ -19,9 +19,9 @@ ensure_tailscale_apt_repository() {
   fi
   ensure_sudo_session || return 1
   sudo mkdir -p "$(dirname "$TAILSCALE_KEYRING")" "$(dirname "$TAILSCALE_SOURCE_FILE")" || return 1
-  curl -fsSL "${TAILSCALE_STABLE_URL}/${distro_id}/${distro_codename}.noarmor.gpg" | sudo tee "$TAILSCALE_KEYRING" >/dev/null || return 1
+  fetch_url "${TAILSCALE_STABLE_URL}/${distro_id}/${distro_codename}.noarmor.gpg" | sudo tee "$TAILSCALE_KEYRING" >/dev/null || return 1
   sudo chmod 0644 "$TAILSCALE_KEYRING" || return 1
-  curl -fsSL "${TAILSCALE_STABLE_URL}/${distro_id}/${distro_codename}.tailscale-keyring.list" | sudo tee "$TAILSCALE_SOURCE_FILE" >/dev/null || return 1
+  fetch_url "${TAILSCALE_STABLE_URL}/${distro_id}/${distro_codename}.tailscale-keyring.list" | sudo tee "$TAILSCALE_SOURCE_FILE" >/dev/null || return 1
 }
 
 installed_tailscale_macos_version() {
@@ -44,7 +44,7 @@ install_tailscale_macos() {
   if [[ $UPDATE_ONLY -eq 0 ]] && installed_tailscale_macos_version >/dev/null; then
     return 0
   fi
-  pkg_href="$(curl -fsSL "${TAILSCALE_STABLE_URL}/" | sed -n 's/.*href="\([^"]*Tailscale-[^"]*-macos\.pkg\)".*/\1/p' | head -n 1)" || return 1
+  pkg_href="$(fetch_url "${TAILSCALE_STABLE_URL}/" | sed -n 's/.*href="\([^"]*Tailscale-[^"]*-macos\.pkg\)".*/\1/p' | head -n 1)" || return 1
   [[ -n "$pkg_href" ]] || { echo "Failed to detect latest Tailscale macOS package." >&2; return 1; }
   case "$pkg_href" in
     http*) pkg_url=$pkg_href ;;
@@ -58,7 +58,7 @@ install_tailscale_macos() {
     return 0
   fi
   tmp_pkg="/tmp/${pkg_name}"
-  curl -fL "$pkg_url" -o "$tmp_pkg" || return 1
+  retry curl -fL "$pkg_url" -o "$tmp_pkg" || return 1
   run_sudo installer -pkg "$tmp_pkg" -target / || return 1
   installed_version="$(installed_tailscale_macos_version || true)"
   if [[ "$installed_version" != "$latest_version" ]]; then
