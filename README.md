@@ -235,7 +235,8 @@ machine, not just this machine itself.
   user-level tool bins such as `~/.local/bin`, npm global bin, `pnpm`, `cargo`,
   `go`, and `bun`.
 - macOS and Ubuntu install the same tools; only platform helpers differ, and the smoke
-  test fails when a tool is declared for just one platform. Ubuntu takes `tmux` (from
+  test fails when a tool is declared for just one platform. Each CI run, including the
+  weekly one, lists the versions both platforms get and warns about large differences. Ubuntu takes `tmux` (from
   the official `tmux/tmux-builds`), `fzf`, `neovim`, `lazygit`, `yazi`, and `stylua`
   from GitHub releases, because apt versions are much older. After the new `tmux` or
   `fzf` works, bootstrap removes the old apt copy unless another package needs it.

@@ -18,6 +18,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bootstrap/installers/`：可复用安装器，目前包括 npm 全局 CLI 安装与健康检查
 - `bootstrap/custom/`：NodeSource、GitHub Release、Tailscale、SSHFS 等不能只靠清单表达的特殊 hook
 - `bootstrap/tests/smoke.sh`：不修改系统的清单、筛选、依赖、双平台计划和失败汇总冒烟测试
+- `bootstrap/tests/compare-versions.sh`：在 CI 的 Ubuntu 上列出两个平台各软件的版本，差距大时只提醒、不判失败
 - `bootstrap/workflow.sh`：Oh My Zsh、字体、链接前后处理和收尾提示；`bootstrap.sh` 只保留入口编排
 
 不要把机器专属配置或敏感信息提交进仓库。本地覆盖配置放在 `~/.config/zsh/local/*.zsh`，
