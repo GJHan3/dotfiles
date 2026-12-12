@@ -145,4 +145,7 @@ if [[ -d "$HOME/.config/zsh/local" ]]; then
   done
 fi
 
-[[ -f ~/.zshrc.local ]] && source ~/.zshrc.local
+# Use if, not &&: a missing file would make the first prompt report an error.
+if [[ -f ~/.zshrc.local ]]; then
+  source ~/.zshrc.local
+fi
