@@ -102,6 +102,30 @@ configure_git_identity() {
   fi
 }
 
+# Each tool should have one install source. Report other copies on PATH instead
+# of removing them, because bootstrap may not have installed them.
+warn_duplicate_manifest_row() {
+  local name=$1 kind=$2 package=$3 command=$4 health=$5 platform=$6 label=$7 fallback=$8
+  local active="" candidate
+  case "$kind" in npm|custom) ;; *) return 0 ;; esac
+  # Node.js ships its own npm, and these rows do not own their command.
+  case "$name" in npm|node|shell-framework|fonts|lark-skills) return 0 ;; esac
+  tool_selected "$name" || return 0
+  platform_matches "$platform" || return 0
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    if [[ -z "$active" ]]; then
+      active=$candidate
+    elif [[ ! "$candidate" -ef "$active" ]]; then
+      print_warning "${label} is installed more than once" "Using ${active}; remove the extra copy at ${candidate} with the tool that installed it."
+    fi
+  done <<<"$(type -ap "$command" 2>/dev/null || true)"
+}
+
+warn_duplicate_installs() {
+  for_each_manifest_tool warn_duplicate_manifest_row
+}
+
 print_post_install_notes() {
   if command_runs codex --version; then
     print_status_header NEXT "Codex CLI"

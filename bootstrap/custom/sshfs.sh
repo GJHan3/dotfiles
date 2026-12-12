@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 
+# Ask the sshfs found first on PATH, so a stale shadowing copy is noticed.
+installed_sshfs_version() {
+  { sshfs -V 2>&1 || true; } | sed -n 's/^SSHFS version \([0-9.]*\).*/\1/p' | head -n 1
+}
+
 install_latest_sshfs_macos() {
   local build_cmd version current_version release_json pkg_url source_url archive_path source_dir build_dir install_prefix
   if [[ $UPDATE_ONLY -eq 0 ]] && command_runs sshfs --version; then
@@ -9,14 +14,7 @@ install_latest_sshfs_macos() {
   version="$(printf '%s' "$release_json" | sed -n 's/.*"tag_name":[[:space:]]*"sshfs-\([^"]*\)".*/\1/p' | head -n 1)"
   [[ "$version" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "Failed to detect a safe latest SSHFS version." >&2; return 1; }
 
-  current_version=""
-  if need_cmd sshfs; then
-    if [[ -r "$SSHFS_VERSION_FILE" ]]; then
-      current_version="$(sed -n '1p' "$SSHFS_VERSION_FILE")"
-    elif need_macos_pkg io.macfuse.installer.components.sshfs; then
-      current_version="$(pkgutil --pkg-info io.macfuse.installer.components.sshfs 2>/dev/null | sed -n 's/^version: //p')"
-    fi
-  fi
+  current_version="$(installed_sshfs_version)"
   # Avoid rebuilding from source when the latest release already works.
   if [[ "$current_version" == "$version" ]] && command_runs sshfs --version; then
     return 0
@@ -27,8 +25,9 @@ install_latest_sshfs_macos() {
     archive_path="/tmp/sshfs-${version}.pkg"
     curl -fL "$pkg_url" -o "$archive_path" || return 1
     run_sudo /usr/sbin/installer -pkg "$archive_path" -target / || return 1
-    mkdir -p "$(dirname "$SSHFS_VERSION_FILE")" || return 1
-    printf '%s\n' "$version" > "$SSHFS_VERSION_FILE" || return 1
+    # Remove the copy built by earlier runs so it cannot shadow the package.
+    rm -f "${HOME}/.local/bin/sshfs" || return 1
+    hash -r
     return 0
   fi
 
@@ -54,8 +53,6 @@ install_latest_sshfs_macos() {
   meson compile -C "$build_dir" || return 1
   mkdir -p "${install_prefix}/bin" || return 1
   install -m 0755 "${build_dir}/sshfs" "${install_prefix}/bin/sshfs" || return 1
-  mkdir -p "$(dirname "$SSHFS_VERSION_FILE")" || return 1
-  printf '%s\n' "$version" > "$SSHFS_VERSION_FILE" || return 1
 }
 
 install_sshfs_macos() {

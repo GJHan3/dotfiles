@@ -157,6 +157,27 @@ assert_not_contains "${TEST_TMP_DIR}/npm-prefix.txt" 'config set registry'
   [[ -z "$(ls -A "$TMPDIR")" ]] || fail "release temporary files were not removed"
 )
 
+# Extra copies of a managed command are reported; links to the same file are not.
+(
+  for dir in first second linked; do mkdir -p "${TEST_TMP_DIR}/dup/${dir}"; done
+  for dir in first second; do
+    printf '#!/bin/sh\n' > "${TEST_TMP_DIR}/dup/${dir}/codex"
+    chmod +x "${TEST_TMP_DIR}/dup/${dir}/codex"
+  done
+  ln -s ../first/codex "${TEST_TMP_DIR}/dup/linked/codex"
+  CURRENT_OS=macos
+  PATH="${TEST_TMP_DIR}/dup/first:${TEST_TMP_DIR}/dup/linked:${TEST_TMP_DIR}/dup/second"
+  warn_duplicate_manifest_row codex npm pkg codex --version all Codex "" > "${TEST_TMP_DIR}/dup.txt"
+)
+assert_contains "${TEST_TMP_DIR}/dup.txt" 'extra copy at .*/second/codex'
+assert_not_contains "${TEST_TMP_DIR}/dup.txt" 'extra copy at .*/linked/codex'
+
+# The SSHFS version comes from the binary itself.
+(
+  sshfs() { printf 'macFUSE mount version 5.5.0\nSSHFS version 3.7.6\nFUSE library version 3.18.3\n' >&2; return 1; }
+  [[ "$(installed_sshfs_version)" == 3.7.6 ]] || fail "SSHFS version parser is wrong"
+)
+
 # A failed Homebrew batch is retried per formula and reports only the broken one.
 (
   fake_brew() { shift; case " $* " in *" broken "*) return 1 ;; esac; }

@@ -42,7 +42,6 @@ TAILSCALE_KEYRING="/usr/share/keyrings/tailscale-archive-keyring.gpg"
 TAILSCALE_SOURCE_FILE="/etc/apt/sources.list.d/tailscale.list"
 MACFUSE_CASK=macfuse
 SSHFS_RELEASE_API="https://api.github.com/repos/libfuse/sshfs/releases/latest"
-SSHFS_VERSION_FILE="${HOME}/.local/state/dotfiles-bootstrap/sshfs.version"
 
 COLOR_RESET=""
 COLOR_BOLD=""
@@ -149,6 +148,7 @@ main() {
   fi
 
   print_post_install_notes
+  warn_duplicate_installs
   print_phase_timings
   if ! print_bootstrap_result; then
     return 1

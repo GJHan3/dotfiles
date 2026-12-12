@@ -114,6 +114,11 @@ After changing the installation architecture, run:
 ./bootstrap/tests/smoke.sh
 ```
 
+Each tool has one install source, listed by `./bootstrap.sh --list`. Do not install the
+same tool again with another package manager: the copies update separately and PATH order
+decides which one runs. Bootstrap ends with a `[WARN]` for every extra copy it finds, but
+does not remove it.
+
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on Ubuntu and macOS
 for every push and weekly, and performs a real install of selected tools on Ubuntu.
 Release lookups use `GITHUB_TOKEN` when it is set, to avoid anonymous API limits.
@@ -123,8 +128,8 @@ dependency:
 
 - macOS: upgrades `macFUSE`, installs the newest official `SSHFS.pkg` when one is
   published, and otherwise builds the newest SSHFS release from source; the
-  source build is installed under `~/.local`, and the resolved release is
-  recorded under `~/.local/state/dotfiles-bootstrap/`
+  source build is installed under `~/.local` and removed once the official package
+  is installed; the installed version is read from `sshfs -V`
 - Ubuntu/Debian: installs the `sshfs` package; standalone Neovim, LazyGit, Yazi,
   and StyLua release binaries are checked with `--version` before activation
   under `~/.local` to avoid unnecessary writes to `/opt` and `/usr/local`
