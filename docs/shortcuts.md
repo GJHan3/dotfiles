@@ -238,12 +238,13 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - 前缀键是反引号 `` ` ``，按两次 `` ` `` 可发送原始前缀
 - `set -g mouse on`: 开启鼠标支持
 - `default-terminal` 使用 `tmux-256color`，减少现代终端能力声明和 `screen-256color` 之间的偏差
+- 整体配色为 Tokyo Night Moon，与 WezTerm 一致；色板写在 `.tmux.conf` 的 `# Theme` 注释里，不依赖插件管理器
+- 面板分界线使用 `║` 双线，当前面板四周的线为电光青配深青底色，模拟霓虹光晕；线条上嵌入面板编号和当前命令，当前面板的标签由青色渐变到电光紫并显示所在目录，其他面板整体压暗；只有一个面板时不显示标签行
 - 对 `xterm*` 终端关闭左右边距能力，避免 WezTerm 在新分屏时擦掉分界线；修改后需要 detach 再重新 attach 才生效
 - 状态栏保留少量科技风图标，并通过 [tmux/status-cpu.sh](../tmux/status-cpu.sh)
   和 [tmux/status-memory.sh](../tmux/status-memory.sh) 显示系统名、CPU 占用、内存用量、日期和时间
 - 主状态栏左侧显示 `🚀 <session>` 和 `🔥 pane <pane编号> <当前命令>`，窗口信息留给窗口列表本身展示
-- 当前窗口格式为更亮的浅紫背景 `🎯 #I:#W`，非当前窗口为淡紫背景 `#I:#W`
-- pane 分界线使用 `double` 风格边框，当前 pane 采用更亮的青色高亮，便于在多分屏时快速定位焦点
+- 当前窗口显示为紫色箭头标签 `🎯 #I:#W`，非当前窗口为灰蓝色文字 `#I:#W`；箭头需要 Nerd Font
 - `set -g set-clipboard on`: 启用 OSC 52 剪贴板支持
 - 鼠标点击窗口标签会切换窗口；点击左侧 session 名会打开放大的 session / window 树选择器
 - `prefix + S`: 打开放大的 session / window 树选择器
