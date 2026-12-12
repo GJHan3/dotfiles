@@ -245,6 +245,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - 对 `xterm*` 终端关闭左右边距能力，避免 WezTerm 在新分屏时擦掉分界线；修改后需要 detach 再重新 attach 才生效
 - 状态栏保留少量科技风图标，并通过 [tmux/status-cpu.sh](../tmux/status-cpu.sh)
   和 [tmux/status-memory.sh](../tmux/status-memory.sh) 显示系统名、CPU 占用、内存用量、日期和时间
+- WezTerm 等终端的标签标题显示当前 tmux 会话名，切换或重命名会话后自动更新；退出 tmux 后恢复为 shell 标题
 - 主状态栏左侧显示 `🚀 <session>` 和 `🔥 pane <pane编号> <当前命令>`（面板有自定义名称时显示名称），窗口信息留给窗口列表本身展示
 - 当前窗口显示为青色箭头标签 `🎯 #I:#W`，非当前窗口为灰蓝色文字 `#I:#W`；箭头需要 Nerd Font
 - `set -g set-clipboard on`: 启用 OSC 52 剪贴板支持
