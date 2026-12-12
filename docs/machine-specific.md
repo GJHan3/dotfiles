@@ -25,7 +25,7 @@ Keep `zsh/.zshrc` organized as a single, linear startup flow:
 2. Core environment loads next: `~/.config/zsh/path.zsh`, then `~/.zsh.secrets` and shared aliases.
 3. Platform detection sets `DOTFILES_OS` to `macos`, `linux`, or `unknown`.
 4. Startup repairs run before the shell framework: X11 `XAUTHORITY` fixup, macOS input-method reset, and terminal mouse-mode reset hooks.
-5. Oh My Zsh and Powerlevel10k are initialized exactly once. Shared plugins are declared in this block.
+5. Oh My Zsh and Powerlevel10k are initialized exactly once. Shared plugins are declared in this block. Inside tmux the prompt then drops the directory, because the pane label shows it.
 6. Shared helper functions load from `config/zsh/functions/*.zsh`, one file per topic: `proxy`, `ssh`, `sshfs`, `tmux`, `tools`, and `x11`.
 7. Terminal integrations run near the end, including iTerm2 shell integration and macOS `DISPLAY=:0` setup.
 8. `~/.config/zsh/local/*.zsh` files load last, so machine-specific aliases, environment variables, proxy settings, and PATH additions can override shared defaults.

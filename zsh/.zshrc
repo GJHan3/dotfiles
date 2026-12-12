@@ -120,6 +120,11 @@ if [[ -r "$HOME/.p10k.zsh" ]]; then
   source "$HOME/.p10k.zsh"
 fi
 
+# Inside tmux the pane label already shows the directory, so keep the prompt short.
+if [[ -n "${TMUX:-}" ]]; then
+  typeset -g POWERLEVEL9K_LEFT_PROMPT_ELEMENTS=(vcs prompt_char)
+fi
+
 # Shared helper functions, one file per topic.
 for functions_rc in "$DOTFILES_REPO_DIR"/config/zsh/functions/*.zsh(N); do
   source "$functions_rc"
