@@ -34,6 +34,9 @@ For a fresh macOS or Ubuntu machine, run:
 ~/dotfiles/bootstrap.sh
 ```
 
+`install.sh` never deletes existing files: anything real at a managed path is moved
+to `~/.local/state/dotfiles-backup/<timestamp>/` before the link is created.
+
 By default, `bootstrap.sh` skips tools that are already installed. Use `--force`
 to reinstall or refresh managed tools:
 

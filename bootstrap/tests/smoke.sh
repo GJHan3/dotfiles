@@ -115,6 +115,16 @@ assert_contains "${TEST_TMP_DIR}/opencode-npm.txt" '^cache add opencode-ai@1.2.3
 assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^@opencode/cli@latest$'
 assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
 
+# install.sh must move real files aside instead of deleting them.
+if command -v zsh > /dev/null 2>&1; then
+  link_home="${TEST_TMP_DIR}/link-home"
+  mkdir -p "${link_home}/.config/nvim"
+  printf 'mine\n' > "${link_home}/.config/nvim/init.lua"
+  HOME="$link_home" PATH=/usr/bin:/bin "$(command -v zsh)" "${REPO_DIR}/install.sh" > /dev/null
+  [[ -L "${link_home}/.config/nvim" ]] || fail "install.sh did not link nvim"
+  grep -qx mine "${link_home}"/.local/state/dotfiles-backup/*/.config/nvim/init.lua || fail "install.sh did not back up existing config"
+fi
+
 NODE_TARGET_MAJOR=""
 NODE_RELEASE_INDEX="file://${TEST_TMP_DIR}/node-index.json"
 resolve_node_target_major
