@@ -250,7 +250,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - 当前窗口显示为青色箭头标签 `🎯 #I:#W`，非当前窗口为灰蓝色文字 `#I:#W`；箭头需要 Nerd Font
 - `set -g set-clipboard on`: 启用 OSC 52 剪贴板支持
 - 鼠标点击窗口标签会切换窗口；点击左侧 session 名会打开放大的 session / window 树选择器
-- 双击底部窗口标签可原地重命名窗口，双击面板顶部的标签行可原地命名面板（由 `tmux/rename-inline.sh` 实现，tmux 3.3 以下改为在底部输入）；按回车保存，按 `Esc` 取消，清空后回车恢复自动名称
+- 双击底部窗口标签可原地重命名窗口，双击面板顶部的标签行或状态栏左侧的面板名可原地命名面板，双击状态栏左侧的会话名可原地重命名会话（由 `tmux/rename-inline.sh` 实现，tmux 3.3 以下改为在底部输入）；按回车保存，按 `Esc` 取消，清空后回车恢复窗口或面板的自动名称，会话名则保持不变
 - `prefix + S`: 打开放大的 session / window 树选择器
 - `prefix + C-s`: 用 `fzf` 选择 session
 - `prefix + L`: 切回上一个 session

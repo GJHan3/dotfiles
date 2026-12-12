@@ -1,9 +1,11 @@
 #!/usr/bin/env -S zsh -f
-# Edit a tmux window or pane name in a one-line popup drawn over its label.
-# Usage: rename-inline.sh window|pane   (Enter saves, Esc cancels, empty resets)
+# Edit a tmux session, window, or pane name in a one-line popup drawn over its label.
+# Usage: rename-inline.sh session|window|pane
+# Enter saves, Esc cancels. An empty name resets a window or pane and keeps a session.
 
 kind=$1
 case $kind in
+  session) info=$(tmux display-message -p '#{session_id} #{session_name}') ;;
   window) info=$(tmux display-message -p '#{window_id} #{window_name}') ;;
   pane)   info=$(tmux display-message -p '#{pane_id} #{@pane_name}') ;;
   *) exit 2 ;;
@@ -19,7 +21,11 @@ bindkey '\e' send-break
 bindkey '^U' kill-whole-line
 vared name 2>/dev/null || exit 0
 
-if [[ $kind == window ]]; then
+if [[ $kind == session ]]; then
+  [[ -n $name ]] || exit 0
+  tmux rename-session -t "$target" -- "$name" 2>/dev/null ||
+    tmux display-message -d 3000 "cannot rename session, name already used: $name"
+elif [[ $kind == window ]]; then
   if [[ -n $name ]]; then
     tmux rename-window -t "$target" -- "$name"
   else
