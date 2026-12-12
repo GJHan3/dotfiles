@@ -5,6 +5,7 @@ This repository stores personal shell and editor configuration for this machine.
 ## Layout
 
 - `zsh/`: zsh and Powerlevel10k config
+- `config/zsh/`: shared PATH setup and helper functions, one file per topic under `functions/`
 - `tmux/.tmux.conf`: tmux settings
 - `config/git/ignore`: global git ignores
 - `config/nvim/`: Neovim config

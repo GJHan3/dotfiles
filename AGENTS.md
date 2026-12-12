@@ -7,6 +7,7 @@
 macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编写。主要目录如下：
 
 - `zsh/`：Zsh 配置，如 `.zshrc`、`.zprofile`、`.p10k.zsh`
+- `config/zsh/`：`path.zsh` 放共享 PATH 逻辑；`functions/` 按主题存放 Shell 辅助函数，由 `.zshrc` 自动加载
 - `tmux/`：Tmux 配置，入口为 `tmux/.tmux.conf`
 - `config/git/`：Git 全局配置片段，例如 `ignore`
 - `config/nvim/`：基于 LazyVim 的 Neovim 配置；`lua/config/` 放基础设置，`lua/plugins/` 放插件定义
@@ -34,7 +35,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh`：
   使用 macOS 自带 Bash 3.2 可接受的语法检查所有安装模块。
 - `./bootstrap/tests/smoke.sh`：执行安装架构的跨平台无副作用冒烟测试。
-- `zsh -n install.sh zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`：检查 Zsh 脚本语法。
+- `zsh -n install.sh zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`（`config/zsh/functions/*.zsh` 逐个检查）：检查 Zsh 脚本语法。
 - `stylua --check config/nvim`：在已安装 `stylua` 时检查 Lua 格式。
 - `nvim --headless '+qa'`：在本机做一次 Neovim 启动冒烟测试。
 
@@ -74,7 +75,7 @@ Ubuntu/Debian 分支判断，不要假设 Homebrew、apt、字体路径或二进
 - 所有模块保持 macOS 系统 Bash 3.2 兼容，不使用关联数组、`mapfile` 或 Bash 4+ 专属语法。
 
 `.zshrc` 的启动顺序维护在 `docs/machine-specific.md#zsh-startup-order`；修改时保持单线性加载流程，
-不要重复初始化 Oh My Zsh 或 Powerlevel10k；共享 PATH 逻辑放在 `config/zsh/path.zsh`，
+不要重复初始化 Oh My Zsh 或 Powerlevel10k；新增辅助函数放进 `config/zsh/functions/<主题>.zsh`，不要写回 `.zshrc`；共享 PATH 逻辑放在 `config/zsh/path.zsh`，
 机器专属覆盖仍放在 `~/.config/zsh/local/*.zsh`。Claude Code 使用官方原生安装器，命令位于 `~/.local/bin/claude`，不使用仓库 wrapper。
 Neovim Lua 配置遵循 `config/nvim/stylua.toml`：2 空格缩进，120 列宽。
 插件文件名应与功能对应，例如 `lua/plugins/lualine.lua`、`lua/plugins/lazygit.lua`。

@@ -159,6 +159,13 @@ assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
 line_list_contains $'node\npkgconf' node || fail "installed formula was not matched"
 if line_list_contains $'node@20\npkgconf' node; then fail "partial formula name was matched"; fi
 
+# Every shared Zsh helper file must parse.
+if command -v zsh > /dev/null 2>&1; then
+  for script in "${REPO_DIR}/zsh/.zshrc" "${REPO_DIR}"/config/zsh/*.zsh "${REPO_DIR}"/config/zsh/functions/*.zsh; do
+    zsh -n "$script" || fail "${script} has a syntax error"
+  done
+fi
+
 # install.sh must move real files aside instead of deleting them.
 if command -v zsh > /dev/null 2>&1; then
   link_home="${TEST_TMP_DIR}/link-home"

@@ -1,6 +1,7 @@
 # Yazi Notes
 
-This repository installs `yazi` and exposes a `y` shell wrapper from `zsh/.zshrc`.
+This repository installs `yazi` and exposes a `y` shell wrapper from
+`config/zsh/functions/tools.zsh`.
 
 Use `y` instead of `yazi` when you want the shell to follow the last directory
 you visited after quitting.

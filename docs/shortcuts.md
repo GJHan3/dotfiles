@@ -58,7 +58,7 @@ Yazi 文件复制和移动现在只保留原生工作流：`Space` 选择，`y` 
 
 ## SSHFS Shell
 
-基于 [zsh/.zshrc](../zsh/.zshrc) 里的快捷函数，可直接复用 `~/.ssh/config`：
+基于 [config/zsh/functions/](../config/zsh/functions/) 里的快捷函数（`ssh.zsh`、`sshfs.zsh`、`x11.zsh`），可直接复用 `~/.ssh/config`：
 X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无需固定放在 `~/dotfiles`。
 
 - `sshhosts`: 列出 `~/.ssh/config` 里的可用 Host 别名
@@ -92,7 +92,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 
 ## Zsh
 
-基于 [zsh/.zshrc](../zsh/.zshrc) 里的辅助函数：
+基于 [zsh/.zshrc](../zsh/.zshrc) 和 [config/zsh/functions/](../config/zsh/functions/) 里的辅助函数：
 
 - 在 macOS 上，如果安装了 `im-select`，新的 shell 会默认切回英文输入法（`ABC`）
 - 输入历史命令前缀时，会显示灰色的自动提示；按右方向键可接受整条建议
@@ -276,7 +276,7 @@ OSC 52 快速检查：
 - 脚本会自动打印当前是否在 `tmux` / `SSH` 环境，并发送一个唯一 token 到 OSC 52 剪贴板通道
 - 最后只需要在本地终端外部粘贴一次，确认结果是否等于终端里显示的 `Expected value`
 
-Shell 辅助命令定义在 [zsh/.zshrc](../zsh/.zshrc)：
+Shell 辅助命令定义在 [config/zsh/functions/tmux.zsh](../config/zsh/functions/tmux.zsh)：
 
 - `tn [name]`: 新建或切换到指定 tmux session；不带参数时会提示输入
 - `ts`: 用 `fzf` 选择并切换 / attach 到现有 tmux session
