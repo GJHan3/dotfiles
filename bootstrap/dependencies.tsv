@@ -1,7 +1,6 @@
 # tool|dependencies
 npm|node
 codex|node,npm
-opencode|node,npm
 claude|curl
 lark-cli|node,npm,lark-skills
 whiteboard-cli|node,npm

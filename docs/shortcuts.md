@@ -105,7 +105,6 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 通过 [bootstrap.sh](../bootstrap.sh) 安装的 AI CLI 也会直接进入 shell `PATH`：
 
 - `codex`: OpenAI Codex CLI
-- `opencode`: 直接运行 `~/.npm-global` 中的 OpenCode V2（`@opencode/cli`）；用 `./bootstrap.sh --only opencode` 迁移，旧插件需按官方迁移指南调整
 - `claude`: 直接运行官方原生安装的 `~/.local/bin/claude`；安装或迁移用 `./bootstrap.sh --only claude`，更新用 `./bootstrap.sh --update --only claude`
 
 ## Neovim

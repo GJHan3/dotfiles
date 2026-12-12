@@ -65,8 +65,7 @@ for platform in macos ubuntu; do
 done
 
 for platform in macos ubuntu; do
-  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --only opencode,lark-cli > "${TEST_TMP_DIR}/${platform}-cli.txt"
-  assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'opencode[[:space:]]+custom[[:space:]]+@opencode/cli@latest'
+  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --only lark-cli > "${TEST_TMP_DIR}/${platform}-cli.txt"
   assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'lark-cli[[:space:]]+custom[[:space:]]+npx-official-install'
   assert_contains "${TEST_TMP_DIR}/${platform}-cli.txt" 'lark-skills[[:space:]]+custom'
 done
@@ -97,26 +96,6 @@ BOOTSTRAP_SOURCE_ONLY=1 . "$BOOTSTRAP_ENTRY"
   ensure_npm_user_prefix
 )
 assert_not_contains "${TEST_TMP_DIR}/npm-prefix.txt" 'config set registry'
-
-# An unsuccessful V2 migration must attempt to restore the exact V1 version.
-mkdir -p "${TEST_TMP_DIR}/npm-root/opencode-ai"
-printf '{}\n' > "${TEST_TMP_DIR}/npm-root/opencode-ai/package.json"
-(
-  npm() {
-    printf '%s\n' "$*" >> "${TEST_TMP_DIR}/opencode-npm.txt"
-    if [[ "$1" == root ]]; then printf '%s\n' "${TEST_TMP_DIR}/npm-root"; fi
-    return 0
-  }
-  node() { printf '1.2.3\n'; }
-  install_npm_global_package() {
-    printf '%s\n' "$1" >> "${TEST_TMP_DIR}/opencode-install.txt"
-    [[ "$1" == opencode-ai@1.2.3 ]]
-  }
-  if install_opencode_v2; then fail "failed migration reported success"; fi
-)
-assert_contains "${TEST_TMP_DIR}/opencode-npm.txt" '^cache add opencode-ai@1.2.3'
-assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^@opencode/cli@latest$'
-assert_contains "${TEST_TMP_DIR}/opencode-install.txt" '^opencode-ai@1.2.3$'
 
 # A healthy npm CLI at the registry version is skipped; an older one is not.
 (

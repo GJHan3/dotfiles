@@ -132,9 +132,6 @@ main() {
 
   begin_phase "npm CLIs"
   install_manifest_npm_tools
-  if tool_selected opencode; then
-    run_optional_step "OpenCode V2" install_opencode_v2
-  fi
   begin_phase "Lark CLI and skills"
   if tool_selected lark-cli; then
     run_optional_step "Lark CLI" install_lark_cli

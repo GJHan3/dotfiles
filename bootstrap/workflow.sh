@@ -111,14 +111,6 @@ print_post_install_notes() {
   else
     print_missing_command_warning "Codex CLI" codex "Codex terminal workflows are unavailable until it is installed." "npm i -g @openai/codex@latest"
   fi
-  if command_runs opencode --version; then
-    print_status_header NEXT "OpenCode CLI"
-    print_command_hint "Run:" opencode
-    print_command_hint "Optional:" "opencode auth login"
-    printf '  Sign in with the model provider you want to use, then start a session.\n'
-  else
-    print_missing_command_warning "OpenCode CLI" opencode "OpenCode terminal workflows are unavailable until it is installed." "./bootstrap.sh --only opencode"
-  fi
   if command_runs claude --version; then
     print_status_header NEXT "Claude Code CLI"
     print_command_hint "Run:" claude
