@@ -18,7 +18,7 @@ jobs:
   checks:
     name: Checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -28,17 +28,27 @@ jobs:
       - name: Install Zsh
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Syntax and ShellCheck
+        run: ./bootstrap/tests/syntax.sh --warnings
       - name: Smoke tests
         run: ./bootstrap/tests/smoke.sh
-      - name: Zsh syntax
-        run: |
-          for file in zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh; do
-            zsh -n "$file"
-          done
       - name: Full install plans
         run: |
           BOOTSTRAP_OS_OVERRIDE=macos ./bootstrap.sh --dry-run
           BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
+      # On Ubuntu, the job below does this with the tmux that bootstrap.sh installs.
+      - name: Install tmux
+        if: runner.os == 'macOS'
+        run: brew install tmux
+      - name: Load the tmux config
+        if: runner.os == 'macOS'
+        run: |
+          tmux -f /dev/null new-session -d
+          tmux source-file tmux/.tmux.conf
+          tmux kill-server
+      - name: Agent messaging
+        if: runner.os == 'macOS'
+        run: ./agents/mcp/agent-msg/tests/test.sh
 
   ubuntu-install:
     name: Real install (Ubuntu)

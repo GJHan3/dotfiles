@@ -18,6 +18,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bootstrap/installers/`：可复用安装器，目前包括 npm 全局 CLI 安装与健康检查
 - `bootstrap/custom/`：NodeSource、GitHub Release、Tailscale、SSHFS 等不能只靠清单表达的特殊 hook
 - `bootstrap/tests/smoke.sh`：不修改系统的清单、筛选、依赖、双平台计划和失败汇总冒烟测试
+- `bootstrap/tests/syntax.sh`：检查仓库内全部脚本的语法，装有 ShellCheck 时一并运行
 - `bootstrap/tests/compare-versions.sh`：在 CI 的 Ubuntu 上列出两个平台各软件的版本，差距大时只提醒、不判失败
 - `bootstrap/links.sh`：全部符号链接，包括自己写的 skill 和 MCP 命令
 - `agents/`：给 AI agent 用的内容；安装或新增 skill、MCP 前先读 `agents/README.md` 并按其中步骤操作；`mcp.tsv` 是 MCP 清单，`skills.tsv` 是别人的 skill 清单，`mcp/<名称>/` 放自己写的 MCP，`skills/<名称>/` 放自己写的 skill
@@ -35,11 +36,10 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `./bootstrap.sh --list`：列出清单中的规范软件名、安装类型、平台和包名。
 - `./bootstrap.sh --dry-run [--only name,...] [--skip name,...]`：只打印选择后的安装计划；
   `BOOTSTRAP_OS_OVERRIDE=ubuntu` 或 `macos` 可在 dry-run 中检查另一平台。
-- `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh bootstrap/links.sh agents/mcp/*/*.sh`：
-  使用 macOS 自带 Bash 3.2 可接受的语法检查所有安装模块。
+- `./bootstrap/tests/syntax.sh`：检查仓库内所有 Shell、Zsh 和 `.mjs` 文件的语法（Bash 用 macOS 自带的 3.2），新增文件自动纳入；
+  装有 ShellCheck 时一并运行，只有 error 判失败，加 `--warnings` 列出警告。
 - `./bootstrap/tests/smoke.sh`：执行安装架构的跨平台无副作用冒烟测试。
 - `./agents/mcp/agent-msg/tests/test.sh`：在独立的 tmux 中用模拟 agent 测试 `agent-msg`。
-- `zsh -n zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`（`config/zsh/functions/*.zsh` 逐个检查）：检查 Zsh 脚本语法。
 - `stylua --check config/nvim`：在已安装 `stylua` 时检查 Lua 格式。
 - `nvim --headless '+qa'`：在本机做一次 Neovim 启动冒烟测试。
 
@@ -104,7 +104,7 @@ Neovim 结构规则见 `config/nvim/README.md`：`lua/config/autocmds.lua` 只�
 架构检测或下载地址逻辑时，至少要检查 macOS 和 Ubuntu/Debian 两侧是否仍能工作。
 启动报错、链接失效、覆盖错误都应视为阻塞问题。
 
-修改 `bootstrap/` 或 `bootstrap.sh` 时，除上述 Bash 语法检查外，至少执行：
+修改 `bootstrap/` 或 `bootstrap.sh` 时，除上述 `syntax.sh` 外，至少执行：
 
 - `./bootstrap/tests/smoke.sh`：统一验证清单结构、依赖展开、过滤、Node 最新主版本解析、单次 sudo
   会话和失败状态。
@@ -112,7 +112,7 @@ Neovim 结构规则见 `config/nvim/README.md`：`lua/config/autocmds.lua` 只�
 - `./bootstrap.sh --dry-run --only <改动的软件名>`：检查本机平台选择和隐式依赖。
 - `BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run --only <改动的软件名>` 与对应的
   `macos` 检查：确认两个平台均不会选择错误的安装器；覆盖值禁止用于真实安装。
-- 推送后 GitHub Actions（`.github/workflows/ci.yml`）会在 Ubuntu 和 macOS 跑上述检查，并在 Ubuntu 真实安装部分软件；新增 GitHub Release 软件时把它加进该安装列表。
+- 推送后 GitHub Actions（`.github/workflows/ci.yml`）会在 Ubuntu 和 macOS 跑上述检查、加载 tmux 配置和 `agent-msg` 测试，并在 Ubuntu 真实安装部分软件；新增 GitHub Release 软件时把它加进该安装列表。
 - `git diff --check`：检查清单分隔、脚本和文档没有空白错误。
 
 凡是修改 `zsh`、`tmux`、`config/nvim`、`yazi` 或其他交互式工具的快捷键、命令入口、

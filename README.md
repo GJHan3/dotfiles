@@ -18,6 +18,7 @@ This repository stores personal shell and editor configuration for this machine.
 - `bootstrap/lib/`: argument parsing, selection, status output, and manifest helpers
 - `bootstrap/platforms/`: Homebrew and Ubuntu/Debian package-manager adapters
 - `bootstrap/installers/` and `bootstrap/custom/`: npm installer and special hooks
+- `bootstrap/tests/syntax.sh`: syntax of every shell and JavaScript file, plus ShellCheck if installed
 - `bootstrap/tests/smoke.sh`: side-effect-free architecture and platform-plan tests
 - `bootstrap/links.sh`: links managed files into `$HOME` and `~/.config`
 - `agents/`: MCP servers and skills for Claude, Codex, and agy; see [agents/README.md](agents/README.md)
@@ -112,6 +113,7 @@ or source builds live as small hooks under `bootstrap/custom/`.
 After changing the installation architecture, run:
 
 ```sh
+./bootstrap/tests/syntax.sh
 ./bootstrap/tests/smoke.sh
 ```
 

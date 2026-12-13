@@ -28,13 +28,6 @@ assert_not_contains() {
   fi
 }
 
-for script in "$BOOTSTRAP_ENTRY" "${REPO_DIR}"/bootstrap/lib/*.sh \
-  "${REPO_DIR}"/bootstrap/installers/*.sh "${REPO_DIR}"/bootstrap/custom/*.sh \
-  "${REPO_DIR}"/bootstrap/platforms/*.sh "${REPO_DIR}/bootstrap/workflow.sh" \
-  "${REPO_DIR}/bootstrap/links.sh" "${REPO_DIR}"/agents/mcp/*/*.sh; do
-  /bin/bash -n "$script"
-done
-
 "$BOOTSTRAP_ENTRY" --list > "${TEST_TMP_DIR}/list.txt"
 assert_contains "${TEST_TMP_DIR}/list.txt" '^codex[[:space:]]+npm[[:space:]]+all'
 
@@ -261,13 +254,6 @@ assert_not_contains "${TEST_TMP_DIR}/dup.txt" 'extra copy at .*/linked/codex'
 )
 line_list_contains $'node\npkgconf' node || fail "installed formula was not matched"
 if line_list_contains $'node@20\npkgconf' node; then fail "partial formula name was matched"; fi
-
-# Every shared Zsh helper file must parse.
-if command -v zsh > /dev/null 2>&1; then
-  for script in "${REPO_DIR}/zsh/.zshrc" "${REPO_DIR}"/config/zsh/*.zsh "${REPO_DIR}"/config/zsh/functions/*.zsh; do
-    zsh -n "$script" || fail "${script} has a syntax error"
-  done
-fi
 
 # Linking must move real files aside instead of deleting them.
 link_home="${TEST_TMP_DIR}/link-home"
