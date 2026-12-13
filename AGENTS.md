@@ -19,7 +19,8 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bootstrap/custom/`：NodeSource、GitHub Release、Tailscale、SSHFS 等不能只靠清单表达的特殊 hook
 - `bootstrap/tests/smoke.sh`：不修改系统的清单、筛选、依赖、双平台计划和失败汇总冒烟测试
 - `bootstrap/tests/compare-versions.sh`：在 CI 的 Ubuntu 上列出两个平台各软件的版本，差距大时只提醒、不判失败
-- `bootstrap/links.sh`：全部符号链接
+- `bootstrap/links.sh`：全部符号链接，包括自己写的 skill 和 MCP 命令
+- `agents/`：给 AI agent 用的内容，规则见 `agents/README.md`；`mcp.tsv` 是 MCP 清单，`mcp/<名称>/` 放自己写的 MCP，`skills/<名称>/` 放自己写的 skill
 - `bootstrap/workflow.sh`：Oh My Zsh、字体、链接前后处理和收尾提示；`bootstrap.sh` 只保留入口编排
 
 不要把机器专属配置或敏感信息提交进仓库。本地覆盖配置放在 `~/.config/zsh/local/*.zsh`，
@@ -28,15 +29,16 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 ## 构建、测试与开发命令
 
 - `./bootstrap.sh --link`：只把仓库中的配置链接到当前用户目录，不安装软件。
-- `./bootstrap.sh`：安装依赖、字体、Oh My Zsh、Powerlevel10k，并建立符号链接。
+- `./bootstrap.sh`：安装依赖、字体、Oh My Zsh、Powerlevel10k，并建立符号链接、接入 MCP。
   其中 macOS 走 Homebrew，Ubuntu/Debian 会额外下载 Neovim 稳定版和 LazyGit 官方发布包。
 - `./bootstrap.sh --update`：把已管理软件更新到当前来源的最新版，不执行符号链接和用户配置步骤。
 - `./bootstrap.sh --list`：列出清单中的规范软件名、安装类型、平台和包名。
 - `./bootstrap.sh --dry-run [--only name,...] [--skip name,...]`：只打印选择后的安装计划；
   `BOOTSTRAP_OS_OVERRIDE=ubuntu` 或 `macos` 可在 dry-run 中检查另一平台。
-- `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh bootstrap/links.sh`：
+- `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh bootstrap/links.sh agents/mcp/*/*.sh`：
   使用 macOS 自带 Bash 3.2 可接受的语法检查所有安装模块。
 - `./bootstrap/tests/smoke.sh`：执行安装架构的跨平台无副作用冒烟测试。
+- `./agents/mcp/agent-msg/tests/test.sh`：在独立的 tmux 中用模拟 agent 测试 `agent-msg`。
 - `zsh -n zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`（`config/zsh/functions/*.zsh` 逐个检查）：检查 Zsh 脚本语法。
 - `stylua --check config/nvim`：在已安装 `stylua` 时检查 Lua 格式。
 - `nvim --headless '+qa'`：在本机做一次 Neovim 启动冒烟测试。

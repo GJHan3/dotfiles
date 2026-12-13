@@ -6,6 +6,7 @@ agy|curl
 lark-cli|node,npm,lark-skills
 whiteboard-cli|node,npm
 lark-skills|node,npm
+agent-mcp|node
 sshfs|glib,meson,ninja,pkgconf
 shell-framework|git
 fonts|curl

@@ -6,6 +6,9 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOTSTRAP_DIR="${DOTFILES_DIR}/bootstrap"
 TOOLS_MANIFEST="${BOOTSTRAP_DIR}/tools.tsv"
 DEPENDENCY_MANIFEST="${BOOTSTRAP_DIR}/dependencies.tsv"
+AGENTS_DIR="${DOTFILES_DIR}/agents"
+MCP_MANIFEST="${AGENTS_DIR}/mcp.tsv"
+MCP_STATE_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/dotfiles/agent-mcp.tsv"
 LINK_BACKUP_DIR="${HOME}/.local/state/dotfiles-backup/$(date +%Y%m%d-%H%M%S)-$$"
 
 OH_MY_ZSH_DIR="${HOME}/.oh-my-zsh"
@@ -62,6 +65,8 @@ COLOR_COMMAND=""
 . "${BOOTSTRAP_DIR}/lib/manifest.sh"
 # shellcheck source=bootstrap/installers/npm.sh
 . "${BOOTSTRAP_DIR}/installers/npm.sh"
+# shellcheck source=bootstrap/installers/agent-mcp.sh
+. "${BOOTSTRAP_DIR}/installers/agent-mcp.sh"
 # shellcheck source=bootstrap/links.sh
 . "${BOOTSTRAP_DIR}/links.sh"
 # shellcheck source=bootstrap/custom/cli.sh
@@ -156,6 +161,12 @@ main() {
     configure_git_identity
     set_default_shell_to_zsh
   fi
+
+  begin_phase "Agent MCP servers"
+  if tool_selected agent-mcp; then
+    run_optional_step "Agent MCP servers" install_agent_mcps
+  fi
+  end_phase
 
   print_post_install_notes
   warn_duplicate_installs

@@ -251,6 +251,16 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 - `set -g set-clipboard on`: 启用 OSC 52 剪贴板支持
 - 鼠标点击窗口标签会切换窗口；点击左侧 session 名会打开放大的 session / window 树选择器
 - 双击底部窗口标签可原地重命名窗口，双击面板顶部的标签行或状态栏左侧的面板名可原地命名面板，双击状态栏左侧的会话名可原地重命名会话（由 `tmux/rename-inline.sh` 实现，tmux 3.3 以下改为在底部输入）；按回车保存，按 `Esc` 取消，清空后回车恢复窗口或面板的自动名称，会话名则保持不变
+- `agent-msg`: 让 tmux 里打开的 Claude、Codex、agy 互相发消息（程序在 `agents/mcp/agent-msg/`）；消息直接出现在对方的输入框里，全程可见
+  - 默认只在当前 tmux 会话内通信；联系其他会话必须写明会话名，例如 `blog:codex`，此时各终端的状态栏会提示 5 秒
+  - `agent-msg list [--all]`: 列出当前会话（或全部会话）的 agent、面板 ID、名称，以及能否接收消息
+  - `agent-msg send <面板名|面板ID|类型> "内容"`: 发送消息；对方停在权限确认或正在输入时自动排队，等输入框空出来再送达，不会误按确认；30 分钟仍送不到就放弃，并在状态栏提示
+  - `agent-msg log [条数]`: 查看最近的消息和送达结果（默认 20 条）
+  - `agent-msg status` / `agent-msg stop`: 查看 / 停止后台守护进程；停止后未送达的消息会保留，下一条消息会自动重新启动它
+  - 守护进程（`agents/mcp/agent-msg/daemon.mjs`）每个用户一个，由第一条消息自动启动，tmux 全部退出后自动结束；只监听本机 Unix socket，不开网络端口；记录和队列以明文保存在 `~/.local/state/agent-msg/`，仅当前用户可读，记录约 1 MB 后删除较早的一半
+  - `agent-msg reset`: 清除次数限制；每两个面板 30 分钟内最多 10 条消息，只能由用户清除
+  - 各 agent 通过 MCP 使用同一功能（工具为 `list_agents` 和 `send_message`），Codex 因此不受沙箱禁止访问 tmux 的影响；由 `./bootstrap.sh --only agent-mcp` 接入，重启 agent 后生效
+  - 各 agent 的权限规则不变，是否允许自动回复由用户在各自面板或设置里决定
 - `prefix + S`: 打开放大的 session / window 树选择器，默认展开窗口，选中行为紫红色；只有会话带编号，按 `0`–`9` 直接切换到对应会话；选中窗口时预览其中所有面板，选中会话时每个窗口只预览当前面板
 - `prefix + C-s`: 用 `fzf` 选择 session
 - `prefix + L`: 切回上一个 session

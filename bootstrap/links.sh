@@ -14,6 +14,44 @@ link_managed() {
   ln -sfn "$source_path" "$target"
 }
 
+# Link one skill, but never replace a skill of the same name from somewhere else.
+link_skill() {
+  local source_path=$1 target=$2
+  if [[ -e "$target" || -L "$target" ]] && [[ "$(readlink "$target" 2>/dev/null)" != "${AGENTS_DIR}/skills/"* ]]; then
+    print_warning "Skill not linked" "${target} already exists; rename ${source_path}."
+    return 0
+  fi
+  link_managed "$source_path" "$target"
+}
+
+# Own skills are the folders in agents/skills; each one is linked separately, next to
+# skills that other installers manage. Codex and agy read ~/.agents/skills.
+link_agent_skills() {
+  local skill_dir target_dir link
+  for target_dir in "${HOME}/.agents/skills" "${HOME}/.claude/skills"; do
+    for link in "$target_dir"/*; do
+      # Remove links to skills that were deleted from this repository.
+      if [[ -L "$link" && ! -e "$link" && "$(readlink "$link")" == "${AGENTS_DIR}/skills/"* ]]; then
+        rm "$link" || return 1
+      fi
+    done
+    for skill_dir in "${AGENTS_DIR}"/skills/*; do
+      [[ -f "${skill_dir}/SKILL.md" ]] || continue
+      link_skill "$skill_dir" "${target_dir}/${skill_dir##*/}" || return 1
+    done
+  done
+}
+
+# Own MCP servers: agents/mcp/<name>/<name>.sh becomes the command <name>.
+link_agent_commands() {
+  local server_dir name
+  for server_dir in "${AGENTS_DIR}"/mcp/*; do
+    name=${server_dir##*/}
+    [[ -x "${server_dir}/${name}.sh" ]] || continue
+    link_managed "${server_dir}/${name}.sh" "${HOME}/.local/bin/${name}" || return 1
+  done
+}
+
 install_yazi_plugins() {
   (cd "${HOME}/.config/yazi" && ya pkg install)
 }
@@ -32,6 +70,8 @@ link_dotfiles() {
   link_managed "${DOTFILES_DIR}/config/git" "${HOME}/.config/git"
   link_managed "${DOTFILES_DIR}/config/nvim" "${HOME}/.config/nvim"
   link_managed "${DOTFILES_DIR}/config/yazi" "${HOME}/.config/yazi"
+  link_agent_commands
+  link_agent_skills
   if need_cmd ya; then
     run_optional_step "Yazi plugins" install_yazi_plugins
   fi

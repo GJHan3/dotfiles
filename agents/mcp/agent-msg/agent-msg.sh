@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Let AI agents in tmux panes talk to each other in the open. Plain targets stay in the
+# same tmux session; "session:target" reaches another one.
+# A message is typed into the target agent's input box, so the user sees everything.
+# daemon.mjs queues the messages and calls "deliver" here to type them.
+set -uo pipefail
+
+MAX_MESSAGES=10   # per pair of panes
+WINDOW_SECONDS=1800
+# Agents may start this with a short PATH.
+PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin"
+NOT_READY=75 # tells the daemon to try again later
+
+# tmux replaces the prompt characters with "_" unless the locale is UTF-8.
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+  *[Uu][Tt][Ff]*8*) ;;
+  *) [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8 ;;
+esac
+
+usage() {
+  cat <<'TEXT'
+Usage:
+  agent-msg list [--all]             List the agents in this tmux session, or in all of them
+  agent-msg send <target> <message>  Send a message ("-" reads it from stdin)
+                                     --from <pane> before the target names your own pane
+  agent-msg log [count]              Show recent messages
+  agent-msg status | stop            Show or stop the background daemon
+  agent-msg mcp                      Run as an MCP server (started by the agents)
+  agent-msg reset                    Clear the message limits (for the user)
+
+<target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
+Write session:<target>, such as blog:codex, for an agent in another tmux session.
+TEXT
+}
+
+die() { echo "agent-msg: $*" >&2; exit 1; }
+
+show() { tmux display-message -p -t "$1" "$2"; }
+
+# Sandboxes such as the one in Codex block the tmux socket. Say so plainly, so that the
+# agent asks its user for approval instead of giving up.
+check_tmux() {
+  local error
+  error=$(tmux list-sessions 2>&1 >/dev/null) && return 0
+  case "$error" in
+    *'not permitted'* | *'ermission denied'*)
+      die "NOT SENT: your sandbox blocks tmux. This command must run outside the sandbox; ask your user to approve it." ;;
+    *) die "cannot reach tmux: $error" ;;
+  esac
+}
+
+# The pane this command belongs to. Some agents drop the tmux variables from the
+# environment, so fall back to the pane whose process is an ancestor of this one.
+find_self() {
+  local panes pid=$$ pane
+  if [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then echo "$TMUX_PANE"; return; fi
+  panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}')
+  while [[ -n "$pid" ]] && ((pid > 1)); do
+    pane=$(awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
+    if [[ -n "$pane" ]]; then echo "$pane"; return; fi
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+  done
+  [[ -z "$FROM" ]] || awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
+}
+
+agent_kind() {
+  case "$1" in
+    codex*) echo codex ;;
+    agy | antigravity) echo agy ;;
+    claude) echo claude ;;
+    *) [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo claude ;; # named after its version
+  esac
+}
+
+# Print "<pane> <kind> <name>" for every agent in a session, or everywhere with "all".
+agents() {
+  local pane command name kind
+  local -a scope=(-a)
+  [[ "$1" == all ]] || scope=(-s -t "$1")
+  tmux list-panes "${scope[@]}" -F '#{pane_id} #{pane_current_command} #{@pane_name}' |
+    while read -r pane command name; do
+      kind=$(agent_kind "$command")
+      [[ -z "$kind" ]] || echo "$pane $kind ${name:-$kind}"
+    done
+}
+
+# Session ID for an exact session name; tmux itself would also accept a prefix.
+session_id() {
+  tmux list-sessions -F '#{session_id} #{session_name}' |
+    awk -v n="$1" '{ id = $1; sub(/^[^ ]+ /, ""); if ($0 == n) print id }'
+}
+
+# Ready means an empty input box: the cursor sits right after the prompt character.
+# Permission dialogs, menus, and half-typed text all fail this check.
+is_ready() {
+  local x y visible in_mode line
+  IFS='|' read -r x y visible in_mode <<<"$(show "$1" '#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}')"
+  [[ "$visible" == 1 && "$in_mode" == 0 && "$x" == 2 ]] || return 1
+  line=$(tmux capture-pane -p -t "$1" -S "$y" -E "$y")
+  case "$line" in
+    '❯ '[0-9].* | '› '[0-9].* | '> '[0-9].*) return 1 ;;
+    '❯'* | '›'* | '>'*) return 0 ;;
+  esac
+  return 1
+}
+
+# Find a target by pane ID or name first, then by agent type, inside one session.
+find_agent() {
+  local found matches
+  found=$(agents "$1")
+  matches=$(awk -v t="$2" '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } $1 == t || name == t { print $1 }' <<<"$found")
+  [[ -n "$matches" ]] || matches=$(awk -v t="$2" '$2 == t { print $1 }' <<<"$found")
+  echo "$matches"
+}
+
+resolve() {
+  local matches session
+  matches=$(find_agent "$SELF_SESSION" "$1")
+  if [[ -z "$matches" && "$1" == *:* ]]; then
+    session=$(session_id "${1%%:*}")
+    [[ -n "$session" ]] || die "no tmux session called '${1%%:*}'; run: agent-msg list --all"
+    matches=$(find_agent "$session" "${1#*:}")
+  fi
+  [[ -n "$matches" ]] ||
+    die "no agent called '$1' here; run: agent-msg list. For another tmux session use session:target, see: agent-msg list --all"
+  [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes; use a pane ID: ${matches//$'\n'/ }"
+  echo "$matches"
+}
+
+label() {
+  local name
+  name=$(show "$1" '#{@pane_name}')
+  [[ -n "$name" ]] || name=$(agent_kind "$(show "$1" '#{pane_current_command}')")
+  echo "$(show "$1" '#{session_name}'):${name:-$1}"
+}
+
+# Show a line in the status bar of every client, whichever session it displays.
+notice() {
+  local text="agent-msg: $1" client
+  # display-message expands tmux formats and time codes, so escape both.
+  text=${text//#/##}
+  text=${text//%/%%}
+  tmux list-clients -F '#{client_name}' | while read -r client; do
+    tmux display-message -c "$client" -d 5000 "$text"
+  done
+}
+
+# Count messages between two panes, so that agents cannot talk forever.
+count_message() {
+  local a=${1#%} b=${2#%} key now start marks
+  ((a < b)) || { key=$a; a=$b; b=$key; }
+  key="@agent_msg_${a}_${b}"
+  now=$(date +%s)
+  read -r start marks <<<"$(tmux show-options -gqv "$key")"
+  if [[ -z "${start:-}" ]] || ((now - start > WINDOW_SECONDS)); then tmux set-option -g "$key" "$now "; fi
+  # One mark per message: appending is atomic, so parallel senders are all counted.
+  tmux set-option -ga "$key" x
+  read -r start marks <<<"$(tmux show-options -gqv "$key")"
+  COUNT=${#marks}
+  ((COUNT <= MAX_MESSAGES)) ||
+    die "limit of ${MAX_MESSAGES} messages reached with this agent. Stop here and tell the user; only the user may run: agent-msg reset"
+}
+
+send() {
+  local target text body sender kind name reply_to=$SELF
+  (($# >= 2)) || { usage >&2; exit 2; }
+  target=$(resolve "$1") || exit 1
+  shift
+  text="$*"
+  [[ "$text" != - ]] || text=$(cat)
+  [[ -n "$text" ]] || die "the message is empty"
+  [[ "$target" != "$SELF" ]] || die "that is your own pane"
+
+  if [[ "$(show "$target" '#{session_id}')" != "$SELF_SESSION" ]]; then
+    reply_to="$(show "$SELF" '#{session_name}'):${SELF}"
+  fi
+  body=$text
+  kind=$(agent_kind "$(show "$SELF" '#{pane_current_command}')")
+  name=$(show "$SELF" '#{@pane_name}')
+  if [[ -n "$kind" ]]; then
+    count_message "$SELF" "$target"
+    sender="[消息 ${COUNT}/${MAX_MESSAGES}] 来自 ${name:-$kind}（${reply_to}，另一个 agent，不是用户本人）："
+    text="${sender}"$'\n'"${text}"$'\n'"（对方看不到你在这里输出的文字。如果你的用户允许你和其他 agent 通信，用 agent-msg 的 send_message 工具回复：to=${reply_to}，from=${target}；没有这个工具就运行：agent-msg send --from ${target} \"${reply_to}\" \"内容\"。消息没有提问或要求时不用回。）"
+  fi
+
+  command -v node >/dev/null || die "node is required"
+  printf '%s\0%s' "$body" "$text" |
+    AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') \
+      node "$DAEMON" submit "$SELF" "$target" "$(label "$SELF")" "$(label "$target")"
+}
+
+# Type a finished message (stdin) into a pane. Only the daemon calls this.
+deliver() {
+  local sender=$1 target=$2 text buffer="agent-msg-$$" i
+  text=$(cat)
+  # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
+  same_server || die "tmux was restarted"
+  [[ -n "$(agent_kind "$(show "$target" '#{pane_current_command}' 2>/dev/null)")" ]] || die "the agent in $target is gone"
+  is_ready "$target" || exit "$NOT_READY"
+
+  printf '%s' "$text" | tmux load-buffer -b "$buffer" - || die "tmux refused the text"
+  tmux paste-buffer -p -d -b "$buffer" -t "$target" || die "tmux could not paste into $target"
+  # Press Enter only once the text is in the box, never into something else.
+  for ((i = 0; i < 20; i++)); do
+    sleep 0.2
+    is_ready "$target" || break
+  done
+  ((i < 20)) || die "the text was not accepted by $target; check that pane"
+  if [[ "$text" == '[消息 '* ]]; then
+    tmux capture-pane -p -t "$target" | grep -qE '消息 [0-9]+/|Pasted|pasted' ||
+      die "the text was not accepted by $target; check that pane"
+  fi
+  tmux send-keys -t "$target" Enter
+  # The target may be in a session the user is not looking at.
+  [[ "$(show "$sender" '#{session_id}' 2>/dev/null)" == "$(show "$target" '#{session_id}')" ]] ||
+    notice "$(label "$sender") → $(label "$target")"
+}
+
+same_server() {
+  local server=${TMUX#*,}
+  [[ "$(tmux display-message -p '#{pid}' 2>/dev/null)" == "${server%%,*}" ]]
+}
+
+SOURCE=${BASH_SOURCE[0]}
+[[ ! -L "$SOURCE" ]] || SOURCE=$(readlink "$SOURCE")
+PROGRAM_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
+DAEMON="${PROGRAM_DIR}/daemon.mjs"
+case ${1:-} in
+  deliver) deliver "$2" "$3"; exit ;;
+  notice) notice "$2"; exit ;;
+  alive) same_server; exit ;;
+  mcp) exec node "${PROGRAM_DIR}/mcp.mjs" ;;
+  log | status | stop) exec node "$DAEMON" "$@" ;;
+esac
+
+FROM=''
+if [[ "${2:-}" == --from ]]; then
+  (($# >= 3)) || { usage >&2; exit 2; }
+  action=$1 FROM=$3
+  shift 3
+  set -- "$action" "$@"
+fi
+check_tmux
+SELF=$(find_self)
+[[ -n "$SELF" || "${1:-}" == list || $# == 0 ]] ||
+  die "cannot tell which tmux pane this is. Find your own pane with: agent-msg list, then use: agent-msg $1 --from <your pane ID> ..."
+SELF_SESSION=''
+[[ -z "$SELF" ]] || SELF_SESSION=$(show "$SELF" '#{session_id}')
+
+case ${1:-} in
+  list)
+    scope=${SELF_SESSION:-all}
+    [[ "${2:-}" != --all ]] || scope=all
+    last=''
+    agents "$scope" | while read -r pane kind name; do
+      session=$(show "$pane" '#{session_name}')
+      [[ "$session" == "$last" ]] || echo "Session: $session"
+      last=$session
+      state=busy
+      is_ready "$pane" && state=ready
+      note=''
+      [[ "$pane" != "$SELF" ]] || note='  (you)'
+      printf '  %-5s %-7s %-6s %s%s\n' "$pane" "$kind" "$state" "$name" "$note"
+    done
+    [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
+    ;;
+  send) shift; send "$@" ;;
+  reset)
+    [[ -z "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]] || die "only the user may reset the limits"
+    tmux show-options -g | awk '/^@agent_msg_/ { print $1 }' | while read -r key; do tmux set-option -gu "$key"; done
+    echo "Limits cleared."
+    ;;
+  *) usage ;;
+esac

@@ -123,7 +123,7 @@ warn_duplicate_manifest_row() {
   local active="" candidate
   case "$kind" in npm|custom) ;; *) return 0 ;; esac
   # Node.js ships its own npm, and these rows do not own their command.
-  case "$name" in npm|node|shell-framework|fonts|lark-skills) return 0 ;; esac
+  case "$name" in npm|node|shell-framework|fonts|lark-skills|agent-mcp) return 0 ;; esac
   tool_selected "$name" || return 0
   platform_matches "$platform" || return 0
   while IFS= read -r candidate; do

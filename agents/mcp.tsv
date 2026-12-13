@@ -1,0 +1,4 @@
+# name|type|agents|target
+# type: stdio (target is a command; ~ means the home directory) or http (target is a URL).
+# agents: comma-separated list of claude, codex, agy. Never put secrets in this file.
+agent-msg|stdio|claude,codex,agy|~/.local/bin/agent-msg mcp

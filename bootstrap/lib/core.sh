@@ -271,7 +271,7 @@ Usage: ./bootstrap.sh [options]
 Without options: install missing tools, link the dotfiles, and set up this machine.
 
 Options:
-  --link           Only link the dotfiles; install nothing.
+  --link           Only link the dotfiles and own skills; install nothing.
   --update         Install missing and update existing tools only; skip relinking and
                    user config. Healthy tools already at the latest version are kept.
   --list           List all tools in the manifest and exit.

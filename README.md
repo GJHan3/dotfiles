@@ -20,13 +20,14 @@ This repository stores personal shell and editor configuration for this machine.
 - `bootstrap/installers/` and `bootstrap/custom/`: npm installer and special hooks
 - `bootstrap/tests/smoke.sh`: side-effect-free architecture and platform-plan tests
 - `bootstrap/links.sh`: links managed files into `$HOME` and `~/.config`
+- `agents/`: MCP servers and skills for Claude, Codex, and agy; see [agents/README.md](agents/README.md)
 
 ## Usage
 
 `bootstrap.sh` is the only entry point:
 
 ```sh
-~/dotfiles/bootstrap.sh            # new machine: install tools, link dotfiles
+~/dotfiles/bootstrap.sh            # new machine: install tools, link dotfiles, set up agents
 ~/dotfiles/bootstrap.sh --link     # only link the dotfiles, after adding or moving files
 ~/dotfiles/bootstrap.sh --update   # only install missing tools and update the rest
 ```
@@ -309,3 +310,5 @@ machine, not just this machine itself.
 - `~/.config/git`
 - `~/.config/nvim`
 - `~/.config/yazi`
+- `~/.local/bin/<name>` for each own MCP server in `agents/mcp/`
+- `~/.agents/skills/<name>` and `~/.claude/skills/<name>` for each own skill in `agents/skills/`

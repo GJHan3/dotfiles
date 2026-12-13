@@ -31,7 +31,7 @@ assert_not_contains() {
 for script in "$BOOTSTRAP_ENTRY" "${REPO_DIR}"/bootstrap/lib/*.sh \
   "${REPO_DIR}"/bootstrap/installers/*.sh "${REPO_DIR}"/bootstrap/custom/*.sh \
   "${REPO_DIR}"/bootstrap/platforms/*.sh "${REPO_DIR}/bootstrap/workflow.sh" \
-  "${REPO_DIR}/bootstrap/links.sh"; do
+  "${REPO_DIR}/bootstrap/links.sh" "${REPO_DIR}"/agents/mcp/*/*.sh; do
   /bin/bash -n "$script"
 done
 
@@ -280,8 +280,69 @@ printf 'mine\n' > "${link_home}/.config/nvim/init.lua"
   link_dotfiles > /dev/null
 )
 [[ -L "${link_home}/.config/nvim" && -L "${link_home}/.zshrc" ]] || fail "--link did not link the dotfiles"
+[[ -x "${link_home}/.local/bin/agent-msg" ]] || fail "--link did not link agent-msg"
 grep -qx mine "${link_home}"/.local/state/dotfiles-backup/*/.config/nvim/init.lua || fail "--link did not back up existing config"
 if "$BOOTSTRAP_ENTRY" --link --only git > /dev/null 2>&1; then fail "--link was combined with --only"; fi
+
+# Own skills are linked one by one; skills from elsewhere are never replaced.
+(
+  HOME="${TEST_TMP_DIR}/own-skills-home"
+  AGENTS_DIR="${TEST_TMP_DIR}/own-agents"
+  mkdir -p "${AGENTS_DIR}"/skills/{mine,taken,draft} "${HOME}/.agents/skills/taken" "${HOME}/.claude/skills"
+  touch "${AGENTS_DIR}"/skills/{mine,taken}/SKILL.md "${HOME}/.agents/skills/taken/theirs"
+  ln -s /nowhere "${HOME}/.claude/skills/foreign"
+  link_agent_skills > "${TEST_TMP_DIR}/own-skills.txt"
+  [[ -f "${HOME}/.agents/skills/mine/SKILL.md" && -f "${HOME}/.claude/skills/mine/SKILL.md" ]] || fail "own skill was not linked"
+  [[ -f "${HOME}/.agents/skills/taken/theirs" ]] || fail "an existing skill was replaced"
+  [[ ! -e "${HOME}/.claude/skills/draft" ]] || fail "a folder without SKILL.md was linked"
+  rm -r "${AGENTS_DIR}/skills/mine"
+  link_agent_skills > /dev/null
+  [[ ! -L "${HOME}/.claude/skills/mine" && -L "${HOME}/.claude/skills/foreign" ]] || fail "stale skill cleanup is wrong"
+)
+assert_contains "${TEST_TMP_DIR}/own-skills.txt" 'taken already exists'
+
+# MCP entries: add, skip when current, update, keep the user's own, and remove old ones.
+validate_mcp_manifest || fail "agents/mcp.tsv is invalid"
+(
+  HOME="${TEST_TMP_DIR}/mcp-home"
+  MCP_MANIFEST="${TEST_TMP_DIR}/mcp.tsv"
+  MCP_STATE_FILE="${HOME}/state/agent-mcp.tsv"
+  mkdir -p "${HOME}/config/claude" "${HOME}/config/codex"
+  link_agent_commands() { return 0; }
+  need_cmd() { [[ "$1" != agy ]]; }
+  fake_agent() {
+    local agent=$1 name
+    shift 2
+    case "$1" in
+      get) [[ -e "${HOME}/config/${agent}/$2" ]] ;;
+      add)
+        printf '%s %s\n' "$agent" "$*" >> "${HOME}/calls"
+        name=$2
+        [[ "$name" != --scope ]] || name=$4
+        [[ "$name" != --transport ]] || name=$6
+        touch "${HOME}/config/${agent}/${name}"
+        ;;
+      remove) printf '%s %s\n' "$agent" "$*" >> "${HOME}/calls"; rm "${HOME}/config/${agent}/${*: -1}" ;;
+    esac
+  }
+  claude() { fake_agent claude "$@"; }
+  codex() { fake_agent codex "$@"; }
+  sync() { : > "${HOME}/calls"; install_agent_mcps > "${HOME}/out" || fail "MCP setup failed"; }
+
+  printf 'own|stdio|claude,codex,agy|~/bin/own mcp\nweb|http|codex|https://example.invalid/mcp\n' > "$MCP_MANIFEST"
+  touch "${HOME}/config/claude/own"
+  sync
+  [[ "$(cat "${HOME}/calls")" == "codex add own -- ${HOME}/bin/own mcp"$'\n'"codex add web --url https://example.invalid/mcp" ]] || fail "MCP add is wrong: $(cat "${HOME}/calls")"
+  grep -q 'own entry' "${HOME}/out" || fail "the user's own MCP entry was not reported"
+  sync
+  [[ ! -s "${HOME}/calls" ]] || fail "current MCP entries were changed"
+  printf 'own|stdio|claude,codex|~/bin/own new\n' > "$MCP_MANIFEST"
+  sync
+  [[ "$(cat "${HOME}/calls")" == "codex remove own"$'\n'"codex add own -- ${HOME}/bin/own new"$'\n'"codex remove web" ]] || fail "MCP update is wrong: $(cat "${HOME}/calls")"
+  [[ -e "${HOME}/config/claude/own" ]] || fail "the user's own MCP entry was removed"
+  printf 'bad row\n' > "$MCP_MANIFEST"
+  if install_agent_mcps > /dev/null 2>&1; then fail "invalid MCP manifest was accepted"; fi
+)
 
 NODE_TARGET_MAJOR=""
 NODE_RELEASE_INDEX="file://${TEST_TMP_DIR}/node-index.json"

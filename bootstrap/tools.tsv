@@ -58,3 +58,4 @@ im-select|custom|homebrew-tap|im-select||macos|im-select latest|
 shell-framework|custom|git-repositories|zsh||all|Oh My Zsh, Powerlevel10k and plugins|
 fonts|custom|github-assets|fc-cache||all|MesloLGS NF fonts|
 lark-skills|custom|npx-skills|npx|--version|all|Lark skills|
+agent-mcp|custom|agents/mcp.tsv|node|--version|all|MCP servers for Claude, Codex and agy|

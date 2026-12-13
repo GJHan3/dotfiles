@@ -64,6 +64,9 @@ jobs:
           "$tmux" -f /dev/null new-session -d
           "$tmux" source-file tmux/.tmux.conf
           "$tmux" kill-server
+      - name: Agent messaging
+        run: |
+          PATH="$HOME/.local/bin:$PATH" ./agents/mcp/agent-msg/tests/test.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}

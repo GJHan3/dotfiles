@@ -1,0 +1,29 @@
+// Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
+// Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
+let box = "";
+let dialog = false;
+let pasting = false;
+process.stdin.setRawMode(true);
+process.stdin.setEncoding("utf8");
+process.stdout.write("\x1b[?2004h› ");
+process.stdin.on("data", (data) => {
+  for (const part of data.split(/(\x1b\[20[01]~)/)) {
+    if (part === "\x1b[200~") pasting = true;
+    else if (part === "\x1b[201~") pasting = false;
+    else for (const char of part) key(char);
+  }
+});
+function key(char) {
+  if (dialog) {
+    if (char !== "\r" && char !== "2") return;
+    process.stdout.write(`\r\n${char === "2" ? "DISMISSED" : "APPROVED BY MISTAKE"}\r\n› `);
+    dialog = false;
+  } else if (char === "\r" && !pasting) {
+    dialog = box === "dialog";
+    process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n› `);
+    box = "";
+  } else {
+    box += char;
+    process.stdout.write(char.replace(/[\r\n]/, "\r\n"));
+  }
+}
