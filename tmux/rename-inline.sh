@@ -46,3 +46,6 @@ elif [[ -n $name ]]; then
 else
   tmux set-option -pu -t "$target" @pane_name
 fi
+# Agents have unique names, so this may add a number.
+[[ $kind != pane || ! -x ~/.local/bin/agent-msg ]] || ~/.local/bin/agent-msg list --all >/dev/null 2>&1
+exit 0

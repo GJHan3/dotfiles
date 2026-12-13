@@ -77,6 +77,24 @@ for text in '✅' '⚠️' '👨‍👩‍👧' '中'; do
   expect "width of $text" "$(MODULE="${PROGRAM_DIR}/markdown.mjs" CHAR="$text" node --input-type=module -e 'const { widthOf } = await import(process.env.MODULE); console.log(widthOf([["text", process.env.CHAR]]))')" 2
 done
 
+# Names are unique on the machine: the second codex gets a number and keeps it, and a name
+# that the user gives twice gets one, too.
+third="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
+fourth="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
+wait_for "$fourth" '›'
+names() { msg list --all --from %0 | awk '/^  %/ { printf "%s=%s ", $1, $4 }'; }
+expect "second name" "$(names)" "${third}=codex-2 "
+expect "third name" "$(names)" "${fourth}=codex-3 "
+expect "ask by unique name" "$(msg tell --from %2 codex-3 编号)" 'sent to two:codex-3'
+tmux kill-pane -t "$third"
+expect "names stay" "$(names)" "${fourth}=codex-3"
+tmux set-option -p -t "$fourth" @pane_name claude
+expect "a chosen name comes first" "$(names)" "%1=claude-2 "
+expect "a chosen name" "$(names)" "${fourth}=claude "
+tmux kill-pane -t "$fourth"
+expect "a number that is not needed stays" "$(names)" "%1=claude-2 "
+tmux set-option -pu -t %1 @agent_name
+
 # The sidebar opens without taking the focus, and closing it restores the layout.
 layout="$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')"
 open_sidebar() {

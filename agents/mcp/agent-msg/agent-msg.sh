@@ -84,14 +84,43 @@ agent_kind() {
 }
 
 # Print "<pane> <kind> <name>" for every agent in a session, or everywhere with "all".
+# Names are unique on the machine: the pane name the user chose, or the type, and a number
+# when another agent has it already. A pane remembers its name in @agent_name, so that it
+# does not change when another agent quits; @agent_base tells what it was made from.
 agents() {
-  local pane command name kind
-  local -a scope=(-a)
-  [[ "$1" == all ]] || scope=(-s -t "$1")
-  tmux list-panes "${scope[@]}" -F '#{pane_id} #{pane_current_command} #{@pane_name}' |
-    while read -r pane command name; do
-      kind=$(agent_kind "$command")
-      [[ -z "$kind" ]] || echo "$pane $kind ${name:-$kind}"
+  local pane kind name session base changed
+  local tab=$'\t'
+  tmux list-panes -a -F "#{pane_id}${tab}#{session_id}${tab}#{pane_current_command}${tab}#{@agent_base}${tab}#{@agent_name}${tab}#{@pane_name}" |
+    while IFS= read -r name; do
+      kind=${name#*"$tab"*"$tab"}
+      kind=$(agent_kind "${kind%%"$tab"*}")
+      [[ -z "$kind" ]] || printf '%s\t%s\n' "$kind" "$name"
+    done |
+    awk -F '\t' '
+      function take(i, name) { names[i] = name; taken[name] = 1 }
+      { n++; kind[n] = $1; pane[n] = $2; session[n] = $3; old_base[n] = $5; old[n] = $6
+        chosen[n] = ($7 != ""); base[n] = chosen[n] ? $7 : $1 }
+      END {
+        for (i = 1; i <= n; i++) { # the oldest pane first
+          for (k = i; k > 1 && substr(pane[order[k - 1]], 2) + 0 > substr(pane[i], 2) + 0; k--) order[k] = order[k - 1]
+          order[k] = i
+        }
+        # Names the user chose come first, and of each kind those that exist already.
+        for (round = 1; round <= 4; round++)
+          for (k = 1; k <= n; k++) {
+            i = order[k]
+            if (names[i] != "" || chosen[i] != (round <= 2)) continue
+            if (round % 2) { if (old_base[i] == base[i] && old[i] != "" && !(old[i] in taken)) take(i, old[i]); continue }
+            name = base[i]
+            for (number = 2; name in taken; number++) name = base[i] "-" number
+            take(i, name)
+          }
+        for (i = 1; i <= n; i++)
+          printf "%s\t%s\t%s\t%s\t%s\t%s\n", pane[i], session[i], kind[i], (old[i] != names[i] || old_base[i] != base[i]) ? "new" : "same", base[i], names[i]
+      }' |
+    while IFS=$tab read -r pane session kind changed base name; do
+      [[ "$changed" == same ]] || tmux set-option -p -t "$pane" @agent_base "$base" \; set-option -p -t "$pane" @agent_name "$name" 2>/dev/null || true
+      [[ "$1" != all && "$1" != "$session" ]] || echo "$pane $kind $name"
     done
 }
 
@@ -306,8 +335,7 @@ address() {
 
 label() {
   local name
-  name=$(show "$1" '#{@pane_name}')
-  [[ -n "$name" ]] || name=$(agent_kind "$(show "$1" '#{pane_current_command}')")
+  name=$(name_of "$1")
   echo "$(show "$1" '#{session_name}'):${name:-$1}"
 }
 
@@ -342,8 +370,9 @@ count_message() {
 # tmux session only when it is a different one.
 name_of() {
   local name
-  name=$(show "$1" '#{@pane_name}')
-  echo "${name:-$(agent_kind "$(show "$1" '#{pane_current_command}')")}"
+  name=$(agents all | awk -v p="$1" '$1 == p { sub(/^[^ ]+ [^ ]+ /, ""); print }')
+  [[ -n "$name" ]] || name=$(show "$1" '#{@pane_name}') # not an agent
+  echo "$name"
 }
 address_for() {
   if [[ "$(show "$1" '#{session_id}')" == "$(show "$2" '#{session_id}')" ]]; then
