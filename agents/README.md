@@ -11,6 +11,35 @@ Claude、Codex、agy 共用的内容。新增后运行对应命令，再重启 a
 
 首次运行 `./bootstrap.sh` 会完成以上全部步骤。
 
+## 安装步骤
+
+用户要求安装 skill 或 MCP 时，按这里操作，不要直接运行 `npx skills add` 或 `<agent> mcp add`：手动装的内容不在清单里，安装器不会管理，换电脑也会丢。
+
+### 别人的 skill
+
+1. 确认来源 `作者/仓库`，用 `npx skills add 作者/仓库 --list` 查看包含哪些 skill（只列出，不安装）。
+2. 把仓库下载到临时目录，读完 `SKILL.md` 和附带的脚本，告诉用户它会做什么、有没有可疑之处。有可疑内容就停下来，等用户决定。
+3. 检查 `~/.agents/skills` 和 `~/.claude/skills` 有没有同名 skill；有就先问用户，不要覆盖。
+4. 在 `skills.tsv` 加一行 `作者/仓库|*`，或 `作者/仓库|名称1,名称2`。
+5. 运行 `./bootstrap.sh --only agent-skills`。提示 “installed by hand” 说明之前手动装过：征得用户同意后用 `npx skills remove -g <名称>` 移除，再运行一次。
+
+### 自己写的 skill
+
+1. 新建 `skills/<名称>/SKILL.md`，开头写 `name` 和 `description`；`description` 要写清做什么、什么时候用。
+2. 运行 `./bootstrap.sh --link`。
+
+### MCP
+
+1. 别人的 MCP 先确认来源可信；需要密钥的先告诉用户，目前清单不支持环境变量。
+2. 在 `mcp.tsv` 加一行，格式见文件开头；自己写的程序放在 `mcp/<名称>/<名称>.sh`，并设为可执行。
+3. 运行 `./bootstrap.sh --only agent-mcp`。
+
+### 完成后
+
+1. 确认 `~/.agents/skills/<名称>` 和 `~/.claude/skills/<名称>` 都存在；MCP 用 `claude mcp list`、`codex mcp list`、`agy mcp list` 检查。
+2. 运行 `./bootstrap/tests/smoke.sh` 和 `git diff --check`。
+3. 提醒用户重启已经打开的 agent，并询问是否提交。
+
 ## 规则
 
 - 修改自己写的 skill 或 MCP 会直接生效，不用重新链接；删除 skill 后运行 `--link` 会清理失效的链接。

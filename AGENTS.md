@@ -20,7 +20,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bootstrap/tests/smoke.sh`：不修改系统的清单、筛选、依赖、双平台计划和失败汇总冒烟测试
 - `bootstrap/tests/compare-versions.sh`：在 CI 的 Ubuntu 上列出两个平台各软件的版本，差距大时只提醒、不判失败
 - `bootstrap/links.sh`：全部符号链接，包括自己写的 skill 和 MCP 命令
-- `agents/`：给 AI agent 用的内容，规则见 `agents/README.md`；`mcp.tsv` 是 MCP 清单，`skills.tsv` 是别人的 skill 清单，`mcp/<名称>/` 放自己写的 MCP，`skills/<名称>/` 放自己写的 skill
+- `agents/`：给 AI agent 用的内容；安装或新增 skill、MCP 前先读 `agents/README.md` 并按其中步骤操作；`mcp.tsv` 是 MCP 清单，`skills.tsv` 是别人的 skill 清单，`mcp/<名称>/` 放自己写的 MCP，`skills/<名称>/` 放自己写的 skill
 - `bootstrap/workflow.sh`：Oh My Zsh、字体、链接前后处理和收尾提示；`bootstrap.sh` 只保留入口编排
 
 不要把机器专属配置或敏感信息提交进仓库。本地覆盖配置放在 `~/.config/zsh/local/*.zsh`，
