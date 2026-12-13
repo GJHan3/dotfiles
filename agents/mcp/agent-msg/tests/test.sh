@@ -9,6 +9,10 @@ export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG
 cleanup() {
   tmux kill-server 2>/dev/null || true
   "${PROGRAM_DIR}/agent-msg.sh" stop >/dev/null 2>&1 || true
+  if [[ -d "${TEST_DIR}/far" ]]; then
+    TMUX_TMPDIR="${TEST_DIR}/far" tmux kill-server 2>/dev/null || true
+    AGENT_MSG_STATE_DIR="${TEST_DIR}/far/state" "${PROGRAM_DIR}/agent-msg.sh" stop >/dev/null 2>&1 || true
+  fi
   rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
@@ -109,6 +113,62 @@ grep -q '"reminded"' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "the user was n
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
 for _ in 1 2 3 4 5 6 7 8 9 10; do last="$(msg send --from %0 claude x)"; done
 expect "limit" "$last" 'limit of 10 messages'
+
+# Another machine: a fake ssh that runs the command with its own home, tmux, and state.
+remote="${TEST_DIR}/far"
+mkdir -p "${TEST_DIR}/bin" "${remote}/.local/bin" "${TEST_DIR}/config/agent-msg"
+ln -s "${PROGRAM_DIR}/agent-msg.sh" "${remote}/.local/bin/agent-msg"
+cat >"${TEST_DIR}/bin/ssh" <<EOF
+#!/usr/bin/env bash
+if [[ -e "${TEST_DIR}/down" ]]; then echo "ssh: connection refused" >&2; exit 255; fi
+echo "a line from a shell startup file"
+exec env HOME="$remote" TMUX_TMPDIR="$remote" AGENT_MSG_STATE_DIR="${remote}/state" sh -c "\${!#}"
+EOF
+chmod +x "${TEST_DIR}/bin/ssh"
+far() { env HOME="$remote" TMUX_TMPDIR="$remote" AGENT_MSG_STATE_DIR="${remote}/state" "$@"; }
+expect "unknown host" "$(msg ask --from %2 gpu/claude x)" 'no agent called'
+export PATH="${TEST_DIR}/bin:${PATH}" XDG_CONFIG_HOME="${TEST_DIR}/config"
+echo gpu >"${XDG_CONFIG_HOME}/agent-msg/hosts"
+msg stop >/dev/null # the next one has the fake ssh in its PATH
+far tmux -f /dev/null new-session -d -s blog -x 180 -y 50 "$(run_agent claude)"
+far tmux split-window -t blog: "$(run_agent codex)"
+far tmux set-option -p -t %1 @pane_name reviewer
+far_wait() {
+  local i
+  for ((i = 0; i < 100; i++)); do
+    [[ "$(far tmux capture-pane -p -J -S - -t "$1")" != *"$2"* ]] || return 0
+    sleep 0.2
+  done
+  fail "'$2' did not appear on the other machine: $(far "${remote}/.local/bin/agent-msg" log)"
+}
+far_wait %0 '›'
+far_wait %1 '›'
+tmux send-keys -t %2 2 # close the dialog from above
+expect "list --hosts" "$(msg list --hosts)" 'reviewer'
+expect "ask another machine" "$(msg ask --from %2 gpu/blog:reviewer '远程问题')" 'sent to gpu/blog:reviewer'
+far_wait %1 '远程问题'
+far_wait %1 'agent，不是用户，看不到你在这里输出的文字'
+number="$(far tmux capture-pane -p -J -S - -t %1 | grep -o '提问 #[0-9]*' | head -1 | grep -o '[0-9]*')"
+expect "answer from another machine" "$(far "${remote}/.local/bin/agent-msg" reply --from %1 "$number" $'远程答案\e[201~' 2>&1)" 'which collects it over SSH'
+wait_for %2 '远程答案'
+wait_for %2 'agent-msg 回复'
+wait_for %2 '另一台机器（gpu）上的'
+[[ "$(far "${remote}/.local/bin/agent-msg" reply --from %0 "$number" x 2>&1)" == *'not to %0'* ]] || fail "another pane answered"
+expect "second answer" "$(far "${remote}/.local/bin/agent-msg" reply --from %1 "$number" x 2>&1)" 'already been answered'
+expect "unknown agent there" "$(msg ask --from %2 gpu/nobody x)" "no agent called 'nobody' there"
+expect "notice to another machine" "$(msg tell --from %2 gpu/claude x)" 'only questions'
+# A machine that cannot be reached gets the question later, exactly once.
+touch "${TEST_DIR}/down"
+msg stop >/dev/null # closes the connection
+sleep 1
+(msg ask --from %2 gpu/claude '断线问题' >"${TEST_DIR}/ask") &
+sleep 6
+rm "${TEST_DIR}/down"
+far_wait %0 '断线问题'
+wait
+expect "reconnect" "$(cat "${TEST_DIR}/ask")" 'sent to gpu/claude'
+sleep 3
+[[ "$(far tmux capture-pane -p -J -S - -t %0 | grep -c '<<GOT')" == 1 ]] || fail "the question arrived twice"
 
 mcp="$(printf '%s\n' '{"id":1,"method":"initialize"}' '{"id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{"from":"%0"}}}' \
   '{"id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"notice","to":"codex","from":"%2","message":"x"}}}' \

@@ -8,6 +8,7 @@ set -uo pipefail
 MAX_MESSAGES=10   # per pair of panes
 WINDOW_SECONDS=1800
 SIDEBAR_WIDTH=36
+HOSTS_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/agent-msg/hosts" # SSH names, one per line
 # Agents may start this with a short PATH.
 PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin"
 NOT_READY=75 # tells the daemon to try again later
@@ -22,6 +23,7 @@ usage() {
   cat <<'TEXT'
 Usage:
   agent-msg list [--all]             List the agents in this tmux session, or in all of them
+  agent-msg list --hosts             List the agents on the machines you allowed
   agent-msg ask <target> <message>   Ask another agent something; it is told to reply
   agent-msg reply <number> <message> Answer the question with that number
   agent-msg tell <target> <message>  Send a notice that needs no reply
@@ -35,6 +37,8 @@ Usage:
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
 Write session:<target>, such as blog:codex, for an agent in another tmux session.
+Write host/<target>, such as gpu/blog:codex, to ask an agent on another machine. The machine must
+be in ~/.config/agent-msg/hosts (one SSH name per line) and have agent-msg installed.
 TEXT
 }
 
@@ -132,6 +136,32 @@ resolve() {
   echo "$matches"
 }
 
+# SSH names the user allowed.
+hosts() { [[ ! -f "$HOSTS_FILE" ]] || grep -E '^[A-Za-z0-9][A-Za-z0-9._@-]*$' "$HOSTS_FILE"; }
+
+list_hosts() {
+  local host
+  [[ -n "$(hosts)" ]] || die "no machines yet; the user adds SSH names to ${HOSTS_FILE}"
+  hosts | while read -r host; do
+    echo "Host: $host"
+    ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ForwardAgent=no -o ForwardX11=no -- "$host" \
+      "~/.local/bin/agent-msg list --all" </dev/null 2>&1 | grep -v '^Your own pane' | sed 's/^/  /'
+  done
+}
+
+# For a question from another machine: where the target is, as tab-separated values.
+address() {
+  local matches session
+  matches=$(find_agent all "$1")
+  if [[ -z "$matches" && "$1" == *:* ]]; then
+    session=$(session_id "${1%%:*}")
+    [[ -z "$session" ]] || matches=$(find_agent "$session" "${1#*:}")
+  fi
+  [[ -n "$matches" ]] || die "no agent called '$1' there; run: agent-msg list --hosts"
+  [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes there; use session:target or a pane ID: ${matches//$'\n'/ }"
+  printf '%s\t%s\t%s\t%s\n' "$SERVER" "$matches" "$(label "$matches")" "$(name_of "$matches")"
+}
+
 label() {
   local name
   name=$(show "$1" '#{@pane_name}')
@@ -153,7 +183,7 @@ notice() {
 # Count messages between two panes, so that agents cannot talk forever.
 count_message() {
   local a=${1#%} b=${2#%} key now start marks
-  ((a < b)) || { key=$a; a=$b; b=$key; }
+  [[ "$b" == *[!0-9]* ]] || ((a < b)) || { key=$a; a=$b; b=$key; } # b may be another machine
   key="@agent_msg_${a}_${b}"
   now=$(date +%s)
   read -r start marks <<<"$(tmux show-options -gqv "$key")"
@@ -183,13 +213,18 @@ address_for() {
 
 # send <type> <target, or question number for a reply> <message>
 send() {
-  local type=$1 target text question='' raw=''
+  local type=$1 target text question='' raw='' host='' other
   (($# >= 3)) || { usage >&2; exit 2; }
   if [[ "$type" == reply ]]; then
     question=${2#\#}
     # The question says who asked; "asker" prints that pane, or fails.
     target=$(AGENT_MSG_TMUX=$SERVER node "$DAEMON" asker "$question" "$SELF") || exit 1
-    [[ -n "$(show "$target" '#{pane_id}' 2>/dev/null)" ]] || die "not sent: the agent that asked is gone"
+    [[ "$target" == remote:* || -n "$(show "$target" '#{pane_id}' 2>/dev/null)" ]] || die "not sent: the agent that asked is gone"
+  elif [[ "$2" == */* ]] && hosts | grep -qxF -- "${2%%/*}"; then
+    host=${2%%/*}
+    target=$2
+    [[ "$type" != notice ]] || die "only questions can be sent to another machine"
+    type=question
   else
     target=$(resolve "$2") || exit 1
   fi
@@ -201,9 +236,17 @@ send() {
 
   # Text from a pane without an agent was typed by the user, so it gets no header.
   if [[ -n "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]]; then
-    count_message "$SELF" "$target"
+    other=${host:-$target}
+    count_message "$SELF" "${other//[!A-Za-z0-9%-]/_}"
   else
+    [[ -z "$host" ]] || die "ask from an agent's pane, because the answer is typed into it"
     raw=1
+  fi
+  if [[ -n "$host" || "$target" == remote:* ]]; then
+    printf '%s' "$text" |
+      AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
+        "$(label "$SELF")" "$target" '' "$host" "${target#*/}"
+    return
   fi
   printf '%s' "$text" |
     AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
@@ -283,6 +326,7 @@ case ${1:-} in
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
+  bridge) exec node "$DAEMON" bridge ;;
   mcp) exec node "${PROGRAM_DIR}/mcp.mjs" ;;
   log | status | stop) exec node "$DAEMON" "$@" ;;
 esac
@@ -297,6 +341,7 @@ fi
 check_tmux
 command -v node >/dev/null || die "node is required"
 SERVER=$(tmux display-message -p '#{socket_path},#{pid},0')
+if [[ "${1:-}" == address ]]; then address "$2"; exit; fi
 SELF=$(find_self)
 # A question records which pane it was sent to, so a reply does not need --from.
 if [[ -z "$SELF" && "${1:-}" == reply && $# -ge 2 ]]; then
@@ -309,6 +354,7 @@ SELF_SESSION=''
 
 case ${1:-} in
   list)
+    if [[ "${2:-}" == --hosts ]]; then list_hosts; exit; fi
     scope=${SELF_SESSION:-all}
     [[ "${2:-}" != --all ]] || scope=all
     last=''

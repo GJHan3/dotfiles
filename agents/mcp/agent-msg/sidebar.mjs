@@ -171,7 +171,7 @@ process.stdin.on("data", (data) => {
   if (data === "q" || data === "\x03") return run(script, ["sidebar"]); // closes this pane
   const click = data.match(/\x1b\[<0;\d+;(\d+)M/);
   const pane = click && rows[click[1] - 1]?.pane;
-  if (pane) run("tmux", ["switch-client", "-t", pane]);
+  if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);
 });
 process.stdout.on("resize", () => {
   shown = "";

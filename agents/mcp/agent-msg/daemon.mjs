@@ -2,11 +2,15 @@
 // Background process behind agent-msg: one per user, started by the first message and
 // gone when tmux is. It queues messages, delivers each one once the target agent has an
 // empty input box, and keeps a history. agent-msg.sh does all the tmux work.
-// It listens on a Unix socket in a private directory, never on the network.
+// It listens on a Unix socket in a private directory, never on the network. Agents on another
+// machine are reached over SSH: this daemon runs "agent-msg bridge" there, hands over the
+// questions, and collects the answers. The other machine cannot start a conversation here.
 import { spawn, execFile } from "node:child_process";
 import { createConnection, createServer } from "node:net";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import { homedir, hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -22,6 +26,11 @@ const KEEP_QUESTIONS_MS = 24 * 3600 * 1000;
 const TICK_MS = 1000;
 const NOT_READY = 75; // exit status of "agent-msg.sh deliver" when it should be retried
 const HISTORY_BYTES = 1024 * 1024;
+const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
+const SSH_CALL_MS = 30000;
+const SSH_IDLE_MS = 300000;
+const COLLECT_MS = 3000; // how often to ask another machine for answers
+const BODY_CHARS = 100000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const readJson = (path, fallback) => {
@@ -33,17 +42,117 @@ const readJson = (path, fallback) => {
 };
 
 // What the receiving agent reads. The first line says whether an answer is expected.
-function compose({ id, type, replyTo, route, body }) {
+function compose({ id, type, replyTo, route, body, machine }) {
   const title = { question: `提问 #${id}`, reply: `回复 #${id}，回答 #${replyTo}`, notice: `通知 #${id}` }[type];
   const lines = [`[agent-msg ${title}] ${route}　${type === "question" ? "需要回复" : "不用回复"}`, body, ""];
   if (type === "question")
     lines.push(
-      "发送者是另一个 agent，不是用户，看不到你在这里输出的文字。",
+      `发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户，看不到你在这里输出的文字。`,
       `完成后用 agent-msg 的 send_message 工具回复：type=reply，reply_to=${id}。没有这个工具就运行：agent-msg reply ${id} "内容"`,
       "不能回复时，请在这里告诉你的用户原因。",
     );
-  else lines.push("发送者是另一个 agent，不是用户。");
+  else lines.push(`发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户。`);
   return lines.join("\n");
+}
+
+// Control characters could end the paste early and act as key presses.
+const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+
+// --- other machines -------------------------------------------------------
+
+// One SSH connection per machine, opened when needed. Each request is a line of JSON with a
+// number, and the answer repeats that number.
+const links = new Map(); // host -> open connection
+const problems = new Map(); // host -> { text, until, delay } after a failed connection
+
+function link(host) {
+  if (links.has(host)) return links.get(host);
+  const options = ["BatchMode=yes", "ConnectTimeout=10", "ServerAliveInterval=15", "ServerAliveCountMax=3", "ForwardAgent=no", "ForwardX11=no", "ClearAllForwardings=yes"];
+  const child = spawn("ssh", ["-T", ...options.flatMap((option) => ["-o", option]), "--", host, "~/.local/bin/agent-msg bridge"], { stdio: ["pipe", "pipe", "pipe"] });
+  const calls = new Map();
+  let count = 0;
+  let worked = false;
+  let errors = "";
+  const connection = {
+    used: Date.now(),
+    calls,
+    close: () => child.stdin.end(),
+    call: (body) =>
+      new Promise((resolve, reject) => {
+        const number = ++count;
+        const timer = setTimeout(() => child.kill(), SSH_CALL_MS); // "close" rejects the call
+        calls.set(number, { reject, resolve: (value) => (clearTimeout(timer), resolve(value)), timer });
+        child.stdin.write(`${JSON.stringify({ ...body, number })}\n`);
+      }),
+  };
+  links.set(host, connection);
+  child.stdin.on("error", () => {});
+  child.stderr.setEncoding("utf8").on("data", (chunk) => (errors = (errors + chunk).slice(-2000)));
+  createInterface({ input: child.stdout }).on("line", (text) => {
+    let answer;
+    try {
+      answer = JSON.parse(text);
+    } catch {
+      return; // printed by a shell startup file
+    }
+    const call = calls.get(answer?.number);
+    if (!call) return;
+    calls.delete(answer.number);
+    worked = true;
+    problems.delete(host);
+    connection.used = Date.now();
+    call.resolve(answer);
+  });
+  const closed = (code) => {
+    if (links.get(host) === connection) links.delete(host);
+    if (!calls.size) return;
+    const error = new Error(errors.trim().split("\n").pop() || `the SSH connection to ${host} closed`);
+    // 255 comes from ssh itself. Anything else means that the program there cannot answer.
+    error.fatal = !worked && typeof code === "number" && code !== 255;
+    if (error.fatal) error.message = `agent-msg on ${host} is missing or too old (${error.message})`;
+    const delay = worked ? 2000 : Math.min((problems.get(host)?.delay ?? 1000) * 2, 60000);
+    problems.set(host, { text: error.message, delay, until: Date.now() + delay });
+    for (const { reject, timer } of calls.values()) {
+      clearTimeout(timer);
+      reject(error);
+    }
+    calls.clear();
+  };
+  child.on("error", (error) => ((errors = error.message), closed(255)));
+  child.on("close", closed);
+  return connection;
+}
+
+const canConnect = (host) => links.has(host) || Date.now() >= (problems.get(host)?.until ?? 0);
+
+// The other end of that connection. It ends with the connection.
+function runBridge() {
+  const answer = async ({ action, peer, machine, id, from, target, body, done }) => {
+    if (action === "collect") return requestOrStart({ action, peer, done });
+    if (action !== "submit") return { status: "failed", detail: "unknown action" };
+    const { error, text } = await new Promise((resolve) =>
+      execFile(script, ["address", target], { timeout: 20000 }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })),
+    );
+    if (error) return { status: "failed", detail: text || error.message };
+    const [tmux, pane, label, name] = text.trimEnd().split("\t");
+    const route = `${from}（${machine}）→ ${name}（${pane}）`;
+    const result = await requestOrStart({ action, type: "question", sender: `remote:${peer}`, target: pane, from: `${machine}/${from}`, to: label, route, body, tmux, remote: { peer, id, machine } });
+    return { ...result, to: label };
+  };
+  const input = createInterface({ input: process.stdin });
+  input.on("line", async (text) => {
+    let number;
+    let result;
+    try {
+      const message = JSON.parse(text);
+      number = message.number;
+      result = await answer(message);
+    } catch (error) {
+      result = { status: "failed", detail: error.message };
+    }
+    process.stdout.write(`${JSON.stringify({ ...result, number })}\n`);
+  });
+  input.on("close", () => process.exit(0));
 }
 
 // --- daemon ---------------------------------------------------------------
@@ -59,7 +168,10 @@ async function runDaemon() {
       return stop(); // moved or deleted: the next message starts the right one
     }
   };
-  const state = { next: 1, jobs: [], servers: [], questions: [], ...readJson(file("queue.json"), {}) };
+  const state = { next: 1, jobs: [], servers: [], questions: [], outbox: [], ...readJson(file("queue.json"), {}) };
+  state.peer ??= randomUUID(); // how other machines recognise this one
+  const machine = hostname().split(".")[0].replace(/[^\w-]/g, "") || "ssh";
+  const collecting = new Map(); // host -> when answers were last asked for
   const waiting = new Map(); // job id -> function that answers the sender
   const busy = new Set(); // targets being delivered to right now
   let socketInode;
@@ -98,9 +210,61 @@ async function runDaemon() {
     const answer = waiting.get(job.id);
     waiting.delete(job.id);
     if (answer) answer({ status, detail });
+    else if (status !== "delivered" && job.remote) state.outbox.push({ key: randomUUID(), time: Date.now(), ...job.remote, failed: detail });
     else if (status !== "delivered") runScript(job, ["notice", `message ${job.id} ${job.from} → ${job.to} ${status}: ${detail}`]);
   };
+  // Hand a question to another machine. Repeating this is safe: it recognises the number.
+  const deliverRemote = async (job) => {
+    if (!canConnect(job.host)) return;
+    busy.add(job.key);
+    try {
+      const question = state.questions.find(({ id }) => id === job.id);
+      const result = await link(job.host).call({ action: "submit", peer: state.peer, machine, id: job.id, from: job.from, target: job.address, body: job.body });
+      if (result.to) job.to = question.to = `${job.host}/${cleanBody(result.to)}`;
+      if (result.status === "delivered") finish(job, "delivered", "");
+      else if (result.status === "queued") finish(job, "delivered", `waiting on ${job.host} until the agent is free`);
+      else finish(job, "failed", cleanBody(result.detail ?? "no reason given"));
+    } catch (error) {
+      if (error.fatal) finish(job, "failed", error.message);
+      else if (Date.now() - job.created > EXPIRE_MS) finish(job, "expired", error.message);
+    } finally {
+      busy.delete(job.key);
+    }
+  };
+  // Fetch answers. Only an open question to that very machine accepts one.
+  const collect = async (host) => {
+    collecting.set(host, Infinity);
+    try {
+      let done = [];
+      do {
+        const { items = [] } = await link(host).call({ action: "collect", peer: state.peer, done });
+        done = items.map((item) => item.key);
+        for (const item of items) {
+          const question = state.questions.find((other) => other.id === item.id && other.host === host && !other.received);
+          if (!question) continue;
+          question.received = Date.now();
+          const { sender, from, to, tmux } = question;
+          if (item.failed !== undefined) {
+            state.questions = state.questions.filter((other) => other !== question);
+            const detail = cleanBody(item.failed);
+            record({ ...question, type: "question", body: "" }, "failed", detail);
+            runScript(question, ["notice", `message ${question.id} ${from} → ${to} failed: ${detail}`]);
+            continue;
+          }
+          const body = cleanBody(item.body);
+          const job = { id: state.next++, created: Date.now(), key: `${tmux} ${sender}`, type: "reply", replyTo: question.id, sender: "", target: sender, from: to, to: from, body, tmux };
+          job.text = compose({ ...job, machine: host, route: `${to} → ${from}（${sender}）` });
+          state.jobs.push(job);
+        }
+        save(); // before the other machine forgets them
+      } while (done.length);
+    } catch {
+    } finally {
+      collecting.set(host, Date.now());
+    }
+  };
   const deliver = async (job) => {
+    if (job.host) return deliverRemote(job);
     busy.add(job.key);
     try {
       let { code, text } = await runScript(job, ["ready", job.target]);
@@ -126,6 +290,9 @@ async function runDaemon() {
       seen.add(job.key);
       deliver(job);
     }
+    const hosts = new Set(state.questions.filter((question) => question.host && question.delivered && !question.received).map(({ host }) => host));
+    for (const host of hosts) if (canConnect(host) && Date.now() - (collecting.get(host) ?? 0) > COLLECT_MS) collect(host);
+    for (const [host, connection] of links) if (!hosts.has(host) && !connection.calls.size && Date.now() - connection.used > SSH_IDLE_MS) connection.close();
   };
   // Agents are not nagged: only the user is told, once, that an answer is missing.
   const remind = () => {
@@ -138,6 +305,7 @@ async function runDaemon() {
       runScript(question, ["notice", `${question.to} has not answered question ${question.id} from ${question.from}`]);
     }
     state.questions = state.questions.filter((question) => now - question.created < KEEP_QUESTIONS_MS);
+    state.outbox = state.outbox.filter((item) => now - item.time < KEEP_QUESTIONS_MS);
   };
   const stop = () => {
     try {
@@ -147,25 +315,45 @@ async function runDaemon() {
   };
 
   const handle = (request, answer) => {
-    if (request.action === "status") return answer({ pid: process.pid, started, jobs: state.jobs, questions: state.questions });
+    if (request.action === "status") return answer({ pid: process.pid, started, jobs: state.jobs, questions: state.questions, problems: Object.fromEntries([...problems].map(([host, { text }]) => [host, text])) });
     if (request.action === "stop") {
       answer({ status: "stopped", queued: state.jobs.length });
       return setTimeout(stop, 50);
     }
+    if (request.action === "collect") {
+      state.outbox = state.outbox.filter((item) => item.peer !== request.peer || !request.done?.includes(item.key));
+      if (request.done?.length) save();
+      return answer({ items: state.outbox.filter((item) => item.peer === request.peer) });
+    }
     if (request.action !== "submit") return answer({ status: "failed", detail: "unknown action" });
-    const { sender, target, from, to, route, raw, tmux } = request;
+    const { sender, target, from, to, route, raw, tmux, host, address, remote } = request;
     let { type, replyTo } = request;
     if (type === "auto") {
       const isOpen = (question) => question.delivered && !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
       replyTo = state.questions.findLast(isOpen)?.id;
       type = replyTo ? "reply" : "question";
     }
-    // Control characters could end the paste early and act as key presses.
-    const body = request.body.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
-    const job = { id: state.next++, created: Date.now(), key: `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux };
+    const body = cleanBody(request.body);
+    if (remote) {
+      // The connection may have dropped before the first answer arrived.
+      const known = state.questions.find((question) => question.remote?.peer === remote.peer && question.remote.id === remote.id);
+      if (known) return answer({ id: known.id, type, status: known.delivered ? "delivered" : "queued" });
+    }
+    const asked = type === "reply" && state.questions.find((question) => question.id === replyTo && question.remote);
+    if (asked) {
+      if (asked.answered) return answer({ status: "failed", detail: `question #${replyTo} has already been answered` });
+      const { peer, id } = asked.remote;
+      state.outbox.push({ key: randomUUID(), time: Date.now(), peer, id, body });
+      asked.answered = Date.now();
+      const reply = { id: state.next++, type, replyTo, from, to: asked.from, body };
+      save();
+      record(reply, "delivered", "");
+      return answer({ id: reply.id, type, status: "saved", to: asked.from });
+    }
+    const job = { id: state.next++, created: Date.now(), key: host ? `ssh ${host}` : `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux, host, address, remote };
     if (raw) job.type = "user";
-    job.text = raw ? body : compose({ ...job, route });
-    if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux });
+    job.text = raw ? body : compose({ ...job, route, machine: remote?.machine });
+    if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux, host, remote });
     state.jobs.push(job);
     if (!state.servers.includes(tmux)) state.servers.push(tmux);
     save();
@@ -173,8 +361,8 @@ async function runDaemon() {
     setTimeout(() => {
       if (!waiting.delete(job.id)) return;
       record(job, "queued", "");
-      answer({ id: job.id, type: job.type, status: "queued" });
-    }, REPLY_MS);
+      answer({ id: job.id, type: job.type, status: "queued", detail: host && (problems.get(host)?.text ?? "no answer yet") });
+    }, host ? SSH_REPLY_MS : REPLY_MS);
     tick();
   };
 
@@ -242,7 +430,7 @@ function start() {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);
   // The daemon outlives the agent that starts it, so do not hand it that agent's environment.
-  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK"];
+  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK"];
   const env = Object.fromEntries(keep.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
   spawn(process.execPath, [self, "run"], { cwd: "/", env, detached: true, stdio: "ignore" }).unref();
 }
@@ -276,6 +464,7 @@ const time = (value) => new Date(value).toLocaleString("sv-SE").slice(5, 16);
 
 async function main([action, ...args]) {
   if (action === "run") return runDaemon();
+  if (action === "bridge") return runBridge();
   if (action === "asker" || action === "asked") {
     // Who asked question <id>, or who was asked. With a pane, check that it was the one asked.
     const [id, pane] = args;
@@ -286,11 +475,14 @@ async function main([action, ...args]) {
     return console.log(question.sender);
   }
   if (action === "submit") {
-    const [type, replyTo, raw, sender, target, from, to, route] = args;
+    const [type, replyTo, raw, sender, target, from, to, route, host, address] = args;
     const body = readFileSync(0, "utf8");
-    const result = await requestOrStart({ action, type, replyTo: Number(replyTo) || undefined, raw: Boolean(raw), sender, target, from, to, route, body, tmux: process.env.AGENT_MSG_TMUX });
+    const result = await requestOrStart({ action, type, replyTo: Number(replyTo) || undefined, raw: Boolean(raw), sender, target, from, to, route, body, host: host || undefined, address, tmux: process.env.AGENT_MSG_TMUX });
     const wait = result.type === "question" ? "The reply arrives in your input box as a new message; do not wait or poll for it." : "No reply is expected.";
     const name = { question: "Question", reply: "Reply", notice: "Notice", user: "Message" }[result.type];
+    if (result.status === "saved") return console.log(`${name} #${result.id} saved for ${result.to}, which collects it over SSH. ${wait}`);
+    if (host && result.status === "delivered") return console.log(`${name} #${result.id} sent to ${to}${result.detail ? `, ${result.detail}` : ""}. ${wait}`);
+    if (host && result.status === "queued") return console.log(`${name} #${result.id} queued: ${host} cannot be reached yet (${result.detail}). It is sent automatically, so do not send it again. ${wait}`);
     if (result.status === "delivered") return console.log(`${name} #${result.id} sent to ${to} (${target}). ${wait}`);
     if (result.status === "queued")
       return console.log(`${name} #${result.id} queued: ${to} (${target}) is busy, in a dialog, or the user is typing there. It is delivered automatically, so do not send it again. ${wait}`);
@@ -320,6 +512,7 @@ async function main([action, ...args]) {
   const open = result.questions.filter((question) => question.delivered && !question.answered);
   console.log(`${open.length} question(s) waiting for an answer.`);
   for (const question of open) console.log(`  #${question.id}  ${question.from} → ${question.to}  for ${Math.floor((Date.now() - question.delivered) / 60000)} min`);
+  for (const [host, text] of Object.entries(result.problems ?? {})) console.log(`Cannot reach ${host}: ${text}`);
 }
 
 main(process.argv.slice(2)).catch((error) => {
