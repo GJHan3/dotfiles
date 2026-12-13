@@ -32,7 +32,7 @@ jobs:
         run: ./bootstrap/tests/smoke.sh
       - name: Zsh syntax
         run: |
-          for file in install.sh zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh; do
+          for file in zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh; do
             zsh -n "$file"
           done
       - name: Full install plans
@@ -77,7 +77,7 @@ jobs:
           rm -rf "$HOME/.config/nvim"
           mkdir -p "$HOME/.config/nvim"
           echo mine > "$HOME/.config/nvim/init.lua"
-          ./install.sh
+          ./bootstrap.sh --link
           test "$(readlink "$HOME/.config/nvim")" = "$GITHUB_WORKSPACE/config/nvim"
           test "$(readlink "$HOME/.zshrc")" = "$GITHUB_WORKSPACE/zsh/.zshrc"
           grep -qx mine "$HOME"/.local/state/dotfiles-backup/*/.config/nvim/init.lua

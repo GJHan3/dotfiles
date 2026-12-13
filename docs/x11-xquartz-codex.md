@@ -83,7 +83,7 @@ mkdir -p ~/.codex-home
 ln -sfn ~/.Xauthority ~/.codex-home/.Xauthority
 ```
 
-本仓库的 [install.sh](../install.sh) 和 [bootstrap.sh](../bootstrap.sh) 现在都会自动创建这个链接，
+本仓库的 [bootstrap.sh](../bootstrap.sh) 会自动创建这个链接，
 避免新机器首次配置后再次踩到同一个问题。
 
 为了把修复泛化到更多工具，[zsh/.zshrc](../zsh/.zshrc) 还会在带 `DISPLAY` 的 shell 里自动设置：

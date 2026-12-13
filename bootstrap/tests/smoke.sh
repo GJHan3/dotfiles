@@ -30,7 +30,8 @@ assert_not_contains() {
 
 for script in "$BOOTSTRAP_ENTRY" "${REPO_DIR}"/bootstrap/lib/*.sh \
   "${REPO_DIR}"/bootstrap/installers/*.sh "${REPO_DIR}"/bootstrap/custom/*.sh \
-  "${REPO_DIR}"/bootstrap/platforms/*.sh "${REPO_DIR}/bootstrap/workflow.sh"; do
+  "${REPO_DIR}"/bootstrap/platforms/*.sh "${REPO_DIR}/bootstrap/workflow.sh" \
+  "${REPO_DIR}/bootstrap/links.sh"; do
   /bin/bash -n "$script"
 done
 
@@ -268,15 +269,19 @@ if command -v zsh > /dev/null 2>&1; then
   done
 fi
 
-# install.sh must move real files aside instead of deleting them.
-if command -v zsh > /dev/null 2>&1; then
-  link_home="${TEST_TMP_DIR}/link-home"
-  mkdir -p "${link_home}/.config/nvim"
-  printf 'mine\n' > "${link_home}/.config/nvim/init.lua"
-  HOME="$link_home" PATH=/usr/bin:/bin "$(command -v zsh)" "${REPO_DIR}/install.sh" > /dev/null
-  [[ -L "${link_home}/.config/nvim" ]] || fail "install.sh did not link nvim"
-  grep -qx mine "${link_home}"/.local/state/dotfiles-backup/*/.config/nvim/init.lua || fail "install.sh did not back up existing config"
-fi
+# Linking must move real files aside instead of deleting them.
+link_home="${TEST_TMP_DIR}/link-home"
+mkdir -p "${link_home}/.config/nvim"
+printf 'mine\n' > "${link_home}/.config/nvim/init.lua"
+(
+  HOME="$link_home"
+  LINK_BACKUP_DIR="${HOME}/.local/state/dotfiles-backup/test"
+  need_cmd() { [[ "$1" != ya ]]; } # Yazi plugins would be downloaded
+  link_dotfiles > /dev/null
+)
+[[ -L "${link_home}/.config/nvim" && -L "${link_home}/.zshrc" ]] || fail "--link did not link the dotfiles"
+grep -qx mine "${link_home}"/.local/state/dotfiles-backup/*/.config/nvim/init.lua || fail "--link did not back up existing config"
+if "$BOOTSTRAP_ENTRY" --link --only git > /dev/null 2>&1; then fail "--link was combined with --only"; fi
 
 NODE_TARGET_MAJOR=""
 NODE_RELEASE_INDEX="file://${TEST_TMP_DIR}/node-index.json"

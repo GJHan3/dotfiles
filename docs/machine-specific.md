@@ -15,7 +15,7 @@ if [[ -d "$HOME/.config/zsh/local" ]]; then
 fi
 ```
 
-`install.sh` creates this directory during setup. The directory itself is not tracked by git.
+`./bootstrap.sh --link` creates this directory during setup. The directory itself is not tracked by git.
 
 ## Zsh startup order
 

@@ -19,23 +19,19 @@ This repository stores personal shell and editor configuration for this machine.
 - `bootstrap/platforms/`: Homebrew and Ubuntu/Debian package-manager adapters
 - `bootstrap/installers/` and `bootstrap/custom/`: npm installer and special hooks
 - `bootstrap/tests/smoke.sh`: side-effect-free architecture and platform-plan tests
-- `install.sh`: relink managed files into `$HOME` and `~/.config`
+- `bootstrap/links.sh`: links managed files into `$HOME` and `~/.config`
 
 ## Usage
 
-Run:
+`bootstrap.sh` is the only entry point:
 
 ```sh
-~/dotfiles/install.sh
+~/dotfiles/bootstrap.sh            # new machine: install tools, link dotfiles
+~/dotfiles/bootstrap.sh --link     # only link the dotfiles, after adding or moving files
+~/dotfiles/bootstrap.sh --update   # only install missing tools and update the rest
 ```
 
-For a fresh macOS or Ubuntu machine, run:
-
-```sh
-~/dotfiles/bootstrap.sh
-```
-
-`install.sh` never deletes existing files: anything real at a managed path is moved
+Linking never deletes existing files: anything real at a managed path is moved
 to `~/.local/state/dotfiles-backup/<timestamp>/` before the link is created.
 
 By default, `bootstrap.sh` installs missing tools and skips the ones already
@@ -47,7 +43,7 @@ installed without checking for newer versions. To update managed tools, run:
 
 Update mode also installs missing tools, and does not download healthy tools again
 when they are already at the latest version. It leaves dotfile links, Git identity,
-and the default shell alone; run `./install.sh` separately to relink.
+and the default shell alone; run `./bootstrap.sh --link` separately to relink.
 On macOS, it upgrades outdated managed Homebrew formulae instead of asking
 Homebrew to reinstall formulae that are already current. Node.js is also upgraded
 when its unversioned Homebrew formula is outdated, because npm-based tools depend
@@ -282,7 +278,7 @@ machine, not just this machine itself.
   clipboard/image workflows that depend on an X server, install and launch
   `XQuartz` first. See [docs/x11-xquartz-codex.md](docs/x11-xquartz-codex.md)
   for the full setup and troubleshooting flow.
-- `install.sh` and `bootstrap.sh` now also bridge `~/.codex-home/.Xauthority` to
+- `bootstrap.sh` also bridges `~/.codex-home/.Xauthority` to
   `~/.Xauthority`, and `zsh/.zshrc` auto-exports `XAUTHORITY` from the real user
   home when `DISPLAY` is present. This avoids common X11 auth failures for CLIs
   that run with an isolated `HOME`.

@@ -6,6 +6,7 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOTSTRAP_DIR="${DOTFILES_DIR}/bootstrap"
 TOOLS_MANIFEST="${BOOTSTRAP_DIR}/tools.tsv"
 DEPENDENCY_MANIFEST="${BOOTSTRAP_DIR}/dependencies.tsv"
+LINK_BACKUP_DIR="${HOME}/.local/state/dotfiles-backup/$(date +%Y%m%d-%H%M%S)-$$"
 
 OH_MY_ZSH_DIR="${HOME}/.oh-my-zsh"
 P10K_DIR="${OH_MY_ZSH_DIR}/custom/themes/powerlevel10k"
@@ -15,6 +16,7 @@ ZSH_SYNTAX_HIGHLIGHTING_DIR="${ZSH_CUSTOM_DIR}/plugins/zsh-syntax-highlighting"
 
 INTERACTIVE=0
 UPDATE_ONLY=0
+LINK_ONLY=0
 LIST_TOOLS=0
 DRY_RUN=0
 ONLY_TOOLS=""
@@ -60,6 +62,8 @@ COLOR_COMMAND=""
 . "${BOOTSTRAP_DIR}/lib/manifest.sh"
 # shellcheck source=bootstrap/installers/npm.sh
 . "${BOOTSTRAP_DIR}/installers/npm.sh"
+# shellcheck source=bootstrap/links.sh
+. "${BOOTSTRAP_DIR}/links.sh"
 # shellcheck source=bootstrap/custom/cli.sh
 . "${BOOTSTRAP_DIR}/custom/cli.sh"
 # shellcheck source=bootstrap/custom/claude.sh
@@ -106,6 +110,11 @@ main() {
   fi
 
   refresh_command_paths
+  if [[ $LINK_ONLY -eq 1 ]]; then
+    link_dotfiles
+    print_bootstrap_result
+    return
+  fi
   ensure_npm_user_prefix
   if [[ $UPDATE_ONLY -eq 1 ]]; then
     print_status_header INFO "Updating managed tools only."
@@ -139,12 +148,10 @@ main() {
     run_optional_step "Lark CLI" install_lark_cli
   fi
   install_lark_skills
-  end_phase
 
   if [[ $UPDATE_ONLY -eq 0 ]]; then
     begin_phase "Dotfile links"
-    ensure_codex_xauthority_bridge
-    "${DOTFILES_DIR}/install.sh"
+    link_dotfiles
     end_phase
     configure_git_identity
     set_default_shell_to_zsh

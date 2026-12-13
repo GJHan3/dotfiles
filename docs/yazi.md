@@ -86,6 +86,6 @@ Typical move workflow:
 
 - `bootstrap.sh` installs `yazi` and the SSHFS dependency on macOS and
   Ubuntu/Debian.
-- `install.sh` runs `ya pkg install` when `ya` is available, so Yazi plugins and
+- `./bootstrap.sh --link` runs `ya pkg install` when `ya` is available, so Yazi plugins and
   flavors are deployed after linking.
 - `yazi --version` checks whether the binary is available.

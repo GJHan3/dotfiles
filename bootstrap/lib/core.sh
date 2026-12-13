@@ -103,7 +103,9 @@ print_bootstrap_result() {
     return 1
   fi
 
-  if [[ $UPDATE_ONLY -eq 1 ]]; then
+  if [[ $LINK_ONLY -eq 1 ]]; then
+    print_status_header DONE "Dotfiles linked."
+  elif [[ $UPDATE_ONLY -eq 1 ]]; then
     print_status_header DONE "Managed tools update complete."
   else
     print_status_header DONE "Bootstrap complete."
@@ -266,7 +268,10 @@ usage() {
   cat <<'EOF'
 Usage: ./bootstrap.sh [options]
 
+Without options: install missing tools, link the dotfiles, and set up this machine.
+
 Options:
+  --link           Only link the dotfiles; install nothing.
   --update         Install missing and update existing tools only; skip relinking and
                    user config. Healthy tools already at the latest version are kept.
   --list           List all tools in the manifest and exit.
@@ -284,6 +289,7 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --update) UPDATE_ONLY=1 ;;
+      --link) LINK_ONLY=1 ;;
       --list) LIST_TOOLS=1 ;;
       --dry-run) DRY_RUN=1 ;;
       --only)
@@ -307,4 +313,8 @@ parse_args() {
     esac
     shift
   done
+  if [[ $LINK_ONLY -eq 1 && ( $UPDATE_ONLY -eq 1 || $DRY_RUN -eq 1 || -n "$SKIP_TOOLS" ) ]]; then
+    echo "--link cannot be combined with --update, --only, --skip, or --dry-run." >&2
+    exit 1
+  fi
 }

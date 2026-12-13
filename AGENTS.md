@@ -2,8 +2,8 @@
 
 ## 项目结构与模块组织
 
-这个仓库用于管理本机 Shell 和编辑器配置，不是传统应用代码仓库。首次初始化使用 `bootstrap.sh`，
-日常重建符号链接使用 `install.sh`，目标位置是 `$HOME` 和 `~/.config`。仓库需要同时兼容
+这个仓库用于管理本机 Shell 和编辑器配置，不是传统应用代码仓库。唯一入口是 `bootstrap.sh`：
+首次初始化直接运行，日常重建符号链接使用 `--link`，目标位置是 `$HOME` 和 `~/.config`。仓库需要同时兼容
 macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编写。主要目录如下：
 
 - `zsh/`：Zsh 配置，如 `.zshrc`、`.zprofile`、`.p10k.zsh`
@@ -19,6 +19,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `bootstrap/custom/`：NodeSource、GitHub Release、Tailscale、SSHFS 等不能只靠清单表达的特殊 hook
 - `bootstrap/tests/smoke.sh`：不修改系统的清单、筛选、依赖、双平台计划和失败汇总冒烟测试
 - `bootstrap/tests/compare-versions.sh`：在 CI 的 Ubuntu 上列出两个平台各软件的版本，差距大时只提醒、不判失败
+- `bootstrap/links.sh`：全部符号链接
 - `bootstrap/workflow.sh`：Oh My Zsh、字体、链接前后处理和收尾提示；`bootstrap.sh` 只保留入口编排
 
 不要把机器专属配置或敏感信息提交进仓库。本地覆盖配置放在 `~/.config/zsh/local/*.zsh`，
@@ -26,17 +27,17 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 
 ## 构建、测试与开发命令
 
-- `./install.sh`：把仓库中的配置链接到当前用户目录。
-- `./bootstrap.sh`：安装依赖、字体、Oh My Zsh、Powerlevel10k，并自动执行 `install.sh`。
+- `./bootstrap.sh --link`：只把仓库中的配置链接到当前用户目录，不安装软件。
+- `./bootstrap.sh`：安装依赖、字体、Oh My Zsh、Powerlevel10k，并建立符号链接。
   其中 macOS 走 Homebrew，Ubuntu/Debian 会额外下载 Neovim 稳定版和 LazyGit 官方发布包。
 - `./bootstrap.sh --update`：把已管理软件更新到当前来源的最新版，不执行符号链接和用户配置步骤。
 - `./bootstrap.sh --list`：列出清单中的规范软件名、安装类型、平台和包名。
 - `./bootstrap.sh --dry-run [--only name,...] [--skip name,...]`：只打印选择后的安装计划；
   `BOOTSTRAP_OS_OVERRIDE=ubuntu` 或 `macos` 可在 dry-run 中检查另一平台。
-- `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh`：
+- `bash -n bootstrap.sh bootstrap/lib/*.sh bootstrap/installers/*.sh bootstrap/custom/*.sh bootstrap/platforms/*.sh bootstrap/workflow.sh bootstrap/links.sh`：
   使用 macOS 自带 Bash 3.2 可接受的语法检查所有安装模块。
 - `./bootstrap/tests/smoke.sh`：执行安装架构的跨平台无副作用冒烟测试。
-- `zsh -n install.sh zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`（`config/zsh/functions/*.zsh` 逐个检查）：检查 Zsh 脚本语法。
+- `zsh -n zsh/.zshrc zsh/.zprofile zsh/.p10k.zsh`（`config/zsh/functions/*.zsh` 逐个检查）：检查 Zsh 脚本语法。
 - `stylua --check config/nvim`：在已安装 `stylua` 时检查 Lua 格式。
 - `nvim --headless '+qa'`：在本机做一次 Neovim 启动冒烟测试。
 
@@ -61,7 +62,7 @@ Ubuntu/Debian 分支判断，不要假设 Homebrew、apt、字体路径或二进
 - “最新版”必须来自可刷新来源：Homebrew/apt 使用更新后的仓库候选版本，npm 包使用 `@latest`，
   GitHub Release 或 Node.js 主版本通过官方 API/索引动态解析；不要把当前版本号写死成永久目标。
 - 更新前先比较版本：健康且已是最新版的软件直接跳过，不重复下载；brew/apt 批量安装，仅在批量失败时逐个重试。
-- `install.sh` 统一用 `link_managed` 建立链接，已有的真实文件会移到 `~/.local/state/dotfiles-backup/`，不要改回 `rm -rf`。
+- `bootstrap/links.sh` 统一用 `link_managed` 建立链接，已有的真实文件会移到 `~/.local/state/dotfiles-backup/`，不要改回 `rm -rf`。
 - 网络操作统一加重试：下载到文件用 `retry curl ... -o`，需要读取或通过管道传递内容时用 `fetch_url`（下载完整后才输出），Git 用 `retry git`。
 - macOS 与 Ubuntu 的软件保持一致：新增软件时两个平台都要有清单行；确实只属于单个平台的辅助包，才加入 `bootstrap/tests/smoke.sh` 的例外列表。
 - 每个软件只保留一个安装来源。更换来源时，安装器应在新版本验证通过后清理自己以前装的旧副本；其他途径装的副本由 `warn_duplicate_installs` 提示，不自动删除。版本号从命令本身读取，不另存记录文件。
@@ -96,7 +97,7 @@ Neovim 结构规则见 `config/nvim/README.md`：`lua/config/autocmds.lua` 只�
 ## 测试指南
 
 安装架构提供 `bootstrap/tests/smoke.sh`；其他配置仍没有统一测试套件。修改后先跑对应语法和冒烟检查，
-再用实际工具验证效果，例如执行 `./install.sh`、
+再用实际工具验证效果，例如执行 `./bootstrap.sh --link`、
 打开新的 Zsh 会话、重新加载 tmux，或启动 Neovim。凡是改动 `bootstrap.sh`、`zsh/.zprofile`、
 架构检测或下载地址逻辑时，至少要检查 macOS 和 Ubuntu/Debian 两侧是否仍能工作。
 启动报错、链接失效、覆盖错误都应视为阻塞问题。
