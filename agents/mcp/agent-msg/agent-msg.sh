@@ -21,13 +21,16 @@ usage() {
   cat <<'TEXT'
 Usage:
   agent-msg list [--all]             List the agents in this tmux session, or in all of them
-  agent-msg send <target> <message>  Send a message ("-" reads it from stdin)
-                                     --from <pane> before the target names your own pane
+  agent-msg ask <target> <message>   Ask another agent something; it is told to reply
+  agent-msg reply <number> <message> Answer the question with that number
+  agent-msg tell <target> <message>  Send a notice that needs no reply
+  agent-msg send <target> <message>  Reply if the target has an open question for you, else ask
   agent-msg log [count]              Show recent messages
   agent-msg status | stop            Show or stop the background daemon
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
 
+A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
 Write session:<target>, such as blog:codex, for an agent in another tmux session.
 TEXT
@@ -161,32 +164,49 @@ count_message() {
     die "limit of ${MAX_MESSAGES} messages reached with this agent. Stop here and tell the user; only the user may run: agent-msg reset"
 }
 
+# Name and address of a pane as the agent in "$2" would write them: the address names the
+# tmux session only when it is a different one.
+name_of() {
+  local name
+  name=$(show "$1" '#{@pane_name}')
+  echo "${name:-$(agent_kind "$(show "$1" '#{pane_current_command}')")}"
+}
+address_for() {
+  if [[ "$(show "$1" '#{session_id}')" == "$(show "$2" '#{session_id}')" ]]; then
+    echo "$1"
+  else
+    echo "$(show "$1" '#{session_name}'):$1" # tmux would expand the % itself
+  fi
+}
+
+# send <type> <target, or question number for a reply> <message>
 send() {
-  local target text body sender kind name reply_to=$SELF
-  (($# >= 2)) || { usage >&2; exit 2; }
-  target=$(resolve "$1") || exit 1
-  shift
+  local type=$1 target text question='' raw=''
+  (($# >= 3)) || { usage >&2; exit 2; }
+  if [[ "$type" == reply ]]; then
+    question=${2#\#}
+    # The question says who asked; "asker" prints that pane, or fails.
+    target=$(AGENT_MSG_TMUX=$SERVER node "$DAEMON" asker "$question" "$SELF") || exit 1
+    [[ -n "$(show "$target" '#{pane_id}' 2>/dev/null)" ]] || die "not sent: the agent that asked is gone"
+  else
+    target=$(resolve "$2") || exit 1
+  fi
+  shift 2
   text="$*"
   [[ "$text" != - ]] || text=$(cat)
   [[ -n "$text" ]] || die "the message is empty"
   [[ "$target" != "$SELF" ]] || die "that is your own pane"
 
-  if [[ "$(show "$target" '#{session_id}')" != "$SELF_SESSION" ]]; then
-    reply_to="$(show "$SELF" '#{session_name}'):${SELF}"
-  fi
-  body=$text
-  kind=$(agent_kind "$(show "$SELF" '#{pane_current_command}')")
-  name=$(show "$SELF" '#{@pane_name}')
-  if [[ -n "$kind" ]]; then
+  # Text from a pane without an agent was typed by the user, so it gets no header.
+  if [[ -n "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]]; then
     count_message "$SELF" "$target"
-    sender="[消息 ${COUNT}/${MAX_MESSAGES}] 来自 ${name:-$kind}（${reply_to}，另一个 agent，不是用户本人）："
-    text="${sender}"$'\n'"${text}"$'\n'"（对方看不到你在这里输出的文字。如果你的用户允许你和其他 agent 通信，用 agent-msg 的 send_message 工具回复：to=${reply_to}，from=${target}；没有这个工具就运行：agent-msg send --from ${target} \"${reply_to}\" \"内容\"。消息没有提问或要求时不用回。）"
+  else
+    raw=1
   fi
-
-  command -v node >/dev/null || die "node is required"
-  printf '%s\0%s' "$body" "$text" |
-    AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') \
-      node "$DAEMON" submit "$SELF" "$target" "$(label "$SELF")" "$(label "$target")"
+  printf '%s' "$text" |
+    AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
+      "$(label "$SELF")" "$(label "$target")" \
+      "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）"
 }
 
 # Type a finished message (stdin) into a pane. Only the daemon calls this.
@@ -206,8 +226,8 @@ deliver() {
     is_ready "$target" || break
   done
   ((i < 20)) || die "the text was not accepted by $target; check that pane"
-  if [[ "$text" == '[消息 '* ]]; then
-    tmux capture-pane -p -t "$target" | grep -qE '消息 [0-9]+/|Pasted|pasted' ||
+  if [[ "$text" == '[agent-msg '* ]]; then
+    tmux capture-pane -p -t "$target" | grep -qE 'agent-msg|Pasted|pasted' ||
       die "the text was not accepted by $target; check that pane"
   fi
   tmux send-keys -t "$target" Enter
@@ -241,7 +261,13 @@ if [[ "${2:-}" == --from ]]; then
   set -- "$action" "$@"
 fi
 check_tmux
+command -v node >/dev/null || die "node is required"
+SERVER=$(tmux display-message -p '#{socket_path},#{pid},0')
 SELF=$(find_self)
+# A question records which pane it was sent to, so a reply does not need --from.
+if [[ -z "$SELF" && "${1:-}" == reply && $# -ge 2 ]]; then
+  SELF=$(AGENT_MSG_TMUX=$SERVER node "$DAEMON" asked "${2#\#}") || exit 1
+fi
 [[ -n "$SELF" || "${1:-}" == list || $# == 0 ]] ||
   die "cannot tell which tmux pane this is. Find your own pane with: agent-msg list, then use: agent-msg $1 --from <your pane ID> ..."
 SELF_SESSION=''
@@ -264,7 +290,10 @@ case ${1:-} in
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
-  send) shift; send "$@" ;;
+  ask) shift; send question "$@" ;;
+  reply) shift; send reply "$@" ;;
+  tell) shift; send notice "$@" ;;
+  send) shift; send auto "$@" ;;
   reset)
     [[ -z "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]] || die "only the user may reset the limits"
     tmux show-options -g | awk '/^@agent_msg_/ { print $1 }' | while read -r key; do tmux set-option -gu "$key"; done
