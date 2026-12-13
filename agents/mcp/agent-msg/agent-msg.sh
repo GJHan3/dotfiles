@@ -445,7 +445,7 @@ toggle_sidebar() {
     pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs") ||
       die "no room for the sidebar"
     tmux set-option -p -t "$pane" @agent_msg_sidebar 1
-    tmux set-option -p -t "$pane" @pane_name AI中心
+    tmux set-option -p -t "$pane" @pane_name "🤖 AI中心"
     return
   fi
   # tmux would give all the space to one neighbour, so put the old layout back, unless
