@@ -62,4 +62,5 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 消息分提问（question）、回复（reply）、通知（notice）。agent 看到的文字由 `daemon.mjs` 的 `compose` 生成；不要在其中写 `---` 之类的 Markdown 标记，Codex 会把上一行显示成标题。
 - 格式只说明要不要回复，不代替授权：能不能回复仍由每个 agent 的权限和用户决定。
 - 只有对方的输入框为空时才输入，靠识别光标前的提示符判断；agent 更新后如果界面变了，先检查 `is_ready`。
+- `sidebar.mjs` 是侧边栏，只读取 `daemon.mjs` 保存的文件和 `agent-msg list` 的输出；改这两处的格式时要一起改。
 - 测试：`./agents/mcp/agent-msg/tests/test.sh`，使用独立的 tmux 和模拟 agent。

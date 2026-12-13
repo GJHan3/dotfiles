@@ -65,9 +65,28 @@ expect "cross session" "$(msg send --from %1 'two:审查 50% #S' hi)" 'Question 
 wait_for %2 'claude（one:%1）→ 审查 50% #S（two:%2）'
 expect "send answers an open question" "$(msg send --from %2 one:claude ok)" 'Reply #5 sent'
 
+# The sidebar opens without taking the focus, and closing it restores the layout.
+layout="$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')"
+open_sidebar() {
+  msg sidebar one:
+  sidebar="$(tmux list-panes -t one: -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }')"
+  [[ -n "$sidebar" ]] || fail "the sidebar did not open"
+}
+open_sidebar
+wait_for "$sidebar" '● codex'
+wait_for "$sidebar" '● two:审查 50% #S'
+wait_for "$sidebar" '✓ #5 回复'
+expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
+msg sidebar one:
+expect "sidebar layout" "$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')" "$layout"
+
 tmux send-keys -t %0 dialog Enter
 wait_for %0 'Run this?'
 expect "queue" "$(msg send --from %1 codex 排队中)" 'queued: one:codex'
+open_sidebar
+wait_for "$sidebar" '○ codex'
+wait_for "$sidebar" '排队中 1'
+msg sidebar one:
 expect "reply while the other is blocked" "$(msg send --from %0 claude 不受影响)" 'sent to one:claude'
 # Waiting is not typing: a crash now must not lose the message.
 for _ in $(seq 300); do

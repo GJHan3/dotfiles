@@ -7,6 +7,7 @@ set -uo pipefail
 
 MAX_MESSAGES=10   # per pair of panes
 WINDOW_SECONDS=1800
+SIDEBAR_WIDTH=36
 # Agents may start this with a short PATH.
 PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin"
 NOT_READY=75 # tells the daemon to try again later
@@ -27,6 +28,7 @@ Usage:
   agent-msg send <target> <message>  Reply if the target has an open question for you, else ask
   agent-msg log [count]              Show recent messages
   agent-msg status | stop            Show or stop the background daemon
+  agent-msg sidebar                  Open or close a pane that shows all of this
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
 
@@ -247,6 +249,30 @@ same_server() {
   [[ "$(tmux display-message -p '#{pid}' 2>/dev/null)" == "${server%%,*}" ]]
 }
 
+# Open or close the sidebar of a window. It is on the right, so pane numbers stay the same.
+toggle_sidebar() {
+  local window=${1:-} pane node saved
+  [[ -n "$window" ]] || window=$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{window_id}') || exit 1
+  pane=$(tmux list-panes -t "$window" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }')
+  if [[ -z "$pane" ]]; then
+    node=$(command -v node) || die "node is required"
+    tmux set-option -w -t "$window" @agent_msg_layout "$(show "$window" '#{window_panes} #{window_layout}')"
+    pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs") ||
+      die "no room for the sidebar"
+    tmux set-option -p -t "$pane" @agent_msg_sidebar 1
+    tmux set-option -p -t "$pane" @pane_name messages
+    return
+  fi
+  # tmux would give all the space to one neighbour, so put the old layout back, unless
+  # panes were opened or closed meanwhile. One command, because this may run in that pane.
+  saved=$(show "$window" '#{@agent_msg_layout}')
+  if [[ "${saved%% *}" == $(($(show "$window" '#{window_panes}') - 1)) ]]; then
+    tmux kill-pane -t "$pane" \; select-layout -t "$window" "${saved#* }"
+  else
+    tmux kill-pane -t "$pane"
+  fi
+}
+
 SOURCE=${BASH_SOURCE[0]}
 [[ ! -L "$SOURCE" ]] || SOURCE=$(readlink "$SOURCE")
 PROGRAM_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
@@ -256,6 +282,7 @@ case ${1:-} in
   deliver) deliver "$2" "$3"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
+  sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   mcp) exec node "${PROGRAM_DIR}/mcp.mjs" ;;
   log | status | stop) exec node "$DAEMON" "$@" ;;
 esac
