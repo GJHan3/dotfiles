@@ -350,7 +350,7 @@ visitors() {
     place=$(visitor_pane "$pid") && echo "session $place $name"
   done
   # Only programs in the foreground of a terminal; of several in one pane, the first.
-  ps -u "$(id -u)" -o pid=,stat=,tty=,comm= | sort -n | while read -r pid stat tty name; do
+  ps -u "$(id -u)" -o pid=,stat=,tty=,args= | sort -n | while read -r pid stat tty name _; do
     kind=$(agent_kind "${name##*/}")
     [[ -n "$kind" && "$stat" == *+* && "$tty" != '?'* ]] || continue
     place=$(visitor_pane "$pid" outside) || continue
