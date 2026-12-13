@@ -7,7 +7,7 @@ kind=$1
 case $kind in
   session) info=$(tmux display-message -p '#{session_id} #{session_name}') ;;
   window) info=$(tmux display-message -p '#{window_id} #{window_name}') ;;
-  pane)   info=$(tmux display-message -p '#{pane_id} #{@pane_name}') ;;
+  pane)   info=$(tmux display-message -p '#{pane_id} #{E:@pane_label}') ;; # as on the label
   *) exit 2 ;;
 esac
 target=${info%% *}
@@ -19,7 +19,10 @@ KEYTIMEOUT=5
 bindkey -e
 bindkey '\e' send-break
 bindkey '^U' kill-whole-line
+old_name=$name
 vared name 2>/dev/null || exit 0
+# Unchanged: do not turn an automatic name into a fixed one.
+[[ $name != "$old_name" ]] || exit 0
 
 if [[ $kind == session ]]; then
   [[ -n $name ]] || exit 0
