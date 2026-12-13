@@ -154,8 +154,18 @@ function link(host) {
 
 const canConnect = (host) => links.has(host) || Date.now() >= (problems.get(host)?.until ?? 0);
 
-// The other end of that connection. It ends with the connection.
+// The other end of that connection. It ends with the connection, and also after an update of
+// this program, such as a git pull: the next call then connects to the new version.
 function runBridge() {
+  const version = () => {
+    try {
+      return statSync(self).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const startedWith = version();
+  let open = 0;
   const answer = async ({ action, peer, machine, id, from, target, body, done }) => {
     if (action === "collect") return requestOrStart({ action, peer, done });
     const ask = (...args) =>
@@ -176,6 +186,7 @@ function runBridge() {
   input.on("line", async (text) => {
     let number;
     let result;
+    open++;
     try {
       const message = JSON.parse(text);
       number = message.number;
@@ -183,7 +194,9 @@ function runBridge() {
     } catch (error) {
       result = { status: "failed", detail: error.message };
     }
-    process.stdout.write(`${JSON.stringify({ ...result, number })}\n`);
+    process.stdout.write(`${JSON.stringify({ ...result, number })}\n`, () => {
+      if (!--open && version() !== startedWith) process.exit(0);
+    });
   });
   input.on("close", () => process.exit(0));
 }

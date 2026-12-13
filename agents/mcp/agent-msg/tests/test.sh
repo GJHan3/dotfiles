@@ -306,6 +306,17 @@ open_sidebar
 wait_for "$sidebar" '● claude · gpu'
 wait_for "$sidebar" '↗ 窗口 0 面板'
 tmux kill-pane -t "$ssh_pane"
+# The program there is updated while the connection is open: the next call uses the new one.
+bridges() { pgrep -f "${remote}/.local/share/agent-msg/daemon.mjs bridge" || true; }
+old_bridge="$(bridges)"
+[[ -n "$old_bridge" ]] || fail "there is no connection"
+touch "${remote}/.local/share/agent-msg/daemon.mjs"
+for _ in $(seq 60); do
+  node "${PROGRAM_DIR}/daemon.mjs" hosts gpu >/dev/null
+  [[ "$(bridges)" == "$old_bridge" || -z "$(bridges)" ]] || break
+  sleep 0.2
+done
+[[ -n "$(bridges)" && "$(bridges)" != "$old_bridge" ]] || fail "the connection still runs the old program"
 # What the card of a machine says.
 wait_card() {
   local i
