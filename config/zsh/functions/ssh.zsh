@@ -1,18 +1,32 @@
 # SSH host selection, key setup, and remote commands.
 
-# Where an ssh command goes, such as "gpu → me@10.0.0.5:22", read from the SSH config.
+# Where an ssh command goes, read from the SSH config: the name of the machine, a tab, and
+# the login, such as "me@10.0.0.5:2222 via hop".
 _dotfiles_ssh_info() {
   command ssh -G "$@" 2>/dev/null </dev/null | awk '
     $1 == "host" || $1 == "user" || $1 == "hostname" || $1 == "port" || $1 == "proxyjump" { value[$1] = $2 }
     END {
       if (value["hostname"] == "") exit
-      if (value["host"] != "" && value["host"] != value["hostname"]) text = value["host"] " → "
-      text = text value["user"] "@" value["hostname"] ":" value["port"]
+      name = value["host"] == "" ? value["hostname"] : value["host"]
+      text = value["user"]
+      if (name != value["hostname"]) text = text "@" value["hostname"]
+      if (value["port"] != 22) text = text (name == value["hostname"] ? " port " : ":") value["port"]
       if (value["proxyjump"] != "" && value["proxyjump"] != "none") text = text " via " value["proxyjump"]
-      gsub(/#/, "", text) # tmux styles start with it
-      print text
+      gsub(/#/, "", name) # tmux styles start with it
+      gsub(/#/, "", text)
+      printf "%s\t%s", name, text
     }'
 }
+
+# In an SSH session, report the directory before each prompt (OSC 7), as Oh My Zsh does only
+# for local shells. tmux on the other side shows it on the pane label.
+_dotfiles_report_directory() {
+  [[ ! -t 1 ]] || printf '\e]7;file://%s%s\e\\' "$HOST" "${PWD//[[:cntrl:]]/}"
+}
+if [[ -n "$SSH_TTY" && -z "$TMUX" ]]; then
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _dotfiles_report_directory
+fi
 
 sshhosts() {
   emulate -L zsh
