@@ -1,4 +1,5 @@
 // Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
+// Submitting "work" shows the line of a working agent until the next message.
 // Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
 let box = "";
 let dialog = false;
@@ -19,8 +20,10 @@ function key(char) {
     process.stdout.write(`\r\n${char === "2" ? "DISMISSED" : "APPROVED BY MISTAKE"}\r\n› `);
     dialog = false;
   } else if (char === "\r" && !pasting) {
+    process.stdout.write("\x1b[J");
     dialog = box === "dialog";
     process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n› `);
+    if (box === "work") process.stdout.write("\r\n  esc to interrupt\x1b[1A\r\x1b[2C");
     box = "";
   } else {
     box += char;

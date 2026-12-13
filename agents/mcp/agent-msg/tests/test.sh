@@ -88,6 +88,12 @@ open_sidebar
 wait_for "$sidebar" '● codex'
 wait_for "$sidebar" '● two:审查 50% #S'
 wait_for "$sidebar" '✓ #5 回复'
+# An update of the program restarts the sidebar in its pane.
+old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
+touch "${PROGRAM_DIR}/markdown.mjs"
+for _ in $(seq 50); do [[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid}')" == "$old_pid" ]] || break; sleep 0.2; done
+[[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid} #{@agent_msg_sidebar}')" != "$old_pid "* ]] || fail "the sidebar did not reload"
+wait_for "$sidebar" '✓ #5 回复'
 # The wheel shows older messages, and a click shows one in full.
 mouse() { # mouse <button> [row] [column]: press and release
   local at="$1;${3:-5};${2:-9}"
@@ -122,6 +128,17 @@ tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
 msg sidebar one:
 expect "sidebar layout" "$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')" "$layout"
+
+# A working agent is shown as such, and still takes messages.
+tmux send-keys -t %0 work Enter
+wait_for %0 'esc to interrupt'
+expect "working" "$(msg list --from %1)" '%0    codex   working codex'
+open_sidebar
+wait_for "$sidebar" '◐ codex'
+expect "message to a working agent" "$(msg tell --from %1 codex 工作中)" 'No reply is expected'
+wait_for %0 '<<GOT [agent-msg 通知'
+expect "working is over" "$(msg list --from %1)" '%0    codex   ready   codex'
+msg sidebar one:
 
 tmux send-keys -t %0 dialog Enter
 wait_for %0 'Run this?'

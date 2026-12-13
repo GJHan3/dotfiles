@@ -31,7 +31,7 @@ const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
 const SSH_CALL_MS = 30000;
 const SSH_IDLE_MS = 300000;
 const COLLECT_MS = 3000; // how often to ask another machine for answers
-const LIST_MS = 5000; // how often to ask another machine for its agents, for the sidebar
+const LIST_MS = 1500; // how often to ask another machine for its agents, for the sidebar
 const BODY_CHARS = 100000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

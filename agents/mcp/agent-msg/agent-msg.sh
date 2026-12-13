@@ -101,18 +101,38 @@ session_id() {
     awk -v n="$1" '{ id = $1; sub(/^[^ ]+ /, ""); if ($0 == n) print id }'
 }
 
+# Read what a pane shows with one call to tmux: SESSION, the cursor, and the lines in
+# BOX (where the cursor is), ABOVE, and BELOW.
+read_screen() {
+  local y line i=0
+  SESSION='' CURSOR_X='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
+  {
+    IFS='|' read -r CURSOR_X y CURSOR_ON IN_MODE SESSION
+    while IFS= read -r line; do
+      if ((i < y)); then ABOVE+=$'\n'$line; elif ((i == y)); then BOX=$line; else BELOW+=$'\n'$line; fi
+      i=$((i + 1))
+    done
+  } < <(tmux display-message -p -t "$1" '#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}|#{session_name}' \; capture-pane -p -t "$1")
+}
+
 # Ready means an empty input box: the cursor sits right after the prompt character.
 # Permission dialogs, menus, and half-typed text all fail this check.
-is_ready() {
-  local x y visible in_mode line
-  IFS='|' read -r x y visible in_mode <<<"$(show "$1" '#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}')"
-  [[ "$visible" == 1 && "$in_mode" == 0 && "$x" == 2 ]] || return 1
-  line=$(tmux capture-pane -p -t "$1" -S "$y" -E "$y")
-  case "$line" in
+is_ready() { read_screen "$1" && screen_ready; }
+screen_ready() {
+  [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" == 2 ]] || return 1
+  case "$BOX" in
     '❯ '[0-9].* | '› '[0-9].* | '> '[0-9].*) return 1 ;;
     '❯'* | '›'* | '>'*) return 0 ;;
   esac
   return 1
+}
+
+# Working means that the agent is on a task. Most can take a message meanwhile, so this is
+# separate from being ready, and only for showing. All of them say how to interrupt them
+# below the input box; Codex starts with a line above it.
+screen_working() {
+  case "$BELOW" in *'esc to interrupt'* | *$'\n''esc to cancel'*) return 0 ;; esac
+  [[ "$ABOVE" == *$'\n'[•◦]' Working ('*'esc to interrupt)'* ]]
 }
 
 # Find a target by pane ID or name first, then by agent type, inside one session.
@@ -495,14 +515,15 @@ case ${1:-} in
     [[ "${2:-}" != --all ]] || scope=all
     last=''
     agents "$scope" | while read -r pane kind name; do
-      session=$(show "$pane" '#{session_name}')
-      [[ "$session" == "$last" ]] || echo "Session: $session"
-      last=$session
+      read_screen "$pane"
+      [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
+      last=$SESSION
       state=busy
-      is_ready "$pane" && state=ready
+      ! screen_ready || state=ready
+      ! screen_working || state=working
       note=''
       [[ "$pane" != "$SELF" ]] || note='  (you)'
-      printf '  %-5s %-7s %-6s %s%s\n' "$pane" "$kind" "$state" "$name" "$note"
+      printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$state" "$name" "$note"
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;

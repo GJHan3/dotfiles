@@ -13,7 +13,10 @@ import { clean, color, line, markdown, preview, widthOf, wrap } from "./markdown
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 const own = process.env.TMUX_PANE;
-const REFRESH_MS = 2000;
+const REFRESH_MS = 1000;
+const MACHINES_MS = 10000; // how often to read the chosen machines, which rarely change
+// An agent that is busy waits for the user: a dialog is open, or somebody is typing.
+const states = { ready: ["good", "●", "dim", "空闲"], working: ["question", "◐", "question", "工作中"], busy: ["wait", "○", "wait", "待处理"] };
 
 Object.assign(color, {
   claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
@@ -57,6 +60,7 @@ let session = "";
 let server = "";
 let rows = []; // what is on each screen row: the arguments of line(), and what a click does: { pane, act, rightAct }
 let machines = []; // SSH names: { name, on }
+let machinesTime = 0;
 let remote = {}; // what the daemon knows about the allowed ones
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
@@ -74,8 +78,8 @@ function parseAgents(list) {
   let group = "";
   for (const text of list.split("\n")) {
     if (text.startsWith("Session: ")) group = clean(text.slice(9));
-    const match = text.match(/^ {2}(%\d+) +(\S+) +(ready|busy) +(.*)$/);
-    if (match) found.push({ session: group, pane: match[1], kind: match[2], ready: match[3] === "ready", name: clean(match[4]) });
+    const match = text.match(/^ {2}(%\d+) +(\S+) +(\S+) +(.*)$/);
+    if (match) found.push({ session: group, pane: match[1], kind: match[2], state: match[3], name: clean(match[4]) });
   }
   return found;
 }
@@ -215,7 +219,10 @@ function build(height, width) {
     if (out.length) out.push({});
     out.push({ ...heading(title, count, right), act });
   };
-  const agentRow = ({ pane, ready, kind, name }, label, indent) => ({ pane, parts: [[ready ? "good" : "wait", `${indent}${ready ? "●" : "○"} `], ...colored(label ?? name, kind)], right: [[ready ? "dim" : "wait", ready ? " 空闲 " : " 忙碌 "]] });
+  const agentRow = ({ pane, state, kind, name }, label, indent) => {
+    const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
+    return { pane, parts: [[style, `${indent}${mark} `], ...colored(label ?? name, kind)], right: [[quiet, ` ${text} `]] };
+  };
   const card = (entry, time, late) => [
     { base: "card", pane: entry.target, parts: [["wait", `▎#${entry.id} `], ...route(entry)], right: [[late ? "bad" : "dim", ` ${ago(time)} `]] },
     { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
@@ -293,7 +300,26 @@ function draw() {
   shown = screen;
 }
 
+// After an update, such as a git pull, start again in the same pane. Wait until the files
+// stay the same for one round, because an update replaces them one by one.
+const codeVersion = () => {
+  try {
+    return ["sidebar.mjs", "markdown.mjs"].map((name) => statSync(join(dirname(script), name)).mtimeMs).join();
+  } catch {
+    return "";
+  }
+};
+const startedWith = codeVersion();
+let lastVersion = startedWith;
+async function reloadAfterUpdate() {
+  const version = codeVersion();
+  const settled = version && version === lastVersion;
+  lastVersion = version;
+  if (settled && version !== startedWith) await run("tmux", ["respawn-pane", "-k", "-t", own]);
+}
+
 async function refresh() {
+  await reloadAfterUpdate();
   const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{session_name}"]);
   if (info === null) quit();
   let panes;
@@ -307,7 +333,10 @@ async function refresh() {
       agents = parseAgents(list);
       agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     }
-    if (!working.size) await loadMachines();
+    if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
+      machinesTime = Date.now();
+      await loadMachines();
+    }
     const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
     remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
     draw();
