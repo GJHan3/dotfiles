@@ -6,6 +6,7 @@ Claude、Codex、agy 共用的内容。新增后运行对应命令，再重启 a
 |---|---|---|
 | 自己写的 skill | `skills/<名称>/SKILL.md` | `./bootstrap.sh --link` 逐个链接到 `~/.agents/skills`（Codex、agy）和 `~/.claude/skills` |
 | 自己写的 MCP | `mcp/<名称>/<名称>.sh`，并在 `mcp.tsv` 加一行 | `./bootstrap.sh --only agent-mcp` 链接为命令 `~/.local/bin/<名称>` 并接入 |
+| 别人的 skill | 只在 `skills.tsv` 加一行 | `./bootstrap.sh --only agent-skills` 用 `npx skills` 安装，`--update` 时一起更新 |
 | 别人的 MCP | 只在 `mcp.tsv` 加一行 | `./bootstrap.sh --only agent-mcp` |
 
 首次运行 `./bootstrap.sh` 会完成以上全部步骤。
@@ -15,8 +16,9 @@ Claude、Codex、agy 共用的内容。新增后运行对应命令，再重启 a
 - 修改自己写的 skill 或 MCP 会直接生效，不用重新链接；删除 skill 后运行 `--link` 会清理失效的链接。
 - 已有同名 skill 时不覆盖，只提示改名。飞书 skill 仍由 `bootstrap/tools.tsv` 的 `lark-skills` 管理。
 - MCP 通过各 agent 自己的 `mcp add` 命令接入，不把它们的配置文件放进仓库，因为其中有本机路径和账号信息。
-- 由安装器加入的 MCP 记录在 `~/.local/state/dotfiles/agent-mcp.tsv`。清单改了就更新，删了就移除；用户手动添加的不改动。没有安装的 agent 会跳过。
+- 由安装器加入的 MCP 和 skill 记录在 `~/.local/state/dotfiles/`。清单改了就更新，删了就移除；用户手动添加的不改动。没有安装的 agent 会跳过。
 - 清单中不要写密钥，也不要在这里放宽任何 agent 的权限；是否允许由用户在每台机器上决定。
+- 更新 skill 会直接采用作者的最新内容，而 skill 会指挥 agent 做事：加入前先读一遍，只放信得过的来源。
 - 清单只放每个项目都用得上的 MCP；单个项目专用的放进那个项目自己的配置。
 
 ## agent-msg

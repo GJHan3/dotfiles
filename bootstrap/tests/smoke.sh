@@ -344,6 +344,40 @@ validate_mcp_manifest || fail "agents/mcp.tsv is invalid"
   if install_agent_mcps > /dev/null 2>&1; then fail "invalid MCP manifest was accepted"; fi
 )
 
+# Third-party skills: install, skip, update, change the selection, remove, keep the user's own.
+validate_skills_manifest || fail "agents/skills.tsv is invalid"
+if command -v node > /dev/null 2>&1; then
+  (
+    HOME="${TEST_TMP_DIR}/third-skills-home"
+    SKILLS_MANIFEST="${TEST_TMP_DIR}/skills.tsv"
+    SKILLS_STATE_FILE="${HOME}/state/agent-skills.tsv"
+    mkdir -p "${HOME}/.agents"
+    lock() { printf '{"skills":{"manual":{"source":"me/manual"}%s}}' "$1" > "${HOME}/.agents/.skill-lock.json"; }
+    lock ''
+    npx() {
+      shift 2
+      printf '%s\n' "$*" >> "${HOME}/calls"
+      case "$1" in add) lock ',"draw":{"source":"a/draw"}' ;; remove) lock '' ;; esac
+    }
+    run() { : > "${HOME}/calls"; install_agent_skills > "${HOME}/out" || fail "skills setup failed"; }
+    called() { [[ "$(cat "${HOME}/calls")" == "$1" ]] || fail "skills: expected '$1', got '$(cat "${HOME}/calls")'"; }
+    UPDATE_ONLY=0
+    printf 'a/draw|*\nme/manual|*\n' > "$SKILLS_MANIFEST"
+    run; called 'add a/draw -g -y --agent claude-code codex --skill *'
+    grep -q 'installed by hand' "${HOME}/out" || fail "manual skills were not reported"
+    run; called ''
+    UPDATE_ONLY=1
+    run; called 'update -g -y --source a/draw'
+    printf 'a/draw|draw,other\n' > "$SKILLS_MANIFEST"
+    run; called $'remove -g -y draw\nadd a/draw -g -y --agent claude-code codex --skill draw other'
+    printf '# empty\n' > "$SKILLS_MANIFEST"
+    run; called 'remove -g -y draw'
+    run; called ''
+    printf 'https://example.invalid/x|*\n' > "$SKILLS_MANIFEST"
+    if install_agent_skills > /dev/null 2>&1; then fail "invalid skills manifest was accepted"; fi
+  )
+fi
+
 NODE_TARGET_MAJOR=""
 NODE_RELEASE_INDEX="file://${TEST_TMP_DIR}/node-index.json"
 resolve_node_target_major

@@ -1,0 +1,5 @@
+# source|skills
+# Skills by other people, installed for Claude, Codex, and agy with "npx skills".
+# source: a GitHub owner/repository. skills: comma-separated skill names, or * for all.
+# Skills tell agents what to do: read them first, and list only sources you trust.
+coleam00/excalidraw-diagram-skill|*

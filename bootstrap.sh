@@ -8,6 +8,8 @@ TOOLS_MANIFEST="${BOOTSTRAP_DIR}/tools.tsv"
 DEPENDENCY_MANIFEST="${BOOTSTRAP_DIR}/dependencies.tsv"
 AGENTS_DIR="${DOTFILES_DIR}/agents"
 MCP_MANIFEST="${AGENTS_DIR}/mcp.tsv"
+SKILLS_MANIFEST="${AGENTS_DIR}/skills.tsv"
+SKILLS_STATE_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/dotfiles/agent-skills.tsv"
 MCP_STATE_FILE="${XDG_STATE_HOME:-${HOME}/.local/state}/dotfiles/agent-mcp.tsv"
 LINK_BACKUP_DIR="${HOME}/.local/state/dotfiles-backup/$(date +%Y%m%d-%H%M%S)-$$"
 
@@ -67,6 +69,8 @@ COLOR_COMMAND=""
 . "${BOOTSTRAP_DIR}/installers/npm.sh"
 # shellcheck source=bootstrap/installers/agent-mcp.sh
 . "${BOOTSTRAP_DIR}/installers/agent-mcp.sh"
+# shellcheck source=bootstrap/installers/agent-skills.sh
+. "${BOOTSTRAP_DIR}/installers/agent-skills.sh"
 # shellcheck source=bootstrap/links.sh
 . "${BOOTSTRAP_DIR}/links.sh"
 # shellcheck source=bootstrap/custom/cli.sh
@@ -153,6 +157,10 @@ main() {
     run_optional_step "Lark CLI" install_lark_cli
   fi
   install_lark_skills
+  begin_phase "Agent skills"
+  if tool_selected agent-skills; then
+    run_optional_step "Agent skills" install_agent_skills
+  fi
 
   if [[ $UPDATE_ONLY -eq 0 ]]; then
     begin_phase "Dotfile links"
