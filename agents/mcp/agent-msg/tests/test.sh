@@ -280,6 +280,32 @@ msg sidebar one: # nobody looks at this window, so only opening it refreshes the
 open_sidebar
 wait_for "$sidebar" '📁 blog'
 wait_for "$sidebar" '● reviewer'
+# Agents opened through ssh in a pane here: one without tmux is listed with the local agents,
+# and a tmux session there leads to the pane.
+mkdir "${TEST_DIR}/pane"
+cp "$(node -p process.execPath)" "${TEST_DIR}/pane/ssh"
+ssh_pane="$(tmux split-window -d -t one: -P -F '#{pane_id}' "$(run_agent pane/ssh)")"
+place="$(tmux display-message -p '#{pid}'):${ssh_pane}"
+far tmux new-window -d -t blog: "unset TMUX; export LC_AGENT_MSG_PANE=${place}; $(run_agent claude)"
+tmux new-window -d -t two: "unset TMUX; HOME=${remote} TMUX_TMPDIR=${remote} LC_AGENT_MSG_PANE=${place} tmux attach -t blog"
+for _ in $(seq 50); do
+  visitors="$(far "${PROGRAM_DIR}/agent-msg.sh" visitors)"
+  [[ "$visitors" != *agent* || "$visitors" != *session* ]] || break
+  sleep 0.2
+done
+expect "agent through ssh" "$visitors" "agent ${place} claude"
+expect "session through ssh" "$visitors" "session ${place} blog"
+wait_for "$ssh_pane" '›'
+expect "ssh panes" "$(msg ssh-panes "$ssh_pane" %0)" "${ssh_pane} ready 0 "
+sleep 2
+msg sidebar one:
+open_sidebar
+sleep 2 # opening it only asks for the list
+msg sidebar one:
+open_sidebar
+wait_for "$sidebar" '● claude · gpu'
+wait_for "$sidebar" '↗ 窗口 0 面板'
+tmux kill-pane -t "$ssh_pane"
 # What the card of a machine says.
 wait_card() {
   local i

@@ -161,8 +161,8 @@ function runBridge() {
     const ask = (...args) =>
       new Promise((resolve) => execFile(script, args, { timeout: 20000 }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })));
     if (action === "agents") {
-      const { error, text } = await ask("list", "--all");
-      return error ? { list: "", detail: text } : { list: text };
+      const [{ error, text }, visitors] = await Promise.all([ask("list", "--all"), ask("visitors")]);
+      return { ...(error ? { list: "", detail: text } : { list: text }), visitors: visitors.error ? "" : visitors.text };
     }
     if (action !== "submit") return { status: "failed", detail: "unknown action" };
     const { error, text } = await ask("address", target);
@@ -305,11 +305,11 @@ async function runDaemon() {
     if (!entry.asking && canConnect(host) && Date.now() - entry.time > LIST_MS) {
       entry.asking = true;
       callHost(host, { action: "agents" })
-        .then(({ list }) => (entry.list = cleanBody(list ?? "")))
-        .catch(() => (entry.list = undefined))
+        .then(({ list, visitors }) => ((entry.list = cleanBody(list ?? "")), (entry.visitors = cleanBody(visitors ?? ""))))
+        .catch(() => (entry.list = entry.visitors = undefined))
         .finally(() => ((entry.asking = false), (entry.time = Date.now())));
     }
-    return { list: entry.list, problem: problems.get(host)?.text };
+    return { list: entry.list, visitors: entry.visitors, problem: problems.get(host)?.text };
   };
   const forget = (host) => {
     links.get(host)?.close();

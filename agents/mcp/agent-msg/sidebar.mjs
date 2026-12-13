@@ -86,6 +86,28 @@ function parseAgents(list) {
   return found;
 }
 
+// What came in from a pane of this tmux through SSH: { host, pane, agent } or { host, pane, name }.
+let visits = [];
+let sshPanes = new Map(); // pane -> { pane, state, window, index, session }, only where ssh still runs
+async function loadVisits() {
+  const prefix = `${server.split(",").at(-2)}:`;
+  visits = Object.entries(remote).flatMap(([host, { visitors }]) =>
+    (visitors ?? "").split("\n").flatMap((text) => {
+      const [, type, place, name] = text.match(/^(agent|session) (\d+:%\d+) (.+)$/) ?? [];
+      return place?.startsWith(prefix) ? [{ host, type, pane: place.slice(prefix.length), name: clean(name) }] : [];
+    }),
+  );
+  const list = visits.length ? await run(script, ["ssh-panes", ...new Set(visits.map(({ pane }) => pane))]) : "";
+  sshPanes = new Map(
+    (list ?? "").split("\n").flatMap((text) => {
+      const match = text.match(/^(%\d+) (\S+) (\d+) (\d+) (.+)$/);
+      return match ? [[match[1], { pane: match[1], state: match[2], window: match[3], index: match[4], session: clean(match[5]) }]] : [];
+    }),
+  );
+  return visits.flatMap(({ host, type, pane, name }) => (type === "agent" && sshPanes.has(pane) ? [{ ...sshPanes.get(pane), kind: name, name, host }] : []));
+}
+const doorsTo = (host) => new Map(visits.filter((visit) => visit.host === host && visit.type === "session" && sshPanes.has(visit.pane)).map(({ name, pane }) => [name, sshPanes.get(pane)]));
+
 async function loadMachines() {
   const list = await run(script, ["hosts"]);
   if (list === null) return;
@@ -245,15 +267,18 @@ function build(height, width) {
     out.push({ ...heading(title, count, right), act });
   };
   // Agents below their session. Those of another machine cannot be clicked.
-  const tree = (list, indent, local) => {
+  // A session that is open in a pane here through SSH leads to that pane.
+  const tree = (list, indent, doors) => {
+    const local = !doors;
     for (const group of new Set(list.map((agent) => agent.session))) {
       const members = list.filter((agent) => agent.session === group);
       const current = local && group === session;
-      out.push({ parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: [["dim", current ? " 当前会话 " : ""]] });
-      members.forEach(({ pane, state, kind, name }, index) => {
+      const door = doors?.get(group);
+      out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
+      members.forEach(({ pane, state, kind, name, host }, index) => {
         const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
         const branch = index === members.length - 1 ? "└ " : "├ ";
-        out.push({ pane: local ? pane : undefined, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name]], right: [[quiet, ` ${text} `]] });
+        out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
       });
     }
   };
@@ -264,7 +289,7 @@ function build(height, width) {
 
   section("Agent", agents.length);
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
-  tree(agents, " ", true);
+  tree(agents, " ");
 
   const allowed = machines.filter(({ on }) => on);
   section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
@@ -279,7 +304,7 @@ function build(height, width) {
     const known = list !== undefined;
     out.push({ parts: [["text", " 💻 "], ["bold", clean(host)]], right: [problem ? ["bad", " 不可用 "] : !known ? ["wait", " 连接中… "] : ["good", there.length ? " 已连接 " : " 没有 agent "]] });
     if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) out.push({ parts: [["dim", `   ${text}`]] });
-    else tree(there, "   ", false);
+    else tree(there, "   ", doorsTo(host));
   }
 
   section("等待回复", questions.length, questions.length ? [] : [["dim", "没有 "]]);
@@ -364,16 +389,14 @@ async function refresh() {
   const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
   if (visible?.trim() !== "0" || !shown) {
     const list = await run(script, ["list", "--all"]);
-    if (list !== null) {
-      agents = parseAgents(list);
-      agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
-    }
     if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
       machinesTime = Date.now();
       await loadMachines();
     }
     const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
     remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
+    if (list !== null) agents = [...parseAgents(list), ...(await loadVisits())];
+    agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     draw();
   }
   setTimeout(refresh, REFRESH_MS);

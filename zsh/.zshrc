@@ -97,10 +97,13 @@ ssh() {
   emulate -L zsh
 
   if [[ -t 0 && -t 1 && -n "$TMUX" && -n "$TMUX_PANE" ]]; then
-    # Show on the pane label where this goes.
+    # Show on the pane label where this goes, and tell the other side which pane it comes
+    # from (tmux server and pane ID), so that agent-msg finds the agents opened through it.
     tmux set-option -p -t "$TMUX_PANE" @ssh_info "$(_dotfiles_ssh_info "$@")" 2>/dev/null
+    LC_AGENT_MSG_PANE="${${(s:,:)TMUX}[2]}:${TMUX_PANE}" command ssh -o SendEnv=LC_AGENT_MSG_PANE "$@"
+  else
+    command ssh "$@"
   fi
-  command ssh "$@"
   local ssh_status=$?
   _dotfiles_reset_terminal_input_modes
   return $ssh_status

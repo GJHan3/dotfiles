@@ -164,6 +164,13 @@ screen_working() {
   [[ "$ABOVE" == *$'\n'[•◦]' Working ('*'esc to interrupt)'* ]]
 }
 
+screen_state() {
+  read_screen "$1"
+  STATE=busy
+  ! screen_ready || STATE=ready
+  ! screen_working || STATE=working
+}
+
 # Find a target by pane ID or name first, then by agent type, inside one session.
 find_agent() {
   local found matches
@@ -331,6 +338,47 @@ address() {
   [[ -n "$matches" ]] || die "no agent called '$1' there; run: agent-msg list --hosts"
   [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes there; use session:target or a pane ID: ${matches//$'\n'/ }"
   printf '%s\t%s\t%s\t%s\n' "$SERVER" "$matches" "$(label "$matches")" "$(name_of "$matches")"
+}
+
+# The other side of an SSH connection: who came in from a pane of a tmux elsewhere. The ssh
+# function in this repository's zsh/.zshrc sends that pane in LC_AGENT_MSG_PANE. Prints
+# "session <pane> <name>" for a tmux session open there, and "agent <pane> <kind>" for an
+# agent that runs without tmux.
+visitors() {
+  local pid name place stat tty kind seen=' '
+  tmux list-clients -F '#{client_pid} #{session_name}' 2>/dev/null | while read -r pid name; do
+    place=$(visitor_pane "$pid") && echo "session $place $name"
+  done
+  # Only programs in the foreground of a terminal; of several in one pane, the first.
+  ps -u "$(id -u)" -o pid=,stat=,tty=,comm= | sort -n | while read -r pid stat tty name; do
+    kind=$(agent_kind "${name##*/}")
+    [[ -n "$kind" && "$stat" == *+* && "$tty" != '?'* ]] || continue
+    place=$(visitor_pane "$pid" outside) || continue
+    [[ "$seen" != *" $place "* ]] || continue
+    seen+="$place "
+    echo "agent $place $kind"
+  done
+}
+# The pane in the environment of a process; with a second argument, only outside tmux.
+visitor_pane() {
+  local env
+  if [[ -r "/proc/$1/environ" ]]; then
+    env=$(tr '\0' '\n' <"/proc/$1/environ" 2>/dev/null)
+  else
+    env=$(ps -wwE -o command= -p "$1" 2>/dev/null | tr ' ' '\n')
+  fi
+  [[ -z "${2:-}" ]] || ! grep -q '^TMUX=' <<<"$env" || return 1
+  env=$(grep -m 1 -E '^LC_AGENT_MSG_PANE=[0-9]+:%[0-9]+$' <<<"$env") && echo "${env#*=}"
+}
+
+# This side: print "<pane> <state> <window> <pane number> <session>" for panes with ssh.
+ssh_panes() {
+  local pane state
+  for pane in "$@"; do
+    [[ "$(show "$pane" '#{pane_current_command}' 2>/dev/null)" == ssh ]] || continue
+    screen_state "$pane"
+    echo "$pane $STATE $(show "$pane" '#{window_index} #{pane_index} #{session_name}')"
+  done
 }
 
 label() {
@@ -508,6 +556,8 @@ case ${1:-} in
   deliver) deliver "$2" "$3"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
+  visitors) visitors; exit ;;
+  ssh-panes) shift; ssh_panes "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   bridge) exec node "$DAEMON" bridge ;;
   watch) watch_daemon ;;
@@ -544,15 +594,12 @@ case ${1:-} in
     [[ "${2:-}" != --all ]] || scope=all
     last=''
     agents "$scope" | while read -r pane kind name; do
-      read_screen "$pane"
+      screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
       last=$SESSION
-      state=busy
-      ! screen_ready || state=ready
-      ! screen_working || state=working
       note=''
       [[ "$pane" != "$SELF" ]] || note='  (you)'
-      printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$state" "$name" "$note"
+      printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
