@@ -103,11 +103,14 @@ async function runDaemon() {
   const deliver = async (job) => {
     busy.add(job.key);
     try {
-      // Remember the attempt first: after a crash, never type the same message twice.
-      job.delivering = true;
-      save();
-      const { code, text } = await runScript(job, ["deliver", job.sender, job.target], job.text);
-      job.delivering = false;
+      let { code, text } = await runScript(job, ["ready", job.target]);
+      if (code === 0) {
+        // Remember the attempt first: after a crash, never type the same message twice.
+        job.delivering = true;
+        save();
+        ({ code, text } = await runScript(job, ["deliver", job.sender, job.target], job.text));
+        job.delivering = false;
+      }
       if (code === 0) finish(job, "delivered", "");
       else if (code !== NOT_READY) finish(job, "failed", text);
       else if (Date.now() - job.created > EXPIRE_MS) finish(job, "expired", "the agent never had an empty input box");
@@ -153,7 +156,7 @@ async function runDaemon() {
     const { sender, target, from, to, route, raw, tmux } = request;
     let { type, replyTo } = request;
     if (type === "auto") {
-      const isOpen = (question) => !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
+      const isOpen = (question) => question.delivered && !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
       replyTo = state.questions.findLast(isOpen)?.id;
       type = replyTo ? "reply" : "question";
     }

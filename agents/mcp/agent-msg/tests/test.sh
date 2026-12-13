@@ -14,7 +14,12 @@ cleanup() {
 trap cleanup EXIT
 
 msg() { "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
-fail() { echo "agent-msg test failed: $*" >&2; msg log 50 >&2; exit 1; }
+fail() {
+  echo "agent-msg test failed: $*" >&2
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg test::%s\n' "${*//$'\n'/%0A}"
+  msg log 50 >&2
+  exit 1
+}
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
 screen() { tmux capture-pane -p -J -S - -t "$1" 2>/dev/null; }
 # Wait up to 15 seconds for a text on a pane.
@@ -64,6 +69,10 @@ tmux send-keys -t %0 dialog Enter
 wait_for %0 'Run this?'
 expect "queue" "$(msg send --from %1 codex 排队中)" 'queued: one:codex'
 expect "reply while the other is blocked" "$(msg send --from %0 claude 不受影响)" 'sent to one:claude'
+# Waiting is not typing: a crash now must not lose the message.
+for _ in $(seq 300); do
+  ! grep -q '"delivering":true' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "a waiting message is marked as being typed"
+done
 kill -9 "$(cat "${AGENT_MSG_STATE_DIR}/daemon.pid")"
 expect "restart" "$(msg send --from %0 claude 重启)" 'sent to one:claude'
 tmux send-keys -t %0 2
@@ -75,7 +84,7 @@ expect "expiry" "$(msg send --from %1 two:codex 过期)" 'queued: two:'
 sleep 6
 expect "expiry" "$(msg log)" 'expired'
 
-expect "unanswered question" "$(msg status)" '1 question(s) waiting'
+expect "unanswered question" "$(msg status)" '3 question(s) waiting'
 grep -q '"reminded"' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "the user was not told about an unanswered question"
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'

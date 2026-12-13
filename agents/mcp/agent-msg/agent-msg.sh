@@ -209,14 +209,20 @@ send() {
       "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）"
 }
 
+# Exit unless a message can be typed into the pane now. The daemon calls this on its own
+# while it waits, so that "deliver" runs only when it will really type.
+check_ready() {
+  # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
+  same_server || die "tmux was restarted"
+  [[ -n "$(agent_kind "$(show "$1" '#{pane_current_command}' 2>/dev/null)")" ]] || die "the agent in $1 is gone"
+  is_ready "$1" || exit "$NOT_READY"
+}
+
 # Type a finished message (stdin) into a pane. Only the daemon calls this.
 deliver() {
   local sender=$1 target=$2 text buffer="agent-msg-$$" i
   text=$(cat)
-  # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
-  same_server || die "tmux was restarted"
-  [[ -n "$(agent_kind "$(show "$target" '#{pane_current_command}' 2>/dev/null)")" ]] || die "the agent in $target is gone"
-  is_ready "$target" || exit "$NOT_READY"
+  check_ready "$target"
 
   printf '%s' "$text" | tmux load-buffer -b "$buffer" - || die "tmux refused the text"
   tmux paste-buffer -p -d -b "$buffer" -t "$target" || die "tmux could not paste into $target"
@@ -246,6 +252,7 @@ SOURCE=${BASH_SOURCE[0]}
 PROGRAM_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
 DAEMON="${PROGRAM_DIR}/daemon.mjs"
 case ${1:-} in
+  ready) check_ready "$2"; exit ;;
   deliver) deliver "$2" "$3"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
