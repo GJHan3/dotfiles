@@ -438,6 +438,18 @@ toggle_sidebar() {
   fi
 }
 
+# Start the daemon again after a crash. It removes its pid file when it stops on purpose.
+# The tmux status bar runs this again each time it ends, so it sleeps between two checks.
+watch_daemon() {
+  local pid
+  echo # tmux shows "not ready" for a command without output
+  pid=$(cat "${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agent-msg}/daemon.pid" 2>/dev/null)
+  if [[ "$pid" =~ ^[0-9]+$ && "$(ps -p "$pid" -o args= 2>/dev/null)" != *daemon.mjs* ]]; then
+    node "$DAEMON" start </dev/null >/dev/null 2>&1
+  fi
+  exec sleep 60
+}
+
 SOURCE=${BASH_SOURCE[0]}
 [[ ! -L "$SOURCE" ]] || SOURCE=$(readlink "$SOURCE")
 PROGRAM_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
@@ -449,6 +461,7 @@ case ${1:-} in
   alive) same_server; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   bridge) exec node "$DAEMON" bridge ;;
+  watch) watch_daemon ;;
   install) install_there "$2"; exit ;;
   mcp) exec node "${PROGRAM_DIR}/mcp.mjs" ;;
   log | status | stop) exec node "$DAEMON" "$@" ;;

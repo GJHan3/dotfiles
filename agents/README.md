@@ -65,5 +65,6 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 跨机器：本机的 `daemon.mjs` 用 SSH 在对方机器运行 `agent-msg bridge`，通过这条连接交出提问、每 3 秒取一次回答；空闲 5 分钟后断开。对方不需要能连回本机，也不开端口。
 - 对方机器不能主动发消息过来：本机只接受对未回答提问的回答，并且必须来自当初提问的那台机器。改动时保留这条限制。
 - 用户选择的机器记在 `~/.config/agent-msg/hosts`，只能由用户增减。每次建立连接前，`install_there` 会比较两边的程序，不同就更新对方的 `~/.local/share/agent-msg/`；对方由自己的 dotfiles 管理时只比较 `daemon.mjs` 的 `PROTOCOL`，不改文件。改了两边之间传递的内容后，把 `PROTOCOL` 加 1。
+- 崩溃恢复：`tmux/.tmux.conf` 的 `status-right` 每分钟运行一次 `agent-msg watch`。`daemon.pid` 还在而进程不在才算崩溃，所以主动退出时必须删除这个文件。
 - `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，唯一会改的是选择哪些机器；改这两处的格式时要一起改。
 - 测试：`./agents/mcp/agent-msg/tests/test.sh`，使用独立的 tmux 和模拟 agent。

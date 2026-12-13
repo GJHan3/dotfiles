@@ -114,6 +114,30 @@ expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},
 for _ in 1 2 3 4 5 6 7 8 9 10; do last="$(msg send --from %0 claude x)"; done
 expect "limit" "$last" 'limit of 10 messages'
 
+# The status bar starts it again after a crash, but not after "stop".
+daemon_is() {
+  local i
+  for ((i = 0; i < 50; i++)); do
+    [[ "$(msg status)" != *"$1"* ]] || return 0
+    sleep 0.2
+  done
+  fail "the daemon is not '$1'"
+}
+watch() { # one check, without the pause after it
+  "${PROGRAM_DIR}/agent-msg.sh" watch >/dev/null &
+  sleep 2
+  kill "$!"
+  wait "$!" 2>/dev/null || true
+}
+kill -9 "$(cat "${AGENT_MSG_STATE_DIR}/daemon.pid")"
+daemon_is 'not running'
+watch
+daemon_is 'Daemon running'
+msg stop >/dev/null
+daemon_is 'not running'
+watch
+expect "stopped on purpose" "$(msg status)" 'not running'
+
 # Another machine: a fake ssh that runs the command with its own home, tmux, and state.
 remote="${TEST_DIR}/far"
 mkdir -p "${TEST_DIR}/bin" "${remote}/.local/bin" "${TEST_DIR}/config/agent-msg"

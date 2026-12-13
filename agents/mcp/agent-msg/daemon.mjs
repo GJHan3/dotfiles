@@ -365,7 +365,10 @@ async function runDaemon() {
   };
   const stop = () => {
     try {
-      if (statSync(socketPath).ino === socketInode) unlinkSync(socketPath);
+      if (statSync(socketPath).ino === socketInode) {
+        unlinkSync(socketPath);
+        unlinkSync(file("daemon.pid")); // it stays only after a crash, see "watch" in agent-msg.sh
+      }
     } catch {}
     process.exit(0);
   };
@@ -526,6 +529,7 @@ const time = (value) => new Date(value).toLocaleString("sv-SE").slice(5, 16);
 async function main([action, ...args]) {
   if (action === "run") return runDaemon();
   if (action === "bridge") return runBridge();
+  if (action === "start") return start();
   if (action === "hosts") return console.log(JSON.stringify(await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX })));
   if (action === "forget") return void (await request({ action, host: args[0] }).catch(() => null));
   if (action === "asker" || action === "asked") {

@@ -281,6 +281,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
     - 每个窗口各自打开；只剩侧边栏时自动关闭
   - `agent-msg log [条数]`: 查看最近的消息和送达结果（默认 20 条）
   - `agent-msg status` / `agent-msg stop`: 查看守护进程、排队消息和等待回复的提问 / 停止守护进程；停止后未送达的消息会保留，下一条消息会自动重新启动它
+  - 守护进程意外崩溃时，tmux 状态栏最多 1 分钟内自动重启它（没有终端连着 tmux 时不检查）；用 `agent-msg stop` 主动停止的不会自动重启
   - 守护进程（`agents/mcp/agent-msg/daemon.mjs`）每个用户一个，由第一条消息自动启动，tmux 全部退出后自动结束；只监听本机 Unix socket，不开网络端口；记录和队列以明文保存在 `~/.local/state/agent-msg/`，仅当前用户可读，记录约 1 MB 后删除较早的一半
   - `agent-msg reset`: 清除次数限制；每两个面板 30 分钟内最多 10 条消息，只能由用户清除
   - 各 agent 通过 MCP 使用同一功能（工具为 `list_agents` 和 `send_message`），Codex 因此不受沙箱禁止访问 tmux 的影响；由 `./bootstrap.sh --only agent-mcp` 接入，重启 agent 后生效
