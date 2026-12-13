@@ -74,12 +74,22 @@ find_self() {
   [[ -z "$FROM" ]] || awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
 }
 
+# An ssh pane counts as the agent that was opened through it. The daemon learns from the
+# other machine which one that is and keeps "<kind> <machine>" in @ssh_agent; it only holds
+# for a connection to that machine. Other machines (AGENT_MSG_LOCAL) are not told about them.
+KIND_FORMAT='#{pane_current_command} #{@ssh_agent} #{@ssh_host}'
 agent_kind() {
-  case "$1" in
+  local command kind host login
+  read -r command kind host login _ <<<"$1"
+  if [[ "$command" == ssh ]]; then
+    [[ -z "${AGENT_MSG_LOCAL:-}" && -n "$login" && "$host" == "$login" ]] || return 0
+    command=$kind
+  fi
+  case "$command" in
     codex*) echo codex ;;
     agy | antigravity) echo agy ;;
     claude) echo claude ;;
-    *) [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo claude ;; # named after its version
+    *) [[ "$command" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && echo claude ;; # named after its version
   esac
 }
 
@@ -90,7 +100,7 @@ agent_kind() {
 agents() {
   local pane kind name session base changed
   local tab=$'\t'
-  tmux list-panes -a -F "#{pane_id}${tab}#{session_id}${tab}#{pane_current_command}${tab}#{@agent_base}${tab}#{@agent_name}${tab}#{@pane_name}" |
+  tmux list-panes -a -F "#{pane_id}${tab}#{session_id}${tab}${KIND_FORMAT}${tab}#{@agent_base}${tab}#{@agent_name}${tab}#{@pane_name}" |
     while IFS= read -r name; do
       kind=${name#*"$tab"*"$tab"}
       kind=$(agent_kind "${kind%%"$tab"*}")
@@ -233,7 +243,7 @@ list_choices() {
 
 choose_host() {
   local name=${2:-} rest
-  [[ -z "$SELF" || -z "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]] || die "only the user may choose machines"
+  [[ -z "$SELF" || -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may choose machines"
   [[ "$name" =~ $HOST_PATTERN ]] || die "use: agent-msg hosts on <SSH name>, or: agent-msg hosts off <SSH name>"
   case "$1" in
     on)
@@ -371,13 +381,49 @@ visitor_pane() {
   env=$(grep -m 1 -E '^LC_AGENT_MSG_PANE=[0-9]+:%[0-9]+$' <<<"$env") && echo "${env#*=}"
 }
 
-# This side: print "<pane> <state> <window> <pane number> <session>" for panes with ssh.
+# This side: note on the panes which agents were opened through ssh on a machine.
+# mark_ssh <machine> [<pane>=<kind>...]
+mark_ssh() {
+  local host=$1 pane now entry kind
+  shift
+  tmux list-panes -a -F '#{pane_id} #{@ssh_agent}' | while read -r pane now; do
+    kind=''
+    for entry in "$@"; do [[ "${entry%%=*}" != "$pane" ]] || kind=${entry#*=}; done
+    if [[ -n "$kind" ]]; then
+      [[ "$now" == "$kind $host" ]] || tmux set-option -p -t "$pane" @ssh_agent "$kind $host"
+    elif [[ "$now" == *" $host" ]]; then
+      tmux set-option -pu -t "$pane" @ssh_agent
+    fi
+  done
+}
+# Ask the machines that ssh panes lead to, as far as the user allowed them, before a lookup.
+refresh_ssh() {
+  local name
+  local -a names=()
+  [[ -z "${AGENT_MSG_LOCAL:-}${AGENT_MSG_CACHED:-}" ]] || return 0
+  while read -r name; do
+    ! hosts | grep -qxF -- "$name" || names+=("$name")
+  done < <(tmux list-panes -a -F '#{pane_current_command} #{@ssh_host}' | awk '$1 == "ssh" && $2 != "" { print $2 }' | sort -u)
+  ((${#names[@]} == 0)) || AGENT_MSG_TMUX=$SERVER node "$DAEMON" visit "${names[@]}" >/dev/null 2>&1
+}
+
+# An agent that runs without tmux, opened through ssh from another machine, can only answer
+# a question. That machine typed the question into it and registered it here.
+reply_without_tmux() {
+  local question=$1 place=$2 text
+  shift 2
+  [[ -z "${LC_AGENT_MSG_PANE:-}" || "ssh:$LC_AGENT_MSG_PANE" == "$place" ]] || die "question #$question was sent to another agent"
+  text="$*"
+  [[ "$text" != - ]] || text=$(cat)
+  [[ -n "$text" ]] || die "the message is empty"
+  printf '%s' "$text" | AGENT_MSG_TMUX=ssh node "$DAEMON" submit reply "$question" '' "$place" '' '' ''
+}
+
+# This side: print "<pane> <window> <pane number>" for those panes where ssh still runs.
 ssh_panes() {
-  local pane state
+  local pane
   for pane in "$@"; do
-    [[ "$(show "$pane" '#{pane_current_command}' 2>/dev/null)" == ssh ]] || continue
-    screen_state "$pane"
-    echo "$pane $STATE $(show "$pane" '#{window_index} #{pane_index} #{session_name}')"
+    show "$pane" '#{?#{==:#{pane_current_command},ssh},#{pane_id} #{window_index} #{pane_index},}' 2>/dev/null
   done
 }
 
@@ -454,7 +500,7 @@ send() {
   [[ "$target" != "$SELF" ]] || die "that is your own pane"
 
   # Text from a pane without an agent was typed by the user, so it gets no header.
-  if [[ -n "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]]; then
+  if [[ -n "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]]; then
     other=${host:-$target}
     count_message "$SELF" "${other//[!A-Za-z0-9%-]/_}"
   else
@@ -470,7 +516,8 @@ send() {
   printf '%s' "$text" |
     AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
       "$(label "$SELF")" "$(label "$target")" \
-      "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）"
+      "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）" \
+      '' '' "$(ssh_host "$target")"
 }
 
 # Exit unless a message can be typed into the pane now. The daemon calls this on its own
@@ -478,8 +525,18 @@ send() {
 check_ready() {
   # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
   same_server || die "tmux was restarted"
-  [[ -n "$(agent_kind "$(show "$1" '#{pane_current_command}' 2>/dev/null)")" ]] || die "the agent in $1 is gone"
+  [[ -n "$(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "the agent in $1 is gone"
   is_ready "$1" || exit "$NOT_READY"
+  [[ -z "$(ssh_host "$1")" ]] || in_input_box || exit "$NOT_READY"
+}
+
+# The machine of an agent that was opened through ssh, or nothing.
+ssh_host() { show "$1" '#{?#{==:#{pane_current_command},ssh},#{@ssh_host},}' 2>/dev/null; }
+
+# A shell on another machine can have the same prompt character as an agent, and would run
+# the text. After read_screen: Codex has its own character, the others a line below the box.
+in_input_box() {
+  [[ "$BOX" == '›'* || "$BELOW" =~ ^$'\n'' '*──── || "$BELOW" =~ ^$'\n'' '*$'\n'' '*──── ]]
 }
 
 # Type a finished message (stdin) into a pane. Only the daemon calls this.
@@ -499,6 +556,11 @@ deliver() {
   if [[ "$text" == '[agent-msg '* ]]; then
     tmux capture-pane -p -t "$target" | grep -qE 'agent-msg|Pasted|pasted' ||
       die "the text was not accepted by $target; check that pane"
+  fi
+  if [[ -n "$(ssh_host "$target")" ]]; then
+    read_screen "$target"
+    in_input_box || [[ "$ABOVE" == *$'\n''› [agent-msg '* || "$ABOVE" == *$'\n''› [Pasted'* ]] ||
+      die "the text is not in the input box of $target, so it was not sent; check that pane"
   fi
   tmux send-keys -t "$target" Enter
   # The target may be in a session the user is not looking at.
@@ -558,6 +620,7 @@ case ${1:-} in
   alive) same_server; exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
+  mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   bridge) exec node "$DAEMON" bridge ;;
   watch) watch_daemon ;;
@@ -573,8 +636,17 @@ if [[ "${2:-}" == --from ]]; then
   shift 3
   set -- "$action" "$@"
 fi
-check_tmux
 command -v node >/dev/null || die "node is required"
+if [[ "${1:-}" == reply && -z "${TMUX:-}" && $# -ge 3 ]]; then
+  place=$(AGENT_MSG_TMUX=ssh node "$DAEMON" asked "${2#\#}" 2>/dev/null)
+  if [[ "$place" == ssh:* ]]; then
+    number=${2#\#}
+    shift 2
+    reply_without_tmux "$number" "$place" "$@"
+    exit
+  fi
+fi
+check_tmux
 SERVER=$(tmux display-message -p '#{socket_path},#{pid},0')
 if [[ "${1:-}" == address ]]; then address "$2"; exit; fi
 SELF=$(find_self)
@@ -587,6 +659,7 @@ fi
 SELF_SESSION=''
 [[ -z "$SELF" ]] || SELF_SESSION=$(show "$SELF" '#{session_id}')
 
+case ${1:-} in list | ask | tell | send) refresh_ssh ;; esac
 case ${1:-} in
   list)
     if [[ "${2:-}" == --hosts ]]; then list_hosts; exit; fi
@@ -599,6 +672,8 @@ case ${1:-} in
       last=$SESSION
       note=''
       [[ "$pane" != "$SELF" ]] || note='  (you)'
+      host=$(ssh_host "$pane")
+      [[ -z "$host" ]] || note="  (on $host through ssh)"
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
@@ -609,7 +684,7 @@ case ${1:-} in
   tell) shift; send notice "$@" ;;
   send) shift; send auto "$@" ;;
   reset)
-    [[ -z "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]] || die "only the user may reset the limits"
+    [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may reset the limits"
     tmux show-options -g | awk '/^@agent_msg_/ { print $1 }' | while read -r key; do tmux set-option -gu "$key"; done
     echo "Limits cleared."
     ;;

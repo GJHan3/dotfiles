@@ -285,6 +285,7 @@ wait_for "$sidebar" '● reviewer'
 mkdir "${TEST_DIR}/pane"
 cp "$(node -p process.execPath)" "${TEST_DIR}/pane/ssh"
 ssh_pane="$(tmux split-window -d -t one: -P -F '#{pane_id}' "$(run_agent pane/ssh)")"
+tmux set-option -p -t "$ssh_pane" @pane_name 'ssh 44'
 place="$(tmux display-message -p '#{pid}'):${ssh_pane}"
 far tmux new-window -d -t blog: "unset TMUX; export LC_AGENT_MSG_PANE=${place}; $(run_agent claude)"
 tmux new-window -d -t two: "unset TMUX; HOME=${remote} TMUX_TMPDIR=${remote} LC_AGENT_MSG_PANE=${place} tmux attach -t blog"
@@ -296,14 +297,36 @@ done
 expect "agent through ssh" "$visitors" "agent ${place} claude"
 expect "session through ssh" "$visitors" "session ${place} blog"
 wait_for "$ssh_pane" '›'
-expect "ssh panes" "$(msg ssh-panes "$ssh_pane" %0)" "${ssh_pane} ready 0 "
+expect "ssh panes" "$(msg ssh-panes "$ssh_pane" %0)" "${ssh_pane} 0 "
+[[ "$(msg list --from %0)" != *'ssh 44'* ]] || fail "an ssh pane without a known machine is listed"
+tmux set-option -p -t "$ssh_pane" @ssh_host gpu
+expect "list with ssh" "$(msg list --from %0)" 'ssh 44  (on gpu through ssh)'
+[[ "$(AGENT_MSG_LOCAL=1 msg list --from %0)" != *'ssh 44'* ]] || fail "other machines see agents that are reached through ssh"
+# Such an agent gets a question in its pane, and only it can answer.
+expect "ask through ssh" "$(msg ask --from %0 'ssh 44' '隔空问题' 2>&1)" "(${ssh_pane})"
+wait_for "$ssh_pane" '隔空问题'
+wait_for "$ssh_pane" '<<GOT'
+number="$(tmux capture-pane -p -J -S - -t "$ssh_pane" | grep -o '提问 #[0-9]*' | head -1 | grep -o '[0-9]*')"
+ssh_reply() { far env -u TMUX -u TMUX_PANE LC_AGENT_MSG_PANE="$1" "${remote}/.local/bin/agent-msg" reply "$number" "$2" 2>&1; }
+expect "answer of another agent" "$(ssh_reply "1:%1" x)" 'was sent to another agent'
+expect "answer through ssh" "$(ssh_reply "$place" '隔空答案')" 'which collects it over SSH'
+wait_for %0 '隔空答案'
+expect "second answer through ssh" "$(ssh_reply "$place" x)" 'already been answered'
+# A shell with the prompt of an agent must not get a message.
+shell_pane="$(tmux split-window -d -t two: -P -F '#{pane_id}' "DYLD_LIBRARY_PATH=$NODE_LIB exec ${TEST_DIR}/pane/ssh -e 'process.stdout.write(\"❯ \");setInterval(()=>{},1e3)'")"
+tmux set-option -p -t "$shell_pane" @ssh_host gpu \; set-option -p -t "$shell_pane" @ssh_agent 'claude gpu'
+wait_for "$shell_pane" '❯'
+status=0
+TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" "${PROGRAM_DIR}/agent-msg.sh" ready "$shell_pane" || status=$?
+[[ "$status" == 75 ]] || fail "a message would be typed into a shell"
+tmux kill-pane -t "$shell_pane"
 sleep 2
 msg sidebar one:
 open_sidebar
 sleep 2 # opening it only asks for the list
 msg sidebar one:
 open_sidebar
-wait_for "$sidebar" '● claude · gpu'
+wait_for "$sidebar" '● ssh 44 · gpu'
 wait_for "$sidebar" '↗ 窗口 0 面板'
 tmux kill-pane -t "$ssh_pane"
 # The program there is updated while the connection is open: the next call uses the new one.

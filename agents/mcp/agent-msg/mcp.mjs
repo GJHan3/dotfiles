@@ -18,7 +18,7 @@ const from = {
 const tools = [
   {
     name: "list_agents",
-    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; or busy), and name. Names are unique on the machine.",
+    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; or busy), and name. Names are unique on the machine. Agents marked \"on <machine> through ssh\" run on another machine inside a pane here; message them by name or pane ID like the others.",
     inputSchema: { type: "object", properties: { from, all: { type: "boolean", description: "Also list agents in other tmux sessions. Default: only yours." }, hosts: { type: "boolean", description: "List the agents on the other machines the user allowed (over SSH) instead." } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },

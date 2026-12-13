@@ -31,6 +31,7 @@ const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
 const SSH_CALL_MS = 30000;
 const SSH_IDLE_MS = 300000;
 const COLLECT_MS = 3000; // how often to ask another machine for answers
+const VISIT_MS = 10000; // how long a lookup waits for the machines behind ssh panes; only connecting takes long
 const LIST_MS = 1500; // how often to ask another machine for its agents, for the sidebar
 const BODY_CHARS = 100000;
 
@@ -166,10 +167,12 @@ function runBridge() {
   };
   const startedWith = version();
   let open = 0;
-  const answer = async ({ action, peer, machine, id, from, target, body, done }) => {
+  const answer = async ({ action, peer, machine, id, from, target, body, done, place, kind }) => {
     if (action === "collect") return requestOrStart({ action, peer, done });
+    if (action === "register") return requestOrStart({ action, peer, machine, id, from, place, kind, body });
+    const env = { ...process.env, AGENT_MSG_LOCAL: "1" }; // not those that this machine reaches through ssh
     const ask = (...args) =>
-      new Promise((resolve) => execFile(script, args, { timeout: 20000 }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })));
+      new Promise((resolve) => execFile(script, args, { timeout: 20000, env }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })));
     if (action === "agents") {
       const [{ error, text }, visitors] = await Promise.all([ask("list", "--all"), ask("visitors")]);
       return { ...(error ? { list: "", detail: text } : { list: text }), visitors: visitors.error ? "" : visitors.text };
@@ -312,31 +315,60 @@ async function runDaemon() {
   };
   // What the sidebar shows about another machine. It gets the last known list at once.
   const lists = new Map(); // host -> { list, time, asking }
-  const agentsOn = (host) => {
+  const askAgents = (host) => {
     const entry = lists.get(host) ?? { time: 0 };
     lists.set(host, entry);
-    if (!entry.asking && canConnect(host) && Date.now() - entry.time > LIST_MS) {
-      entry.asking = true;
-      callHost(host, { action: "agents" })
-        .then(({ list, visitors }) => ((entry.list = cleanBody(list ?? "")), (entry.visitors = cleanBody(visitors ?? ""))))
-        .catch(() => (entry.list = entry.visitors = undefined))
-        .finally(() => ((entry.asking = false), (entry.time = Date.now())));
+    entry.asking ??= callHost(host, { action: "agents" })
+      .then(({ list, visitors }) => ((entry.list = cleanBody(list ?? "")), (entry.visitors = cleanBody(visitors ?? "")), markVisitors(host, entry)))
+      .catch(() => (entry.list = entry.visitors = undefined)) // the marks stay: a lost connection does not mean that they quit
+      .finally(() => ((entry.asking = undefined), (entry.time = Date.now())));
+    return entry.asking;
+  };
+  // Agents there that were opened through ssh from a pane here: pane -> kind.
+  const visitorsFrom = (visitors, tmux) =>
+    new Map([...(visitors ?? "").matchAll(/^agent (\d+):(%\d+) (claude|codex|agy)$/gm)].filter(([, pid]) => pid === tmux.split(",").at(-2)).map(([, , pane, kind]) => [pane, kind]));
+  const markVisitors = async (host, entry) => {
+    for (const tmux of state.servers) {
+      const found = [...visitorsFrom(entry.visitors, tmux)].map(([pane, kind]) => `${pane}=${kind}`);
+      if (found.length || !entry.unmarked?.has(tmux)) await runScript({ tmux }, ["mark-ssh", host, ...found]);
+      entry.unmarked ??= new Set();
+      entry.unmarked[found.length ? "delete" : "add"](tmux);
     }
+  };
+  const agentsOn = (host) => {
+    const entry = lists.get(host) ?? { time: 0 };
+    if (!entry.asking && canConnect(host) && Date.now() - entry.time > LIST_MS) askAgents(host);
     return { list: entry.list, visitors: entry.visitors, problem: problems.get(host)?.text };
   };
   const forget = (host) => {
     links.get(host)?.close();
     problems.delete(host);
     lists.delete(host);
-    for (const job of state.jobs.filter((job) => job.host === host)) finish(job, "failed", `${host} was turned off`);
+    for (const tmux of state.servers) runScript({ tmux }, ["mark-ssh", host]);
+    for (const job of state.jobs.filter((job) => job.host === host || job.via === host)) finish(job, "failed", `${host} was turned off`);
     state.questions = state.questions.filter((question) => question.host !== host);
     save();
+  };
+  // Before typing into an ssh pane: is the agent still there? A question is registered on
+  // that machine, which gives it the number for the answer.
+  const prepareVisitor = async (job) => {
+    const { visitors } = await callHost(job.via, { action: "agents" });
+    const kind = visitorsFrom(visitors, job.tmux).get(job.target);
+    if (!kind) return { code: 1, text: `the agent in ${job.target} is gone` };
+    if (job.type !== "question") return { code: 0 };
+    const place = `${job.tmux.split(",").at(-2)}:${job.target}`;
+    const { question } = await callHost(job.via, { action: "register", peer: state.peer, machine, id: job.id, from: job.from, place, kind, body: job.body });
+    if (!question) return { code: 1, text: `agent-msg on ${job.via} is too old; update it there` };
+    job.text = compose({ ...job, id: question, machine });
+    return { code: 0 };
   };
   const deliver = async (job) => {
     if (job.host) return deliverRemote(job);
     busy.add(job.key);
     try {
       let { code, text } = await runScript(job, ["ready", job.target]);
+      if (code === 0 && job.via)
+        ({ code, text } = await prepareVisitor(job).catch((error) => ({ code: error.fatal ? 1 : NOT_READY, text: error.message })));
       if (code === 0) {
         // Remember the attempt first: after a crash, never type the same message twice.
         job.delivering = true;
@@ -366,7 +398,7 @@ async function runDaemon() {
   // Agents are not nagged: only the user is told, once, that an answer is missing.
   const remind = () => {
     const now = Date.now();
-    const open = state.questions.filter((question) => question.delivered && !question.answered && !question.reminded);
+    const open = state.questions.filter((question) => question.delivered && !question.answered && !question.reminded && question.tmux !== "ssh");
     for (const question of open) {
       if (now - question.delivered < REMIND_MS || state.jobs.some((job) => job.replyTo === question.id)) continue;
       question.reminded = now;
@@ -396,6 +428,24 @@ async function runDaemon() {
       if (!state.servers.includes(request.tmux)) state.servers.push(request.tmux);
       return answer(Object.fromEntries(request.hosts.map((host) => [host, agentsOn(host)])));
     }
+    if (request.action === "visit") {
+      if (!state.servers.includes(request.tmux)) state.servers.push(request.tmux);
+      const asked = Promise.all(request.hosts.filter(canConnect).map(askAgents));
+      return Promise.race([asked, sleep(VISIT_MS)]).then(() => answer({ status: "done" }));
+    }
+    if (request.action === "register") {
+      // Another machine types this question into an agent here that runs without tmux.
+      const { peer, machine, id, from, place, kind, body } = request;
+      if (!/^\d+:%\d+$/.test(place)) return answer({ status: "failed", detail: "bad pane" });
+      let question = state.questions.find((other) => other.remote?.peer === peer && other.remote.id === id);
+      if (!question) {
+        question = { id: state.next++, created: Date.now(), delivered: Date.now(), sender: `remote:${peer}`, target: `ssh:${place}`, from: `${machine}/${from}`, to: `ssh:${kind}`, tmux: "ssh", remote: { peer, id, machine } };
+        state.questions.push(question);
+        save();
+        record({ ...question, type: "question", body: cleanBody(body) }, "delivered", "");
+      }
+      return answer({ question: question.id });
+    }
     if (request.action === "forget") return answer({ status: forget(request.host) ?? "forgotten" });
     if (request.action === "collect") {
       state.outbox = state.outbox.filter((item) => item.peer !== request.peer || !request.done?.includes(item.key));
@@ -403,7 +453,7 @@ async function runDaemon() {
       return answer({ items: state.outbox.filter((item) => item.peer === request.peer) });
     }
     if (request.action !== "submit") return answer({ status: "failed", detail: "unknown action" });
-    const { sender, target, from, to, route, raw, tmux, host, address, remote } = request;
+    const { sender, target, from, to, route, raw, tmux, host, address, remote, via } = request;
     let { type, replyTo } = request;
     if (type === "auto") {
       const isOpen = (question) => question.delivered && !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
@@ -422,15 +472,15 @@ async function runDaemon() {
       const { peer, id } = asked.remote;
       state.outbox.push({ key: randomUUID(), time: Date.now(), peer, id, body });
       asked.answered = Date.now();
-      const reply = { id: state.next++, type, replyTo, from, to: asked.from, body };
+      const reply = { id: state.next++, type, replyTo, from: from || asked.to, to: asked.from, body };
       save();
       record(reply, "delivered", "");
       return answer({ id: reply.id, type, status: "saved", to: asked.from });
     }
-    const job = { id: state.next++, created: Date.now(), key: host ? `ssh ${host}` : `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux, host, address, remote };
+    const job = { id: state.next++, created: Date.now(), key: host ? `ssh ${host}` : `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux, host, address, remote, via, route: via && route };
     if (raw) job.type = "user";
     job.text = raw ? body : compose({ ...job, route, machine: remote?.machine });
-    if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux, host, remote });
+    if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux, host: host ?? via, remote });
     state.jobs.push(job);
     if (!state.servers.includes(tmux)) state.servers.push(tmux);
     save();
@@ -544,6 +594,7 @@ async function main([action, ...args]) {
   if (action === "bridge") return runBridge();
   if (action === "start") return start();
   if (action === "hosts") return console.log(JSON.stringify(await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX })));
+  if (action === "visit") return void (await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX }));
   if (action === "forget") return void (await request({ action, host: args[0] }).catch(() => null));
   if (action === "asker" || action === "asked") {
     // Who asked question <id>, or who was asked. With a pane, check that it was the one asked.
@@ -555,9 +606,9 @@ async function main([action, ...args]) {
     return console.log(question.sender);
   }
   if (action === "submit") {
-    const [type, replyTo, raw, sender, target, from, to, route, host, address] = args;
+    const [type, replyTo, raw, sender, target, from, to, route, host, address, via] = args;
     const body = readFileSync(0, "utf8");
-    const result = await requestOrStart({ action, type, replyTo: Number(replyTo) || undefined, raw: Boolean(raw), sender, target, from, to, route, body, host: host || undefined, address, tmux: process.env.AGENT_MSG_TMUX });
+    const result = await requestOrStart({ action, type, replyTo: Number(replyTo) || undefined, raw: Boolean(raw), sender, target, from, to, route, body, host: host || undefined, address, via: via || undefined, tmux: process.env.AGENT_MSG_TMUX });
     const wait = result.type === "question" ? "The reply arrives in your input box as a new message; do not wait or poll for it." : "No reply is expected.";
     const name = { question: "Question", reply: "Reply", notice: "Notice", user: "Message" }[result.type];
     if (result.status === "saved") return console.log(`${name} #${result.id} saved for ${result.to}, which collects it over SSH. ${wait}`);

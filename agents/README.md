@@ -64,6 +64,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 只有对方的输入框为空时才输入，靠识别光标前的提示符判断；agent 更新后如果界面变了，先检查 `is_ready`。
 - 跨机器：本机的 `daemon.mjs` 用 SSH 在对方机器运行 `agent-msg bridge`，通过这条连接交出提问、每 3 秒取一次回答；空闲 5 分钟后断开。对方不需要能连回本机，也不开端口。
 - 对方机器不能主动发消息过来：本机只接受对未回答提问的回答，并且必须来自当初提问的那台机器。改动时保留这条限制。
+- 在本机面板里用 `ssh` 打开、没有用 tmux 的 agent 和本机 agent 一样列出：对方的 `agent-msg visitors` 按环境变量 `LC_AGENT_MSG_PANE` 找到它们，本机 daemon 记在面板的 `@ssh_agent`。提问由本机输入到那个面板，输入前先向对方确认 agent 还在并登记（`register`），回答和其他远程回答一样取回。这类 agent 同样只能回答。输入前还要通过 `in_input_box`，避免把文字交给远程 shell 执行。
 - 用户选择的机器记在 `~/.config/agent-msg/hosts`，只能由用户增减。每次建立连接前，`install_there` 会比较两边的程序，不同就更新对方的 `~/.local/share/agent-msg/`；对方由自己的 dotfiles 管理时只比较 `daemon.mjs` 的 `PROTOCOL`，不改文件。改了两边之间传递的内容后，把 `PROTOCOL` 加 1。
 - 崩溃恢复：`tmux/.tmux.conf` 的 `status-right` 每分钟运行一次 `agent-msg watch`。`daemon.pid` 还在而进程不在才算崩溃，所以主动退出时必须删除这个文件。
 - `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，唯一会改的是选择哪些机器；改这两处的格式时要一起改。

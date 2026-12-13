@@ -26,7 +26,8 @@ Object.assign(color, {
 });
 const typeNames = { question: "提问", reply: "回复", notice: "通知", user: "用户" };
 
-const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000 }, (error, stdout) => resolve(error ? null : stdout)));
+// The daemon asks the other machines for us, so "list" need not do that each time.
+const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000, env: { ...process.env, AGENT_MSG_CACHED: "1" } }, (error, stdout) => resolve(error ? null : stdout)));
 const daemon = (args) =>
   new Promise((resolve) => execFile(process.execPath, [join(dirname(script), "daemon.mjs"), ...args], { timeout: 20000, env: { ...process.env, AGENT_MSG_TMUX: server } }, (error, stdout) => resolve(error ? null : stdout)));
 const read = (name) => {
@@ -81,32 +82,32 @@ function parseAgents(list) {
   for (const text of list.split("\n")) {
     if (text.startsWith("Session: ")) group = clean(text.slice(9));
     const match = text.match(/^ {2}(%\d+) +(\S+) +(\S+) +(.*)$/);
-    if (match) found.push({ session: group, pane: match[1], kind: match[2], state: match[3], name: clean(match[4]) });
+    const [, name, host] = match?.[4].match(/^(.*?)(?:  \(on (\S+) through ssh\))?$/) ?? [];
+    if (match) found.push({ session: group, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
   }
   return found;
 }
 
-// What came in from a pane of this tmux through SSH: { host, pane, agent } or { host, pane, name }.
+// Sessions on other machines that are open in a pane of this tmux through SSH: { host, pane, name }.
 let visits = [];
-let sshPanes = new Map(); // pane -> { pane, state, window, index, session }, only where ssh still runs
+let sshPanes = new Map(); // pane -> { pane, window, index }, only where ssh still runs
 async function loadVisits() {
   const prefix = `${server.split(",").at(-2)}:`;
   visits = Object.entries(remote).flatMap(([host, { visitors }]) =>
     (visitors ?? "").split("\n").flatMap((text) => {
-      const [, type, place, name] = text.match(/^(agent|session) (\d+:%\d+) (.+)$/) ?? [];
-      return place?.startsWith(prefix) ? [{ host, type, pane: place.slice(prefix.length), name: clean(name) }] : [];
+      const [, place, name] = text.match(/^session (\d+:%\d+) (.+)$/) ?? [];
+      return place?.startsWith(prefix) ? [{ host, pane: place.slice(prefix.length), name: clean(name) }] : [];
     }),
   );
   const list = visits.length ? await run(script, ["ssh-panes", ...new Set(visits.map(({ pane }) => pane))]) : "";
   sshPanes = new Map(
     (list ?? "").split("\n").flatMap((text) => {
-      const match = text.match(/^(%\d+) (\S+) (\d+) (\d+) (.+)$/);
-      return match ? [[match[1], { pane: match[1], state: match[2], window: match[3], index: match[4], session: clean(match[5]) }]] : [];
+      const [pane, window, index] = text.split(" ");
+      return index ? [[pane, { pane, window, index }]] : [];
     }),
   );
-  return visits.flatMap(({ host, type, pane, name }) => (type === "agent" && sshPanes.has(pane) ? [{ ...sshPanes.get(pane), kind: name, name, host }] : []));
 }
-const doorsTo = (host) => new Map(visits.filter((visit) => visit.host === host && visit.type === "session" && sshPanes.has(visit.pane)).map(({ name, pane }) => [name, sshPanes.get(pane)]));
+const doorsTo = (host) => new Map(visits.filter((visit) => visit.host === host && sshPanes.has(visit.pane)).map(({ name, pane }) => [name, sshPanes.get(pane)]));
 
 async function loadMachines() {
   const list = await run(script, ["hosts"]);
@@ -395,7 +396,8 @@ async function refresh() {
     }
     const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
     remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
-    if (list !== null) agents = [...parseAgents(list), ...(await loadVisits())];
+    if (list !== null) agents = parseAgents(list);
+    await loadVisits();
     agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     draw();
   }
