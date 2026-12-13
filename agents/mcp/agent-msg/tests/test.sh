@@ -80,6 +80,29 @@ open_sidebar
 wait_for "$sidebar" '● codex'
 wait_for "$sidebar" '● two:审查 50% #S'
 wait_for "$sidebar" '✓ #5 回复'
+# The wheel shows older messages, and a click shows one in full.
+mouse() { tmux send-keys -t "$sidebar" -l $'\e[<'"$1;5;${2:-9}M"; }
+click() { # click <text>: on the row that shows it
+  local row
+  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
+  mouse 0 "$row"
+}
+tmux resize-window -t one: -y 24 # room for a few messages only
+wait_for "$sidebar" '✓ #5 回复'
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'#1 提问'* ]] || fail "the list is not longer than the pane"
+for _ in 1 2 3 4 5 6 7; do mouse 65; done
+wait_for "$sidebar" '#1 提问'
+wait_for "$sidebar" '条更新的'
+click '#1 提问'
+wait_for "$sidebar" '← 返回'
+wait_for "$sidebar" '✓ 已送达'
+wait_for "$sidebar" '第二行'
+mouse 0
+wait_for "$sidebar" '条更新的'
+click '条更新的'
+wait_for "$sidebar" '✓ #5 回复'
+tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
 msg sidebar one:
 expect "sidebar layout" "$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')" "$layout"
@@ -205,12 +228,6 @@ msg sidebar one: # nobody looks at this window, so only opening it refreshes the
 open_sidebar
 wait_for "$sidebar" '● blog:reviewer'
 # Choosing another machine by mouse asks first, and shows why it failed.
-click() { # click <text>: on the row that shows it
-  local row
-  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
-  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
-  tmux send-keys -t "$sidebar" -l $'\e[<0;5;'"${row}M"
-}
 click '选择机器'
 wait_for "$sidebar" '☑ gpu'
 click '☐ nas'

@@ -4,7 +4,7 @@
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, which is the only thing it changes.
 import { execFile } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,6 +37,28 @@ const parse = (text, fallback) => {
 const wide = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹯＀-｠￠-￦\u{1f000}-\u{1faff}\u{20000}-\u{3fffd}]/u;
 const clean = (text) => String(text ?? "").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
 
+const cells = (char) => (/\p{M}/u.test(char) ? 0 : wide.test(char) ? 2 : 1);
+
+// Split a text into lines that fit, keeping its own line breaks.
+function wrap(text, width) {
+  const out = [];
+  for (const source of String(text ?? "").split("\n")) {
+    let shown = "";
+    let used = 0;
+    for (const char of source.replace(/\t/g, "  ").replace(/\p{C}/gu, "")) {
+      if (used + cells(char) > width) {
+        out.push(shown);
+        shown = "";
+        used = 0;
+      }
+      shown += char;
+      used += cells(char);
+    }
+    out.push(shown);
+  }
+  return out;
+}
+
 // Join [color, text] parts into one line that fits the pane.
 function line(parts, width) {
   let left = width;
@@ -44,7 +66,7 @@ function line(parts, width) {
   for (const [style, text] of parts) {
     let shown = "";
     for (const char of text) {
-      const size = /\p{M}/u.test(char) ? 0 : wide.test(char) ? 2 : 1;
+      const size = cells(char);
       if (size > left) {
         left = 0;
         break;
@@ -70,6 +92,10 @@ let rows = []; // what is on each screen row: { parts, pane, act }
 let machines = []; // SSH names: { name, on }
 let remote = {}; // what the daemon knows about the allowed ones
 let choosing = false; // show the list of machines instead
+let first; // the message at the top of the list after scrolling; undefined follows the newest
+let opened; // the message that is shown in full
+let scrolled = 0; // lines of that message above the pane
+let scroll = () => {}; // what the mouse wheel does now: +1 is down, -1 is up
 let asking = ""; // the machine that waits for a confirmation
 const working = new Map(); // machine -> what is being done
 const trouble = new Map(); // machine -> why that failed
@@ -111,7 +137,7 @@ function explain(text, width) {
   else if (text.includes("Permission denied")) text = "SSH 密钥登录失败";
   else if (text.includes("Host key verification failed")) text = "请先手动 ssh 登录一次";
   else if (/timed out/i.test(text)) text = "SSH 连接超时";
-  return text.match(new RegExp(`.{1,${wide.test(text) ? width >> 1 : width}}`, "gu")) ?? [];
+  return text ? wrap(text, width) : [];
 }
 
 function buildMachines(height, width) {
@@ -136,12 +162,19 @@ function buildMachines(height, width) {
   return out.slice(0, height);
 }
 
-function build(height, width) {
-  const state = parse(read("queue.json"), {});
-  const here = (entry) => entry.tmux === server;
-  const jobs = (state.jobs ?? []).filter(here);
-  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered);
-  const history = new Map(); // the last entry of a message has its final status
+// The last entry of each message, which has its final status, oldest first. Scrolling draws
+// often, so the file is read again only after a change.
+let history = new Map();
+let historyVersion;
+function loadHistory() {
+  let version;
+  try {
+    const { mtimeMs, size } = statSync(join(stateDir, "history.jsonl"));
+    version = `${mtimeMs} ${size}`;
+  } catch {}
+  if (version === historyVersion) return;
+  historyVersion = version;
+  history = new Map();
   for (const text of read("history.jsonl").split("\n")) {
     const entry = text && parse(text, null);
     if (entry) {
@@ -149,6 +182,34 @@ function build(height, width) {
       history.set(entry.id, entry);
     }
   }
+}
+
+const statusOf = (entry) => ({ delivered: ["good", "✓", "已送达"], queued: ["wait", "…", "排队中"], expired: ["bad", "✗", "已过期"] })[entry.status] ?? ["bad", "✗", "失败"];
+
+function buildMessage(height, width) {
+  const entry = history.get(opened);
+  const [style, mark, status] = statusOf(entry);
+  const lines = [
+    [["title", `${typeNames[entry.type] ?? "消息"} #${entry.id}`], ["dim", entry.replyTo ? `  回答 #${entry.replyTo}` : ""]],
+    [[style, `${mark} ${status}`], ["dim", `  ${new Date(entry.time).toLocaleString("sv-SE")}`]],
+    ...wrap(`${clean(entry.from)} → ${clean(entry.to)}`, width).map((text) => [["text", text]]),
+    ...(entry.detail ? wrap(clean(entry.detail), width).map((text) => [["dim", text]]) : []),
+    [],
+    ...wrap(String(entry.body ?? "").trimEnd(), width).map((text) => [["text", text]]),
+  ];
+  const room = Math.max(height - 2, 1);
+  const last = Math.max(lines.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  const more = last ? `  ${scrolled + 1}-${Math.min(scrolled + room, lines.length)}/${lines.length} 行` : "";
+  return [{ parts: [["title", "← 返回"], ["dim", more]] }, { parts: [] }, ...lines.slice(scrolled, scrolled + room).map((parts) => ({ parts }))].slice(0, height);
+}
+
+function build(height, width) {
+  const state = parse(read("queue.json"), {});
+  const here = (entry) => entry.tmux === server;
+  const jobs = (state.jobs ?? []).filter(here);
+  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered);
   const name = (label) => clean(label?.startsWith(`${session}:`) ? label.slice(session.length + 1) : label);
   const route = (entry) => `${name(entry.from)} → ${name(entry.to)}`;
   const out = [];
@@ -195,16 +256,36 @@ function build(height, width) {
     }
   }
 
+  // Leave room for at least one message below the parts that stay in place.
+  if (history.size && out.length > height - 5) out.length = Math.max(height - 5, 0);
+  const entries = [...history.values()].reverse();
+  const page = Math.max(Math.floor((height - out.length - 2) / 3), 1);
+  const last = Math.max(entries.length - page, 0);
+  const start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
+  scroll = (step) => {
+    const next = Math.min(Math.max(start + step, 0), last);
+    first = next ? entries[next].id : undefined;
+  };
   heading("最近消息");
+  if (start) {
+    out[out.length - 1].parts.push(["wait", ` ↑ ${start} 条更新的`]);
+    out[out.length - 1].act = () => (first = undefined);
+  }
   if (!history.size) add(undefined, ["dim", " 还没有消息"]);
-  for (const entry of [...history.values()].reverse()) {
+  for (const entry of entries.slice(start)) {
     if (out.length >= height - 1) break;
-    const [style, mark] = { delivered: ["good", "✓"], queued: ["wait", "…"] }[entry.status] ?? ["bad", "✗"];
+    const [style, mark] = statusOf(entry);
+    const from = out.length;
     const time = new Date(entry.time).toLocaleString("sv-SE");
     const today = time.slice(0, 10) === new Date().toLocaleString("sv-SE").slice(0, 10);
     add(undefined, [style, ` ${mark} `], ["text", `#${entry.id} ${typeNames[entry.type] ?? "消息"} `], ["dim", today ? time.slice(11, 16) : time.slice(5, 16)]);
     add(undefined, ["text", `   ${route(entry)}`]);
     add(undefined, ["dim", `   ${clean(entry.status === "failed" || entry.status === "expired" ? entry.detail : entry.body)}`]);
+    for (const row of out.slice(from))
+      row.act = () => {
+        opened = entry.id;
+        scrolled = 0;
+      };
   }
   return out.slice(0, height);
 }
@@ -212,7 +293,10 @@ function build(height, width) {
 let shown = "";
 function draw() {
   const { columns = 36, rows: height = 24 } = process.stdout;
-  rows = choosing ? buildMachines(height, columns - 1) : build(height, columns - 1);
+  loadHistory();
+  if (!history.has(opened)) opened = undefined;
+  scroll = () => {};
+  rows = (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map(({ parts }) => `${line(parts, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
@@ -254,7 +338,19 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (data) => {
   if (data === "q" || data === "\x03") return run(script, ["sidebar"]); // closes this pane
+  const wheel = [...data.matchAll(/\x1b\[<6([45]);/g)]; // 64 is up, 65 is down
+  if (wheel.length) {
+    for (const [, direction] of wheel) {
+      scroll(direction === "5" ? 1 : -1);
+      draw();
+    }
+    return;
+  }
   const click = data.match(/\x1b\[<0;\d+;(\d+)M/);
+  if (opened !== undefined && (click || data === "\x1b")) {
+    opened = undefined;
+    return draw();
+  }
   const { pane, act } = (click && rows[click[1] - 1]) || {};
   if (act) {
     act();
