@@ -33,7 +33,7 @@ wait_for() {
     [[ "$(screen "$1")" != *"$2"* ]] || return 0
     sleep 0.2
   done
-  fail "'$2' did not appear on $1"
+  fail "'$2' did not appear on $1: $(screen "$1" | head -n 14)"
 }
 
 # Copies, because macOS names a process after the target of a symlink.
@@ -117,7 +117,6 @@ expect "limit" "$last" 'limit of 10 messages'
 # Another machine: a fake ssh that runs the command with its own home, tmux, and state.
 remote="${TEST_DIR}/far"
 mkdir -p "${TEST_DIR}/bin" "${remote}/.local/bin" "${TEST_DIR}/config/agent-msg"
-ln -s "${PROGRAM_DIR}/agent-msg.sh" "${remote}/.local/bin/agent-msg"
 cat >"${TEST_DIR}/bin/ssh" <<EOF
 #!/usr/bin/env bash
 if [[ -e "${TEST_DIR}/down" ]]; then echo "ssh: connection refused" >&2; exit 255; fi
@@ -128,7 +127,37 @@ chmod +x "${TEST_DIR}/bin/ssh"
 far() { env HOME="$remote" TMUX_TMPDIR="$remote" AGENT_MSG_STATE_DIR="${remote}/state" "$@"; }
 expect "unknown host" "$(msg ask --from %2 gpu/claude x)" 'no agent called'
 export PATH="${TEST_DIR}/bin:${PATH}" XDG_CONFIG_HOME="${TEST_DIR}/config"
-echo gpu >"${XDG_CONFIG_HOME}/agent-msg/hosts"
+for name in PATH XDG_CONFIG_HOME; do tmux set-environment -g "$name" "${!name}"; done # for the sidebar
+tmux set-environment -g HOME "${TEST_DIR}/home"
+# The user chooses machines from the SSH config; allowing one installs agent-msg there.
+mkdir -p "${TEST_DIR}/home/.ssh/more"
+printf 'Include more/*\nHost *\n  User x\n' >"${TEST_DIR}/home/.ssh/config"
+printf 'Host gpu other-*\n  HostName example.invalid\nhost nas\n' >"${TEST_DIR}/home/.ssh/more/a"
+printf 'old-one' >"${XDG_CONFIG_HOME}/agent-msg/hosts" # no newline at the end
+choices() { HOME="${TEST_DIR}/home" "${PROGRAM_DIR}/agent-msg.sh" hosts | tr -s ' \n' ' '; }
+expect "machines" "$(choices)" 'on old-one off gpu off nas '
+touch "${TEST_DIR}/down"
+expect "machine that is down" "$(msg hosts on gpu)" 'connection refused'
+rm "${TEST_DIR}/down"
+expect "still off" "$(choices)" 'off gpu'
+expect "agents cannot choose" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg hosts on gpu)" 'only the user'
+# A copy from a dotfiles checkout is left alone.
+mkdir "${remote}/repo"
+echo 'const PROTOCOL = 1;' >"${remote}/repo/daemon.mjs"
+touch "${remote}/repo/agent-msg.sh"
+ln -s "${remote}/repo/agent-msg.sh" "${remote}/.local/bin/agent-msg"
+expect "managed copy" "$(msg hosts on gpu)" 'update them there'
+cp "${PROGRAM_DIR}/daemon.mjs" "${remote}/repo/"
+expect "same version from a checkout" "$(msg hosts on gpu)" 'gpu is allowed now'
+[[ ! -s "${remote}/repo/agent-msg.sh" ]] || fail "a managed copy was changed"
+rm "${remote}/.local/bin/agent-msg"
+msg hosts off gpu >/dev/null
+expect "off again" "$(choices)" 'on old-one off gpu'
+msg hosts on gpu >/dev/null
+msg hosts off old-one >/dev/null
+expect "chosen" "$(choices)" 'on gpu off nas '
+cmp "${PROGRAM_DIR}/daemon.mjs" "${remote}/.local/share/agent-msg/daemon.mjs" || fail "agent-msg was not installed"
+echo '// outdated' >>"${remote}/.local/share/agent-msg/mcp.mjs"
 msg stop >/dev/null # the next one has the fake ssh in its PATH
 far tmux -f /dev/null new-session -d -s blog -x 180 -y 50 "$(run_agent claude)"
 far tmux split-window -t blog: "$(run_agent codex)"
@@ -145,6 +174,38 @@ far_wait %0 '›'
 far_wait %1 '›'
 tmux send-keys -t %2 2 # close the dialog from above
 expect "list --hosts" "$(msg list --hosts)" 'reviewer'
+open_sidebar
+wait_for "$sidebar" '⇄ gpu'
+sleep 4
+msg sidebar one: # nobody looks at this window, so only opening it refreshes the list
+open_sidebar
+wait_for "$sidebar" '● blog:reviewer'
+# Choosing another machine by mouse asks first, and shows why it failed.
+click() { # click <text>: on the row that shows it
+  local row
+  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
+  tmux send-keys -t "$sidebar" -l $'\e[<0;5;'"${row}M"
+}
+click '选择机器'
+wait_for "$sidebar" '☑ gpu'
+click '☐ nas'
+wait_for "$sidebar" '确定连接'
+[[ "$(choices)" == *'off nas'* ]] || fail "a machine was chosen without a confirmation"
+touch "${TEST_DIR}/down"
+click '确定连接'
+wait_for "$sidebar" 'connection refused'
+rm "${TEST_DIR}/down"
+click '☐ nas'
+wait_for "$sidebar" '确定连接'
+click '确定连接'
+wait_for "$sidebar" '☑ nas'
+click '☑ nas'
+wait_for "$sidebar" '☐ nas'
+click '返回'
+wait_for "$sidebar" '等待回复'
+msg sidebar one:
+cmp "${PROGRAM_DIR}/mcp.mjs" "${remote}/.local/share/agent-msg/mcp.mjs" || fail "an outdated copy was not updated"
 expect "ask another machine" "$(msg ask --from %2 gpu/blog:reviewer '远程问题')" 'sent to gpu/blog:reviewer'
 far_wait %1 '远程问题'
 far_wait %1 'agent，不是用户，看不到你在这里输出的文字'

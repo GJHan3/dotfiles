@@ -19,6 +19,7 @@ const script = join(dirname(self), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 const file = (name) => join(stateDir, name);
 const socketPath = file("daemon.sock");
+const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const EXPIRE_MS = Number(process.env.AGENT_MSG_EXPIRE || 1800) * 1000;
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
 const REMIND_MS = Number(process.env.AGENT_MSG_REMIND || 600) * 1000; // tell the user about an unanswered question
@@ -30,6 +31,7 @@ const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
 const SSH_CALL_MS = 30000;
 const SSH_IDLE_MS = 300000;
 const COLLECT_MS = 3000; // how often to ask another machine for answers
+const LIST_MS = 5000; // how often to ask another machine for its agents, for the sidebar
 const BODY_CHARS = 100000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -64,6 +66,34 @@ const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r\n?/g, 
 // number, and the answer repeats that number.
 const links = new Map(); // host -> open connection
 const problems = new Map(); // host -> { text, until, delay } after a failed connection
+const preparing = new Map(); // host -> promise while agent-msg there is compared and updated
+
+function failed(host, text, worked) {
+  const delay = worked ? 2000 : Math.min((problems.get(host)?.delay ?? 1000) * 2, 60000);
+  problems.set(host, { text, delay, until: Date.now() + delay });
+}
+
+function prepare(host) {
+  if (!preparing.has(host)) {
+    const work = new Promise((resolve, reject) =>
+      execFile(script, ["install", host], { timeout: 60000 }, (error, stdout, stderr) => {
+        preparing.delete(host);
+        if (!error) return resolve();
+        const problem = new Error(stderr.trim().replace(/^agent-msg: /, "") || `no answer from ${host}`);
+        problem.fatal = error.code === 3; // a program is missing there
+        failed(host, problem.message);
+        reject(problem);
+      }),
+    );
+    preparing.set(host, work);
+  }
+  return preparing.get(host);
+}
+
+async function callHost(host, body) {
+  if (!links.has(host)) await prepare(host);
+  return link(host).call(body);
+}
 
 function link(host) {
   if (links.has(host)) return links.get(host);
@@ -110,8 +140,7 @@ function link(host) {
     // 255 comes from ssh itself. Anything else means that the program there cannot answer.
     error.fatal = !worked && typeof code === "number" && code !== 255;
     if (error.fatal) error.message = `agent-msg on ${host} is missing or too old (${error.message})`;
-    const delay = worked ? 2000 : Math.min((problems.get(host)?.delay ?? 1000) * 2, 60000);
-    problems.set(host, { text: error.message, delay, until: Date.now() + delay });
+    failed(host, error.message, worked);
     for (const { reject, timer } of calls.values()) {
       clearTimeout(timer);
       reject(error);
@@ -129,10 +158,14 @@ const canConnect = (host) => links.has(host) || Date.now() >= (problems.get(host
 function runBridge() {
   const answer = async ({ action, peer, machine, id, from, target, body, done }) => {
     if (action === "collect") return requestOrStart({ action, peer, done });
+    const ask = (...args) =>
+      new Promise((resolve) => execFile(script, args, { timeout: 20000 }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })));
+    if (action === "agents") {
+      const { error, text } = await ask("list", "--all");
+      return error ? { list: "", detail: text } : { list: text };
+    }
     if (action !== "submit") return { status: "failed", detail: "unknown action" };
-    const { error, text } = await new Promise((resolve) =>
-      execFile(script, ["address", target], { timeout: 20000 }, (error, stdout, stderr) => resolve({ error, text: error ? stderr.trim().replace(/^agent-msg: /, "") : stdout })),
-    );
+    const { error, text } = await ask("address", target);
     if (error) return { status: "failed", detail: text || error.message };
     const [tmux, pane, label, name] = text.trimEnd().split("\t");
     const route = `${from}（${machine}）→ ${name}（${pane}）`;
@@ -201,6 +234,7 @@ async function runDaemon() {
       child.stdin.end(input ?? "");
     });
   const finish = (job, status, detail) => {
+    if (!state.jobs.includes(job)) return; // the user turned off that machine meanwhile
     state.jobs = state.jobs.filter((other) => other !== job);
     const question = state.questions.find(({ id }) => id === (job.type === "reply" ? job.replyTo : job.id));
     if (question && status === "delivered") question[job.type === "reply" ? "answered" : "delivered"] = Date.now();
@@ -219,7 +253,7 @@ async function runDaemon() {
     busy.add(job.key);
     try {
       const question = state.questions.find(({ id }) => id === job.id);
-      const result = await link(job.host).call({ action: "submit", peer: state.peer, machine, id: job.id, from: job.from, target: job.address, body: job.body });
+      const result = await callHost(job.host, { action: "submit", peer: state.peer, machine, id: job.id, from: job.from, target: job.address, body: job.body });
       if (result.to) job.to = question.to = `${job.host}/${cleanBody(result.to)}`;
       if (result.status === "delivered") finish(job, "delivered", "");
       else if (result.status === "queued") finish(job, "delivered", `waiting on ${job.host} until the agent is free`);
@@ -237,7 +271,7 @@ async function runDaemon() {
     try {
       let done = [];
       do {
-        const { items = [] } = await link(host).call({ action: "collect", peer: state.peer, done });
+        const { items = [] } = await callHost(host, { action: "collect", peer: state.peer, done });
         done = items.map((item) => item.key);
         for (const item of items) {
           const question = state.questions.find((other) => other.id === item.id && other.host === host && !other.received);
@@ -262,6 +296,28 @@ async function runDaemon() {
     } finally {
       collecting.set(host, Date.now());
     }
+  };
+  // What the sidebar shows about another machine. It gets the last known list at once.
+  const lists = new Map(); // host -> { list, time, asking }
+  const agentsOn = (host) => {
+    const entry = lists.get(host) ?? { time: 0 };
+    lists.set(host, entry);
+    if (!entry.asking && canConnect(host) && Date.now() - entry.time > LIST_MS) {
+      entry.asking = true;
+      callHost(host, { action: "agents" })
+        .then(({ list }) => (entry.list = cleanBody(list ?? "")))
+        .catch(() => (entry.list = undefined))
+        .finally(() => ((entry.asking = false), (entry.time = Date.now())));
+    }
+    return { list: entry.list, problem: problems.get(host)?.text };
+  };
+  const forget = (host) => {
+    links.get(host)?.close();
+    problems.delete(host);
+    lists.delete(host);
+    for (const job of state.jobs.filter((job) => job.host === host)) finish(job, "failed", `${host} was turned off`);
+    state.questions = state.questions.filter((question) => question.host !== host);
+    save();
   };
   const deliver = async (job) => {
     if (job.host) return deliverRemote(job);
@@ -320,6 +376,11 @@ async function runDaemon() {
       answer({ status: "stopped", queued: state.jobs.length });
       return setTimeout(stop, 50);
     }
+    if (request.action === "hosts") {
+      if (!state.servers.includes(request.tmux)) state.servers.push(request.tmux);
+      return answer(Object.fromEntries(request.hosts.map((host) => [host, agentsOn(host)])));
+    }
+    if (request.action === "forget") return answer({ status: forget(request.host) ?? "forgotten" });
     if (request.action === "collect") {
       state.outbox = state.outbox.filter((item) => item.peer !== request.peer || !request.done?.includes(item.key));
       if (request.done?.length) save();
@@ -465,6 +526,8 @@ const time = (value) => new Date(value).toLocaleString("sv-SE").slice(5, 16);
 async function main([action, ...args]) {
   if (action === "run") return runDaemon();
   if (action === "bridge") return runBridge();
+  if (action === "hosts") return console.log(JSON.stringify(await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX })));
+  if (action === "forget") return void (await request({ action, host: args[0] }).catch(() => null));
   if (action === "asker" || action === "asked") {
     // Who asked question <id>, or who was asked. With a pane, check that it was the one asked.
     const [id, pane] = args;

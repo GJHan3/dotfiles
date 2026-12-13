@@ -269,7 +269,9 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
   - 提问送达 10 分钟还没有回复时，状态栏提示用户一次；不会自动催促 agent
   - 送达规则：对方停在权限确认或正在输入时自动排队，等输入框空出来再送达，不会误按确认；30 分钟仍送不到就放弃，并在状态栏提示
   - 其他机器上的 agent（通过 SSH，目前只能由本机提问、对方回答）：
-    - 准备：对方机器装有 tmux、Node.js 和 `~/.local/bin/agent-msg`，本机能用密钥直接登录；把 SSH 名称写进本机的 `~/.config/agent-msg/hosts`，每行一个，不进仓库
+    - 选择机器：在侧边栏点 `＋ 选择机器`，列出 `~/.ssh/config` 里的机器，默认都不连接；点一下并确认即可开启，再点一下停用。命令行用 `agent-msg hosts` 查看，`agent-msg hosts on|off <名称>` 切换；agent 不能替用户选择
+    - 对方机器要装有 tmux 和 Node.js，本机能用密钥直接登录；开启时自动把 agent-msg 装到对方的 `~/.local/share/agent-msg/`，以后连接时自动保持同一版本。对方的 agent-msg 如果来自那边的 dotfiles，则不改动，版本不同时会提示在那边更新
+    - 选择保存在本机的 `~/.config/agent-msg/hosts`，不进仓库；侧边栏打开时保持连接，并显示这些机器上的 agent
     - `agent-msg list --hosts`: 列出这些机器上的 agent
     - `agent-msg ask <机器>/<目标> "内容"`: 例如 `gpu/codex`、`gpu/blog:codex`、`gpu/%3`；要从 agent 所在的面板发出，回复会自动出现在那里
     - 断线时消息会保留并自动重连；30 分钟仍连不上则提示失败

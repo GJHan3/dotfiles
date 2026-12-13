@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Narrow tmux pane that shows what agent-msg is doing: which agents can take a message,
 // questions without an answer, queued messages, and the latest history. It only reads the
-// files of daemon.mjs. "agent-msg sidebar" opens and closes it.
+// files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
+// the other machines, which is the only thing it changes.
 import { execFile } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -17,6 +18,8 @@ const color = { title: "1;38;2;130;170;255", dim: "38;2;130;139;184", text: "38;
 const typeNames = { question: "提问", reply: "回复", notice: "通知", user: "用户" };
 
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000 }, (error, stdout) => resolve(error ? null : stdout)));
+const daemon = (args) =>
+  new Promise((resolve) => execFile(process.execPath, [join(dirname(script), "daemon.mjs"), ...args], { timeout: 20000, env: { ...process.env, AGENT_MSG_TMUX: server } }, (error, stdout) => resolve(error ? null : stdout)));
 const read = (name) => {
   try {
     return readFileSync(join(stateDir, name), "utf8");
@@ -63,9 +66,77 @@ const ago = (since) => {
 let agents = [];
 let session = "";
 let server = "";
-let rows = []; // what is on each screen row: { parts, pane }
+let rows = []; // what is on each screen row: { parts, pane, act }
+let machines = []; // SSH names: { name, on }
+let remote = {}; // what the daemon knows about the allowed ones
+let choosing = false; // show the list of machines instead
+let asking = ""; // the machine that waits for a confirmation
+const working = new Map(); // machine -> what is being done
+const trouble = new Map(); // machine -> why that failed
 
-function build(height) {
+function parseAgents(list) {
+  const found = [];
+  let group = "";
+  for (const text of list.split("\n")) {
+    if (text.startsWith("Session: ")) group = clean(text.slice(9));
+    const match = text.match(/^ {2}(%\d+) +\S+ +(ready|busy) +(.*)$/);
+    if (match) found.push({ session: group, pane: match[1], ready: match[2] === "ready", name: clean(match[3]) });
+  }
+  return found;
+}
+
+async function loadMachines() {
+  const list = await run(script, ["hosts"]);
+  if (list === null) return;
+  machines = list.split("\n").flatMap((text) => (/^(on|off) +\S/.test(text) ? [{ on: text.startsWith("on "), name: text.slice(5) }] : []));
+}
+
+async function switchMachine(name, on) {
+  asking = "";
+  trouble.delete(name);
+  working.set(name, on ? "正在连接…" : "正在停用…");
+  draw();
+  const error = await new Promise((resolve) => execFile(script, ["hosts", on ? "on" : "off", name], { timeout: 90000 }, (error, stdout, stderr) => resolve(error && (clean(stderr).replace(/^agent-msg: /, "") || "超时"))));
+  working.delete(name);
+  if (error) trouble.set(name, error);
+  await loadMachines();
+  draw();
+}
+
+// Why a machine cannot be used, on as many rows as it needs.
+function explain(text, width) {
+  const missing = text.match(/(\S+) is not installed on/);
+  if (missing) text = `那里没有安装 ${missing[1]}`;
+  else if (text.includes("another version of agent-msg")) text = "版本不同，请更新那里的 dotfiles";
+  else if (text.includes("Permission denied")) text = "SSH 密钥登录失败";
+  else if (text.includes("Host key verification failed")) text = "请先手动 ssh 登录一次";
+  else if (/timed out/i.test(text)) text = "SSH 连接超时";
+  return text.match(new RegExp(`.{1,${wide.test(text) ? width >> 1 : width}}`, "gu")) ?? [];
+}
+
+function buildMachines(height, width) {
+  const out = [];
+  const add = (act, ...parts) => out.push({ parts, act });
+  add(() => ((choosing = false), (asking = "")), ["title", "← 返回"]);
+  add();
+  add(undefined, ["title", "选择要互联的机器"]);
+  add(undefined, ["dim", " 来自 ~/.ssh/config，点击切换"]);
+  add();
+  if (!machines.length) add(undefined, ["dim", " 没有找到机器"]);
+  for (const { name, on } of machines) {
+    const busy = working.get(name);
+    add(busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = asking === name ? "" : name), [on ? "good" : "dim", on ? " ☑ " : " ☐ "], ["text", clean(name)], ["wait", busy ? `  ${busy}` : ""]);
+    if (asking === name) {
+      add(undefined, ["dim", "   需要时会在那里安装 agent-msg"]);
+      add(() => switchMachine(name, true), ["good", "   ▸ 确定连接"]);
+      add(() => (asking = ""), ["text", "   ▸ 取消"]);
+    }
+    for (const text of explain(trouble.get(name) ?? "", width - 4)) add(undefined, ["bad", `   ${text}`]);
+  }
+  return out.slice(0, height);
+}
+
+function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
@@ -82,6 +153,11 @@ function build(height) {
   const route = (entry) => `${name(entry.from)} → ${name(entry.to)}`;
   const out = [];
   const add = (pane, ...parts) => out.push({ parts, pane });
+  const choose = () => {
+    choosing = true;
+    trouble.clear();
+    loadMachines().then(draw);
+  };
   const heading = (title, count) => {
     if (out.length) add();
     add(undefined, ["title", title], ["dim", count ? ` ${count}` : ""]);
@@ -91,6 +167,18 @@ function build(height) {
   if (!agents.length) add(undefined, ["dim", " 没有打开的 agent"]);
   for (const agent of agents)
     add(agent.pane, [agent.ready ? "good" : "wait", agent.ready ? " ● " : " ○ "], ["text", agent.session === session ? agent.name : `${agent.session}:${agent.name}`], ["dim", agent.ready ? "  空闲" : "  忙碌"]);
+
+  const allowed = machines.filter(({ on }) => on);
+  heading("其他机器", allowed.length);
+  for (const { name: host } of allowed) {
+    const { list, problem } = remote[host] ?? {};
+    const there = parseAgents(list ?? "");
+    const known = list !== undefined;
+    add(undefined, [problem ? "bad" : known ? "good" : "wait", " ⇄ "], ["text", clean(host)], ["dim", problem ? "  不可用" : !known ? "  连接中…" : there.length ? "" : "  没有 agent"]);
+    if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) add(undefined, ["dim", `   ${text}`]);
+    else for (const agent of there) add(undefined, [agent.ready ? "good" : "wait", agent.ready ? "   ● " : "   ○ "], ["text", `${agent.session}:${agent.name}`], ["dim", agent.ready ? "  空闲" : "  忙碌"]);
+  }
+  out.push({ act: choose, parts: [["title", " ＋ 选择机器"]] });
 
   heading("等待回复", questions.length);
   if (!questions.length) add(undefined, ["dim", " 没有"]);
@@ -124,7 +212,7 @@ function build(height) {
 let shown = "";
 function draw() {
   const { columns = 36, rows: height = 24 } = process.stdout;
-  rows = build(height);
+  rows = choosing ? buildMachines(height, columns - 1) : build(height, columns - 1);
   const screen = `\x1b[H${rows.map(({ parts }) => `${line(parts, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
@@ -141,15 +229,12 @@ async function refresh() {
   if (visible?.trim() !== "0" || !shown) {
     const list = await run(script, ["list", "--all"]);
     if (list !== null) {
-      let group = "";
-      agents = [];
-      for (const text of list.split("\n")) {
-        if (text.startsWith("Session: ")) group = text.slice(9);
-        const match = text.match(/^ {2}(%\d+) +\S+ +(ready|busy) +(.*)$/);
-        if (match) agents.push({ session: group, pane: match[1], ready: match[2] === "ready", name: clean(match[3]) });
-      }
+      agents = parseAgents(list);
       agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     }
+    if (!working.size) await loadMachines();
+    const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
+    remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
     draw();
   }
   setTimeout(refresh, REFRESH_MS);
@@ -170,7 +255,11 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (data) => {
   if (data === "q" || data === "\x03") return run(script, ["sidebar"]); // closes this pane
   const click = data.match(/\x1b\[<0;\d+;(\d+)M/);
-  const pane = click && rows[click[1] - 1]?.pane;
+  const { pane, act } = (click && rows[click[1] - 1]) || {};
+  if (act) {
+    act();
+    draw();
+  }
   if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);
 });
 process.stdout.on("resize", () => {

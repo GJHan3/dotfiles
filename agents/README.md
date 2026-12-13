@@ -64,6 +64,6 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 只有对方的输入框为空时才输入，靠识别光标前的提示符判断；agent 更新后如果界面变了，先检查 `is_ready`。
 - 跨机器：本机的 `daemon.mjs` 用 SSH 在对方机器运行 `agent-msg bridge`，通过这条连接交出提问、每 3 秒取一次回答；空闲 5 分钟后断开。对方不需要能连回本机，也不开端口。
 - 对方机器不能主动发消息过来：本机只接受对未回答提问的回答，并且必须来自当初提问的那台机器。改动时保留这条限制。
-- 两台机器的 agent-msg 版本要兼容；改了两边之间传递的内容后，要同时更新对方机器。
-- `sidebar.mjs` 是侧边栏，只读取 `daemon.mjs` 保存的文件和 `agent-msg list` 的输出；改这两处的格式时要一起改。
+- 用户选择的机器记在 `~/.config/agent-msg/hosts`，只能由用户增减。每次建立连接前，`install_there` 会比较两边的程序，不同就更新对方的 `~/.local/share/agent-msg/`；对方由自己的 dotfiles 管理时只比较 `daemon.mjs` 的 `PROTOCOL`，不改文件。改了两边之间传递的内容后，把 `PROTOCOL` 加 1。
+- `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，唯一会改的是选择哪些机器；改这两处的格式时要一起改。
 - 测试：`./agents/mcp/agent-msg/tests/test.sh`，使用独立的 tmux 和模拟 agent。

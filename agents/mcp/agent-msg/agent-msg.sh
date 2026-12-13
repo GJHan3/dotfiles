@@ -24,6 +24,8 @@ usage() {
 Usage:
   agent-msg list [--all]             List the agents in this tmux session, or in all of them
   agent-msg list --hosts             List the agents on the machines you allowed
+  agent-msg hosts                    List the machines in your SSH config and which are allowed
+  agent-msg hosts on | off <name>    Allow a machine and install agent-msg there, or stop using it
   agent-msg ask <target> <message>   Ask another agent something; it is told to reply
   agent-msg reply <number> <message> Answer the question with that number
   agent-msg tell <target> <message>  Send a notice that needs no reply
@@ -37,8 +39,8 @@ Usage:
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
 Write session:<target>, such as blog:codex, for an agent in another tmux session.
-Write host/<target>, such as gpu/blog:codex, to ask an agent on another machine. The machine must
-be in ~/.config/agent-msg/hosts (one SSH name per line) and have agent-msg installed.
+Write host/<target>, such as gpu/blog:codex, to ask an agent on another machine that the user
+allowed with "agent-msg hosts on". It needs tmux, Node.js, and SSH login with a key.
 TEXT
 }
 
@@ -137,11 +139,131 @@ resolve() {
 }
 
 # SSH names the user allowed.
-hosts() { [[ ! -f "$HOSTS_FILE" ]] || grep -E '^[A-Za-z0-9][A-Za-z0-9._@-]*$' "$HOSTS_FILE"; }
+HOST_PATTERN='^[A-Za-z0-9][A-Za-z0-9._@-]*$'
+hosts() { [[ ! -f "$HOSTS_FILE" ]] || grep -E "$HOST_PATTERN" "$HOSTS_FILE"; }
+
+# Names in an SSH config file and the files it includes.
+ssh_names() {
+  local key rest file
+  local -a words
+  [[ -f "$1" && "$2" -lt 5 ]] || return 0
+  while read -r key rest || [[ -n "$key" ]]; do
+    read -ra words <<<"${rest%$'\r'}"
+    case "$key" in
+      [Hh][Oo][Ss][Tt]) ((${#words[@]} == 0)) || printf '%s\n' "${words[@]}" | grep -E "$HOST_PATTERN" ;;
+      [Ii][Nn][Cc][Ll][Uu][Dd][Ee])
+        for rest in ${words[@]+"${words[@]}"}; do
+          rest=${rest//\"/}
+          case "$rest" in
+            '~/'*) rest="${HOME}/${rest#??}" ;;
+            /*) ;;
+            *) rest="${HOME}/.ssh/${rest}" ;;
+          esac
+          while read -r file; do ssh_names "$file" $(($2 + 1)); done < <(compgen -G "$rest")
+        done
+        ;;
+    esac
+  done <"$1"
+}
+
+list_choices() {
+  local allowed name
+  allowed=$(hosts)
+  { [[ -z "$allowed" ]] || echo "$allowed"; ssh_names "${HOME}/.ssh/config" 0; } | awk '!seen[$0]++' |
+    while read -r name; do
+      if grep -qxF -- "$name" <<<"$allowed"; then echo "on   $name"; else echo "off  $name"; fi
+    done
+}
+
+choose_host() {
+  local name=${2:-} rest
+  [[ -z "$SELF" || -z "$(agent_kind "$(show "$SELF" '#{pane_current_command}')")" ]] || die "only the user may choose machines"
+  [[ "$name" =~ $HOST_PATTERN ]] || die "use: agent-msg hosts on <SSH name>, or: agent-msg hosts off <SSH name>"
+  case "$1" in
+    on)
+      install_there "$name" || exit 1
+      hosts | grep -qxF -- "$name" && return
+      mkdir -p "$(dirname "$HOSTS_FILE")"
+      [[ ! -s "$HOSTS_FILE" || -z "$(tail -c 1 "$HOSTS_FILE")" ]] || echo >>"$HOSTS_FILE"
+      echo "$name" >>"$HOSTS_FILE" || die "cannot write ${HOSTS_FILE}"
+      echo "$name is allowed now."
+      ;;
+    off)
+      if hosts | grep -qxF -- "$name"; then
+        rest=$(grep -vxF -- "$name" "$HOSTS_FILE")
+        printf '%s' "${rest:+$rest$'\n'}" >"$HOSTS_FILE" || die "cannot write ${HOSTS_FILE}"
+      fi
+      node "$DAEMON" forget "$name"
+      echo "$name is no longer used. agent-msg stays installed there, in ~/.local/share/agent-msg."
+      ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+
+# Run a sh script on another machine. It must not contain single quotes.
+on_host() {
+  ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ForwardAgent=no -o ForwardX11=no \
+    -o ClearAllForwardings=yes -- "$1" "sh -c '$2'"
+}
+
+# Give another machine the same version of this program. The daemon runs this before it
+# connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs daemon.mjs'
+install_there() {
+  local host=$1 found errors own
+  errors=$(mktemp) || return 1
+  found=$(on_host "$host" '
+    PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+    for name in bash node tmux tar; do
+      command -v $name >/dev/null || { echo "agent-msg-needs $name"; exit; }
+    done
+    link="$HOME/.local/bin/agent-msg"
+    dir="$HOME/.local/share/agent-msg"
+    if [ ! -e "$link" ]; then echo "agent-msg-version none"; exit; fi
+    real=$(readlink "$link")
+    if [ "$real" != "$dir/agent-msg.sh" ]; then
+      echo "agent-msg-version managed $(grep "^const PROTOCOL = " "$(dirname "$real")/daemon.mjs")"
+      exit
+    fi
+    cd "$dir" && echo "agent-msg-version $(cat '"$PROGRAM_FILES"' | cksum)"' </dev/null 2>"$errors")
+  if [[ "$found" == *'agent-msg-needs '* ]]; then
+    rm -f "$errors"
+    echo "agent-msg: ${found##*agent-msg-needs } is not installed on ${host}" >&2
+    return 3
+  elif [[ "$found" != *'agent-msg-version '* ]]; then
+    found=$(grep . "$errors" | tail -n 1)
+    rm -f "$errors"
+    echo "agent-msg: ${found:-no usable answer from ${host}}" >&2
+    return 1
+  fi
+  rm -f "$errors"
+  found=${found##*agent-msg-version }
+  # shellcheck disable=SC2086
+  own=$(cd "$PROGRAM_DIR" && cat $PROGRAM_FILES | cksum)
+  if [[ "$found" == managed* ]]; then
+    [[ "$found" != "managed $(grep '^const PROTOCOL = ' "$DAEMON")" ]] || return 0
+    echo "agent-msg: ${host} has another version of agent-msg, from its own dotfiles; update them there" >&2
+    return 3
+  fi
+  [[ "$found" != "$own" ]] || return 0
+  # Each file is replaced in one step, and daemon.mjs last, because a running daemon watches it.
+  # shellcheck disable=SC2086
+  (cd "$PROGRAM_DIR" && COPYFILE_DISABLE=1 tar -cf - $PROGRAM_FILES) | on_host "$host" '
+    set -e
+    umask 077
+    dir="$HOME/.local/share/agent-msg"
+    mkdir -p "$dir" "$HOME/.local/bin"
+    new=$(mktemp -d "$dir/new.XXXXXX")
+    trap "rm -rf \"$new\"" EXIT
+    tar -xf - -C "$new"
+    for name in '"$PROGRAM_FILES"'; do mv -f "$new/$name" "$dir/$name"; done
+    [ -e "$HOME/.local/bin/agent-msg" ] || ln -sf "$dir/agent-msg.sh" "$HOME/.local/bin/agent-msg"' >/dev/null 2>&1 ||
+    { echo "agent-msg: could not install agent-msg on ${host}" >&2; return 1; }
+}
 
 list_hosts() {
   local host
-  [[ -n "$(hosts)" ]] || die "no machines yet; the user adds SSH names to ${HOSTS_FILE}"
+  [[ -n "$(hosts)" ]] || die "no machines yet; the user chooses them in the sidebar, or with: agent-msg hosts on <SSH name>"
   hosts | while read -r host; do
     echo "Host: $host"
     ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o ForwardAgent=no -o ForwardX11=no -- "$host" \
@@ -327,6 +449,7 @@ case ${1:-} in
   alive) same_server; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   bridge) exec node "$DAEMON" bridge ;;
+  install) install_there "$2"; exit ;;
   mcp) exec node "${PROGRAM_DIR}/mcp.mjs" ;;
   log | status | stop) exec node "$DAEMON" "$@" ;;
 esac
@@ -347,7 +470,7 @@ SELF=$(find_self)
 if [[ -z "$SELF" && "${1:-}" == reply && $# -ge 2 ]]; then
   SELF=$(AGENT_MSG_TMUX=$SERVER node "$DAEMON" asked "${2#\#}") || exit 1
 fi
-[[ -n "$SELF" || "${1:-}" == list || $# == 0 ]] ||
+[[ -n "$SELF" || "${1:-}" == list || "${1:-}" == hosts || $# == 0 ]] ||
   die "cannot tell which tmux pane this is. Find your own pane with: agent-msg list, then use: agent-msg $1 --from <your pane ID> ..."
 SELF_SESSION=''
 [[ -z "$SELF" ]] || SELF_SESSION=$(show "$SELF" '#{session_id}')
@@ -370,6 +493,7 @@ case ${1:-} in
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
+  hosts) if (($# == 1)); then list_choices; else choose_host "$2" "${3:-}"; fi ;;
   ask) shift; send question "$@" ;;
   reply) shift; send reply "$@" ;;
   tell) shift; send notice "$@" ;;
