@@ -19,6 +19,8 @@ const MACHINES_MS = 10000; // how often to read the chosen machines, which rarel
 const states = { ready: ["good", "●", "dim", "空闲"], working: ["question", "◐", "question", "工作中"], busy: ["wait", "○", "wait", "待处理"] };
 
 Object.assign(color, {
+  on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
+  onButton: "1;38;2;27;29;43;48;2;79;214;190", offButton: "38;2;160;170;210;48;2;59;66;97",
   claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
   question: "38;2;134;225;252", reply: "38;2;195;232;141", notice: "38;2;130;139;184", user: "38;2;192;153;255",
 });
@@ -65,7 +67,7 @@ let remote = {}; // what the daemon knows about the allowed ones
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
 let opened; // the message that is shown in full
-let scrolled = 0; // lines of that message above the pane
+let scrolled = 0; // lines of that message, or of the machines, above the pane
 let copied = ""; // what the copy button says after a click
 let pressed = 0; // the row where the mouse button went down
 let scroll = () => {}; // what the mouse wheel does now: +1 is down, -1 is up
@@ -116,26 +118,49 @@ function explain(text, width) {
 const heading = (title, count, right = []) => ({ parts: [["title", `◆ ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], right: right.length ? [["text", " "], ...right] : [], fill: "─" });
 const back = { parts: [["button", " ← 返回 "]] };
 
-function buildMachines(height, width) {
-  const out = [{ ...back, act: () => ((choosing = false), (asking = "")) }, {}, heading("选择要互联的机器"), { parts: [["dim", "  来自 ~/.ssh/config，点击切换"]] }, {}];
-  if (!machines.length) out.push({ parts: [["dim", "  没有找到机器"]] });
-  for (const { name, on } of machines) {
-    const busy = working.get(name);
-    const base = asking === name ? "card" : undefined;
-    out.push({
-      base,
-      parts: [[on ? "good" : "dim", on ? " ☑ " : " ☐ "], [on || base ? "text" : "dim", clean(name)]],
-      right: busy ? [["wait", `${busy} `]] : on ? [["good", "已启用 "]] : [],
-      act: busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = base ? "" : name),
-    });
-    if (base) {
-      out.push({ base, parts: [["dim", "   需要时会在那里安装 agent-msg"]] });
-      out.push({ base, parts: [["good", "   ▸ 确定连接"]], act: () => switchMachine(name, true) });
-      out.push({ base, parts: [["text", "   ▸ 取消"]], act: () => (asking = "") });
-    }
-    for (const text of explain(trouble.get(name) ?? "", width - 4)) out.push({ parts: [["bad", `   ${text}`]] });
+// A frame around rows; a click anywhere on it does "act", unless the row has its own.
+const frame = (rows, style, base, act) => [
+  { base, act, parts: [[style, "╭"]], right: [[style, "╮"]], fill: "─", fillStyle: style },
+  ...rows.map(({ parts = [], right = [], ...row }) => ({ base, act, ...row, parts: [[style, "│ "], ...parts], right: [...right, [style, " │"]] })),
+  { base, act, parts: [[style, "╰"]], right: [[style, "╯"]], fill: "─", fillStyle: style },
+];
+
+function machineCard({ name, on }, width) {
+  const busy = working.get(name);
+  const problem = explain(trouble.get(name) ?? "", width - 6);
+  const confirm = asking === name;
+  const style = busy || confirm ? "wait" : problem.length ? "bad" : on ? "on" : "rule";
+  const rows = [
+    {
+      parts: [[style === "rule" ? "dim" : style, "\uf233 "], [on || busy || confirm ? "bold" : "text", clean(name)]],
+      right: [["text", " "], busy ? ["wait", busy] : on ? ["onButton", " ✓ 已启用 "] : ["offButton", confirm ? " 确认？ " : " 未启用 "]],
+    },
+    ...problem.map((text) => ({ parts: [["bad", `   ${text}`]] })),
+  ];
+  if (confirm) {
+    rows.push({}, { parts: [["text", "需要时会在那里安装 agent-msg"]] }, {});
+    rows.push({ parts: [["offButton", "   取消   "]], right: [["onButton", "   确定连接   "]], rightAct: () => switchMachine(name, true) });
   }
-  return out.slice(0, height);
+  const act = busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = confirm ? "" : name);
+  return frame(rows, style, on ? "onCard" : confirm || busy ? "card" : undefined, act);
+}
+
+function buildMachines(height, width) {
+  const cards = machines.flatMap((machine) => machineCard(machine, width));
+  if (!cards.length) cards.push({ parts: [["dim", "  没有找到机器"]] });
+  const top = [
+    { ...back, act: () => ((choosing = false), (asking = "")) },
+    {},
+    heading("选择要互联的机器", 0, [["onCount", `${machines.filter(({ on }) => on).length}`], ["dim", ` / ${machines.length} `]]),
+    { parts: [["dim", "  来自 ~/.ssh/config，点击卡片切换"]] },
+    {},
+  ];
+  const room = Math.max(height - top.length, 1);
+  const last = Math.max(cards.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  return [...top, ...cards.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
 // The last entry of each message, which has its final status, oldest first. Scrolling draws
@@ -235,6 +260,7 @@ function build(height, width) {
   const allowed = machines.filter(({ on }) => on);
   section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
     choosing = true;
+    scrolled = 0;
     trouble.clear();
     loadMachines().then(draw);
   });

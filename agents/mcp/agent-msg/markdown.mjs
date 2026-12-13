@@ -131,10 +131,10 @@ function fit(parts, width) {
 }
 
 // One full row: parts from the left, "right" at the other side, and "fill" between them.
-export function line({ parts = [], right = [], fill = " ", base }, width) {
+export function line({ parts = [], right = [], fill = " ", fillStyle = "rule", base }, width) {
   const room = Math.max(width - widthOf(right), 0);
   const shown = fit(parts.filter(([, text]) => text), room);
-  const all = [...shown, ["rule", fill.repeat(Math.max(room - widthOf(shown), 0))], ...right];
+  const all = [...shown, [fillStyle, fill.repeat(Math.max(room - widthOf(shown), 0))], ...right];
   return all.map(([style, text]) => `\x1b[${base ? `${color[base]};` : ""}${color[style]}m${text}\x1b[0m`).join("");
 }
 

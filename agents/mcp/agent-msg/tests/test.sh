@@ -100,11 +100,11 @@ mouse() { # mouse <button> [row] [column]: press and release
   tmux send-keys -t "$sidebar" -l $'\e[<'"${at}M"
   [[ "$1" != 0 ]] || tmux send-keys -t "$sidebar" -l $'\e[<'"${at}m"
 }
-click() { # click <text>: on the row that shows it
+click() { # click <text> [column]: on the row that shows it
   local row
   row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
   [[ -n "$row" ]] || fail "no '$1' in the sidebar"
-  mouse 0 "$row"
+  mouse 0 "$row" "${2:-5}"
 }
 tmux resize-window -t one: -y 24 # room for a few messages only
 wait_for "$sidebar" '✓ #5 回复'
@@ -260,22 +260,31 @@ sleep 4
 msg sidebar one: # nobody looks at this window, so only opening it refreshes the list
 open_sidebar
 wait_for "$sidebar" '● blog:reviewer'
+# What the card of a machine says.
+wait_card() {
+  local i
+  for ((i = 0; i < 75; i++)); do
+    ! tmux capture-pane -p -t "$sidebar" | grep -F -- " $1 " | grep -qF -- "$2" || return 0
+    sleep 0.2
+  done
+  fail "the card of $1 does not say $2: $(tmux capture-pane -p -t "$sidebar")"
+}
 # Choosing another machine by mouse asks first, and shows why it failed.
 click '选择机器'
-wait_for "$sidebar" '☑ gpu'
-click '☐ nas'
+wait_card gpu '已启用'
+click ' nas '
 wait_for "$sidebar" '确定连接'
 [[ "$(choices)" == *'off nas'* ]] || fail "a machine was chosen without a confirmation"
 touch "${TEST_DIR}/down"
-click '确定连接'
+click '确定连接' 28
 wait_for "$sidebar" 'connection refused'
 rm "${TEST_DIR}/down"
-click '☐ nas'
+click ' nas '
 wait_for "$sidebar" '确定连接'
-click '确定连接'
-wait_for "$sidebar" '☑ nas'
-click '☑ nas'
-wait_for "$sidebar" '☐ nas'
+click '确定连接' 28
+wait_card nas '已启用'
+click ' nas '
+wait_card nas '未启用'
 click '返回'
 wait_for "$sidebar" '等待回复'
 msg sidebar one:
