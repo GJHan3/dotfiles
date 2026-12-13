@@ -3,18 +3,22 @@
 // questions without an answer, queued messages, and the latest history. It only reads the
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, which is the only thing it changes.
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { clean, color, line, markdown, preview, widthOf, wrap } from "./markdown.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 const own = process.env.TMUX_PANE;
 const REFRESH_MS = 2000;
 
-const color = { title: "1;38;2;130;170;255", dim: "38;2;130;139;184", text: "38;2;200;211;245", good: "38;2;195;232;141", wait: "38;2;255;199;119", bad: "38;2;255;117;127" };
+Object.assign(color, {
+  claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
+  question: "38;2;134;225;252", reply: "38;2;195;232;141", notice: "38;2;130;139;184", user: "38;2;192;153;255",
+});
 const typeNames = { question: "提问", reply: "回复", notice: "通知", user: "用户" };
 
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000 }, (error, stdout) => resolve(error ? null : stdout)));
@@ -34,51 +38,14 @@ const parse = (text, fallback) => {
     return fallback;
   }
 };
-const wide = /[ᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹯＀-｠￠-￦\u{1f000}-\u{1faff}\u{20000}-\u{3fffd}]/u;
-const clean = (text) => String(text ?? "").replace(/\s+/g, " ").replace(/\p{C}/gu, "").trim();
-
-const cells = (char) => (/\p{M}/u.test(char) ? 0 : wide.test(char) ? 2 : 1);
-
-// Split a text into lines that fit, keeping its own line breaks.
-function wrap(text, width) {
-  const out = [];
-  for (const source of String(text ?? "").split("\n")) {
-    let shown = "";
-    let used = 0;
-    for (const char of source.replace(/\t/g, "  ").replace(/\p{C}/gu, "")) {
-      if (used + cells(char) > width) {
-        out.push(shown);
-        shown = "";
-        used = 0;
-      }
-      shown += char;
-      used += cells(char);
-    }
-    out.push(shown);
-  }
-  return out;
-}
-
-// Join [color, text] parts into one line that fits the pane.
-function line(parts, width) {
-  let left = width;
-  let out = "";
-  for (const [style, text] of parts) {
-    let shown = "";
-    for (const char of text) {
-      const size = cells(char);
-      if (size > left) {
-        left = 0;
-        break;
-      }
-      left -= size;
-      shown += char;
-    }
-    out += `\x1b[${color[style]}m${shown}\x1b[0m`;
-    if (left <= 0) break;
-  }
-  return out;
-}
+// "machine/session:name" -> "machine:name", and "session:name" -> "name".
+const withoutSession = (label) => label.match(/^(?:([^/:]+)\/)?(?:[^:]*:)?(.*)$/).slice(1).filter(Boolean).join(":");
+const kindOf = (label) => label.match(/(?:^|:)(claude|codex|agy)(?:-\d+)?$/)?.[1] ?? "text";
+// "session:name" with a quiet session and the color of the agent.
+const colored = (label, kind = kindOf(label)) => {
+  const at = label.indexOf(":") + 1;
+  return [["dim", label.slice(0, at)], [kind, label.slice(at)]];
+};
 
 const ago = (since) => {
   const minutes = Math.floor((Date.now() - since) / 60000);
@@ -88,13 +55,15 @@ const ago = (since) => {
 let agents = [];
 let session = "";
 let server = "";
-let rows = []; // what is on each screen row: { parts, pane, act }
+let rows = []; // what is on each screen row: the arguments of line(), and what a click does: { pane, act, rightAct }
 let machines = []; // SSH names: { name, on }
 let remote = {}; // what the daemon knows about the allowed ones
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
 let opened; // the message that is shown in full
 let scrolled = 0; // lines of that message above the pane
+let copied = ""; // what the copy button says after a click
+let pressed = 0; // the row where the mouse button went down
 let scroll = () => {}; // what the mouse wheel does now: +1 is down, -1 is up
 let asking = ""; // the machine that waits for a confirmation
 const working = new Map(); // machine -> what is being done
@@ -105,8 +74,8 @@ function parseAgents(list) {
   let group = "";
   for (const text of list.split("\n")) {
     if (text.startsWith("Session: ")) group = clean(text.slice(9));
-    const match = text.match(/^ {2}(%\d+) +\S+ +(ready|busy) +(.*)$/);
-    if (match) found.push({ session: group, pane: match[1], ready: match[2] === "ready", name: clean(match[3]) });
+    const match = text.match(/^ {2}(%\d+) +(\S+) +(ready|busy) +(.*)$/);
+    if (match) found.push({ session: group, pane: match[1], kind: match[2], ready: match[3] === "ready", name: clean(match[4]) });
   }
   return found;
 }
@@ -140,24 +109,27 @@ function explain(text, width) {
   return text ? wrap(text, width) : [];
 }
 
+const heading = (title, count, right = []) => ({ parts: [["title", `◆ ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], right: right.length ? [["text", " "], ...right] : [], fill: "─" });
+const back = { parts: [["button", " ← 返回 "]] };
+
 function buildMachines(height, width) {
-  const out = [];
-  const add = (act, ...parts) => out.push({ parts, act });
-  add(() => ((choosing = false), (asking = "")), ["title", "← 返回"]);
-  add();
-  add(undefined, ["title", "选择要互联的机器"]);
-  add(undefined, ["dim", " 来自 ~/.ssh/config，点击切换"]);
-  add();
-  if (!machines.length) add(undefined, ["dim", " 没有找到机器"]);
+  const out = [{ ...back, act: () => ((choosing = false), (asking = "")) }, {}, heading("选择要互联的机器"), { parts: [["dim", "  来自 ~/.ssh/config，点击切换"]] }, {}];
+  if (!machines.length) out.push({ parts: [["dim", "  没有找到机器"]] });
   for (const { name, on } of machines) {
     const busy = working.get(name);
-    add(busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = asking === name ? "" : name), [on ? "good" : "dim", on ? " ☑ " : " ☐ "], ["text", clean(name)], ["wait", busy ? `  ${busy}` : ""]);
-    if (asking === name) {
-      add(undefined, ["dim", "   需要时会在那里安装 agent-msg"]);
-      add(() => switchMachine(name, true), ["good", "   ▸ 确定连接"]);
-      add(() => (asking = ""), ["text", "   ▸ 取消"]);
+    const base = asking === name ? "card" : undefined;
+    out.push({
+      base,
+      parts: [[on ? "good" : "dim", on ? " ☑ " : " ☐ "], [on || base ? "text" : "dim", clean(name)]],
+      right: busy ? [["wait", `${busy} `]] : on ? [["good", "已启用 "]] : [],
+      act: busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = base ? "" : name),
+    });
+    if (base) {
+      out.push({ base, parts: [["dim", "   需要时会在那里安装 agent-msg"]] });
+      out.push({ base, parts: [["good", "   ▸ 确定连接"]], act: () => switchMachine(name, true) });
+      out.push({ base, parts: [["text", "   ▸ 取消"]], act: () => (asking = "") });
     }
-    for (const text of explain(trouble.get(name) ?? "", width - 4)) add(undefined, ["bad", `   ${text}`]);
+    for (const text of explain(trouble.get(name) ?? "", width - 4)) out.push({ parts: [["bad", `   ${text}`]] });
   }
   return out.slice(0, height);
 }
@@ -186,23 +158,39 @@ function loadHistory() {
 
 const statusOf = (entry) => ({ delivered: ["good", "✓", "已送达"], queued: ["wait", "…", "排队中"], expired: ["bad", "✗", "已过期"] })[entry.status] ?? ["bad", "✗", "失败"];
 
+// Copy the message as it was sent, without the line breaks of this narrow pane. tmux passes it
+// on to the clipboard of the terminal, also over SSH.
+function copyMessage(text) {
+  const child = spawn("tmux", ["load-buffer", "-w", "-"], { stdio: ["pipe", "ignore", "ignore"] });
+  const done = (ok) => {
+    copied = ok ? " ✓ 已复制 " : " ✗ 复制失败 ";
+    draw();
+    setTimeout(() => ((copied = ""), draw()), 2000);
+  };
+  child.on("error", () => done(false));
+  child.on("exit", (code) => done(code === 0));
+  child.stdin.on("error", () => {});
+  child.stdin.end(text);
+}
+
 function buildMessage(height, width) {
   const entry = history.get(opened);
   const [style, mark, status] = statusOf(entry);
-  const lines = [
-    [["title", `${typeNames[entry.type] ?? "消息"} #${entry.id}`], ["dim", entry.replyTo ? `  回答 #${entry.replyTo}` : ""]],
-    [[style, `${mark} ${status}`], ["dim", `  ${new Date(entry.time).toLocaleString("sv-SE")}`]],
-    ...wrap(`${clean(entry.from)} → ${clean(entry.to)}`, width).map((text) => [["text", text]]),
-    ...(entry.detail ? wrap(clean(entry.detail), width).map((text) => [["dim", text]]) : []),
-    [],
-    ...wrap(String(entry.body ?? "").trimEnd(), width).map((text) => [["text", text]]),
+  const bar = [entry.type in typeNames ? entry.type : "text", "▎"];
+  const top = [
+    { parts: [bar, ["title", `${typeNames[entry.type] ?? "消息"} #${entry.id}`], ["dim", entry.replyTo ? `  回答 #${entry.replyTo}` : ""]], right: [[style, `${mark} ${status} `]] },
+    { parts: [bar, ["dim", "从 "], ...colored(clean(entry.from))] },
+    { parts: [bar, ["dim", "到 "], ...colored(clean(entry.to))] },
+    { parts: [bar, ["dim", new Date(entry.time).toLocaleString("sv-SE")]] },
+    ...(entry.detail ? wrap(clean(entry.detail), width - 1).map((text) => ({ parts: [bar, ["bad", text]] })) : []),
   ];
+  const lines = [...top.map((row) => ({ ...row, base: "card" })), {}, ...markdown(String(entry.body ?? "").trimEnd(), width - 1)];
   const room = Math.max(height - 2, 1);
   const last = Math.max(lines.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
-  const more = last ? `  ${scrolled + 1}-${Math.min(scrolled + room, lines.length)}/${lines.length} 行` : "";
-  return [{ parts: [["title", "← 返回"], ["dim", more]] }, { parts: [] }, ...lines.slice(scrolled, scrolled + room).map((parts) => ({ parts }))].slice(0, height);
+  const more = last ? `${scrolled + 1}-${Math.min(scrolled + room, lines.length)}/${lines.length} 行` : "";
+  return [{ parts: [...back.parts, ["dim", ` ${more}`]], right: [["button", copied || " 复制全文 "]], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
 function build(height, width) {
@@ -210,82 +198,85 @@ function build(height, width) {
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
   const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered);
-  const name = (label) => clean(label?.startsWith(`${session}:`) ? label.slice(session.length + 1) : label);
-  const route = (entry) => `${name(entry.from)} → ${name(entry.to)}`;
+  // Who asks whom; a session that both share is shown once, and this session not at all.
+  // With another machine, only its name is shown; the full names are in the message itself.
+  const route = (entry) => {
+    let [from, to] = [clean(entry.from), clean(entry.to)];
+    if (from.includes("/") !== to.includes("/")) [from, to] = [from, to].map(withoutSession);
+    const place = from.slice(0, from.indexOf(":") + 1);
+    if (place && to.startsWith(place)) {
+      to = to.slice(place.length);
+      if (place === `${session}:`) from = from.slice(place.length);
+    }
+    return [...colored(from), ["dim", " → "], ...colored(to)];
+  };
   const out = [];
-  const add = (pane, ...parts) => out.push({ parts, pane });
-  const choose = () => {
+  const section = (title, count, right, act) => {
+    if (out.length) out.push({});
+    out.push({ ...heading(title, count, right), act });
+  };
+  const agentRow = ({ pane, ready, kind, name }, label, indent) => ({ pane, parts: [[ready ? "good" : "wait", `${indent}${ready ? "●" : "○"} `], ...colored(label ?? name, kind)], right: [[ready ? "dim" : "wait", ready ? " 空闲 " : " 忙碌 "]] });
+  const card = (entry, time, late) => [
+    { base: "card", pane: entry.target, parts: [["wait", `▎#${entry.id} `], ...route(entry)], right: [[late ? "bad" : "dim", ` ${ago(time)} `]] },
+    { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
+  ];
+
+  section("Agent", agents.length);
+  if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
+  for (const agent of agents) out.push(agentRow(agent, agent.session === session ? undefined : `${agent.session}:${agent.name}`, " "));
+
+  const allowed = machines.filter(({ on }) => on);
+  section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
     choosing = true;
     trouble.clear();
     loadMachines().then(draw);
-  };
-  const heading = (title, count) => {
-    if (out.length) add();
-    add(undefined, ["title", title], ["dim", count ? ` ${count}` : ""]);
-  };
-
-  heading("Agent", agents.length);
-  if (!agents.length) add(undefined, ["dim", " 没有打开的 agent"]);
-  for (const agent of agents)
-    add(agent.pane, [agent.ready ? "good" : "wait", agent.ready ? " ● " : " ○ "], ["text", agent.session === session ? agent.name : `${agent.session}:${agent.name}`], ["dim", agent.ready ? "  空闲" : "  忙碌"]);
-
-  const allowed = machines.filter(({ on }) => on);
-  heading("其他机器", allowed.length);
+  });
   for (const { name: host } of allowed) {
     const { list, problem } = remote[host] ?? {};
     const there = parseAgents(list ?? "");
     const known = list !== undefined;
-    add(undefined, [problem ? "bad" : known ? "good" : "wait", " ⇄ "], ["text", clean(host)], ["dim", problem ? "  不可用" : !known ? "  连接中…" : there.length ? "" : "  没有 agent"]);
-    if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) add(undefined, ["dim", `   ${text}`]);
-    else for (const agent of there) add(undefined, [agent.ready ? "good" : "wait", agent.ready ? "   ● " : "   ○ "], ["text", `${agent.session}:${agent.name}`], ["dim", agent.ready ? "  空闲" : "  忙碌"]);
+    out.push({ parts: [[problem ? "bad" : known ? "good" : "wait", " ⇄ "], ["text", clean(host)]], right: [problem ? ["bad", " 不可用 "] : ["dim", !known ? " 连接中… " : there.length ? "" : " 没有 agent "]] });
+    if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) out.push({ parts: [["dim", `   ${text}`]] });
+    else for (const agent of there) out.push({ ...agentRow(agent, `${agent.session}:${agent.name}`, "   "), pane: undefined });
   }
-  out.push({ act: choose, parts: [["title", " ＋ 选择机器"]] });
 
-  heading("等待回复", questions.length);
-  if (!questions.length) add(undefined, ["dim", " 没有"]);
-  for (const question of questions) {
-    add(question.target, ["wait", ` #${question.id} `], ["text", route(question)], [question.reminded ? "bad" : "dim", `  ${ago(question.delivered)}`]);
-    add(question.target, ["dim", `   ${clean(history.get(question.id)?.body)}`]);
-  }
+  section("等待回复", questions.length, questions.length ? [] : [["dim", "没有 "]]);
+  for (const question of questions) out.push(...card(question, question.delivered, question.reminded));
 
   if (jobs.length) {
-    heading("排队中", jobs.length);
-    for (const job of jobs) {
-      add(job.target, ["wait", ` #${job.id} `], ["text", route(job)], ["dim", `  ${ago(job.created)}`]);
-      add(job.target, ["dim", `   ${clean(job.body)}`]);
-    }
+    section("排队中", jobs.length);
+    for (const job of jobs) out.push(...card(job, job.created));
   }
 
   // Leave room for at least one message below the parts that stay in place.
   if (history.size && out.length > height - 5) out.length = Math.max(height - 5, 0);
   const entries = [...history.values()].reverse();
-  const page = Math.max(Math.floor((height - out.length - 2) / 3), 1);
+  const page = Math.max(Math.floor((height - out.length - 1) / 4), 1);
   const last = Math.max(entries.length - page, 0);
   const start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
   scroll = (step) => {
     const next = Math.min(Math.max(start + step, 0), last);
     first = next ? entries[next].id : undefined;
   };
-  heading("最近消息");
-  if (start) {
-    out[out.length - 1].parts.push(["wait", ` ↑ ${start} 条更新的`]);
-    out[out.length - 1].act = () => (first = undefined);
-  }
-  if (!history.size) add(undefined, ["dim", " 还没有消息"]);
+  section("最近消息", 0, start ? [["wait", `↑ ${start} 条更新的 `]] : [], start ? () => (first = undefined) : undefined);
+  if (!history.size) out.push({ parts: [["dim", "  还没有消息"]] });
   for (const entry of entries.slice(start)) {
-    if (out.length >= height - 1) break;
+    if (out.length >= height) break;
     const [style, mark] = statusOf(entry);
-    const from = out.length;
+    const failed = entry.status === "failed" || entry.status === "expired";
+    const bar = [failed ? "bad" : entry.type in typeNames ? entry.type : "text", "▎"];
     const time = new Date(entry.time).toLocaleString("sv-SE");
     const today = time.slice(0, 10) === new Date().toLocaleString("sv-SE").slice(0, 10);
-    add(undefined, [style, ` ${mark} `], ["text", `#${entry.id} ${typeNames[entry.type] ?? "消息"} `], ["dim", today ? time.slice(11, 16) : time.slice(5, 16)]);
-    add(undefined, ["text", `   ${route(entry)}`]);
-    add(undefined, ["dim", `   ${clean(entry.status === "failed" || entry.status === "expired" ? entry.detail : entry.body)}`]);
-    for (const row of out.slice(from))
-      row.act = () => {
-        opened = entry.id;
-        scrolled = 0;
-      };
+    const act = () => {
+      opened = entry.id;
+      scrolled = 0;
+    };
+    out.push(
+      { base: "card", act, parts: [bar, [style, `${mark} `], ["text", `#${entry.id} `], [bar[0], typeNames[entry.type] ?? "消息"]], right: [["dim", ` ${today ? time.slice(11, 16) : time.slice(5, 16)} `]] },
+      { base: "card", act, parts: [bar, ...route(entry)], right: [["dim", " "]] },
+      { base: "card", act, parts: [bar, [failed ? "bad" : "dim", failed ? clean(entry.detail) : preview(entry.body)]], right: [["dim", " "]] },
+      {},
+    );
   }
   return out.slice(0, height);
 }
@@ -297,7 +288,7 @@ function draw() {
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   rows = (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
-  const screen = `\x1b[H${rows.map(({ parts }) => `${line(parts, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
+  const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
 }
@@ -346,12 +337,19 @@ process.stdin.on("data", (data) => {
     }
     return;
   }
-  const click = data.match(/\x1b\[<0;\d+;(\d+)M/);
+  // A click counts when the button is released, so that dragging can select text.
+  const press = data.match(/\x1b\[<0;\d+;(\d+)M/);
+  if (press) pressed = press[1];
+  const release = data.match(/\x1b\[<0;(\d+);(\d+)m/);
+  const click = release && release[2] === pressed && release;
+  if (release) pressed = 0;
+  const row = (click && rows[click[2] - 1]) || {};
+  if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) return row.rightAct();
   if (opened !== undefined && (click || data === "\x1b")) {
     opened = undefined;
     return draw();
   }
-  const { pane, act } = (click && rows[click[1] - 1]) || {};
+  const { pane, act } = row;
   if (act) {
     act();
     draw();

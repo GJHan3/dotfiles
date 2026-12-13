@@ -51,7 +51,7 @@ expect "list" "$list" '%1    claude  ready'
 [[ "$list" != *%2* ]] || fail "list shows another session"
 expect "list --all" "$(msg list --all --from %0)" 'Session: one'
 
-expect "ask" "$(msg ask --from %1 codex $'第一行 "引号" $HOME\n第二行')" 'Question #1 sent to one:codex'
+expect "ask" "$(msg ask --from %1 codex $'第一行 "引号" $HOME\n**第二行**')" 'Question #1 sent to one:codex'
 wait_for %0 '第一行 "引号" $HOME'
 wait_for %0 '<<GOT [agent-msg 提问 #1] claude（%1）→ codex（%0）　需要回复'
 expect "open question" "$(msg status)" '1 question(s) waiting'
@@ -69,6 +69,14 @@ expect "cross session" "$(msg send --from %1 'two:审查 50% #S' hi)" 'Question 
 wait_for %2 'claude（one:%1）→ 审查 50% #S（two:%2）'
 expect "send answers an open question" "$(msg send --from %2 one:claude ok)" 'Reply #5 sent'
 
+# The Markdown display also works on its own, and knows how wide emoji are.
+shown="$(printf '# 标题\n- **粗体** ✅\n![图](a.png)\n' | node "${PROGRAM_DIR}/markdown.mjs" | sed $'s/\e\\[[0-9;]*m//g')"
+expect "Markdown" "$shown" '• 粗体 ✅'
+expect "Markdown image" "$shown" '[图片] 图 (a.png)'
+for text in '✅' '⚠️' '👨‍👩‍👧' '中'; do
+  expect "width of $text" "$(MODULE="${PROGRAM_DIR}/markdown.mjs" CHAR="$text" node --input-type=module -e 'const { widthOf } = await import(process.env.MODULE); console.log(widthOf([["text", process.env.CHAR]]))')" 2
+done
+
 # The sidebar opens without taking the focus, and closing it restores the layout.
 layout="$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')"
 open_sidebar() {
@@ -81,7 +89,11 @@ wait_for "$sidebar" '● codex'
 wait_for "$sidebar" '● two:审查 50% #S'
 wait_for "$sidebar" '✓ #5 回复'
 # The wheel shows older messages, and a click shows one in full.
-mouse() { tmux send-keys -t "$sidebar" -l $'\e[<'"$1;5;${2:-9}M"; }
+mouse() { # mouse <button> [row] [column]: press and release
+  local at="$1;${3:-5};${2:-9}"
+  tmux send-keys -t "$sidebar" -l $'\e[<'"${at}M"
+  [[ "$1" != 0 ]] || tmux send-keys -t "$sidebar" -l $'\e[<'"${at}m"
+}
 click() { # click <text>: on the row that shows it
   local row
   row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
@@ -98,6 +110,10 @@ click '#1 提问'
 wait_for "$sidebar" '← 返回'
 wait_for "$sidebar" '✓ 已送达'
 wait_for "$sidebar" '第二行'
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'**'* ]] || fail "Markdown is shown as it is"
+mouse 0 1 30
+wait_for "$sidebar" '已复制'
+expect "copy" "$(tmux show-buffer)" $'第一行 "引号" $HOME\n**第二行**'
 mouse 0
 wait_for "$sidebar" '条更新的'
 click '条更新的'

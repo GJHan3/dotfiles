@@ -208,7 +208,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -425,7 +425,7 @@ toggle_sidebar() {
     pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs") ||
       die "no room for the sidebar"
     tmux set-option -p -t "$pane" @agent_msg_sidebar 1
-    tmux set-option -p -t "$pane" @pane_name messages
+    tmux set-option -p -t "$pane" @pane_name AI中心
     return
   fi
   # tmux would give all the space to one neighbour, so put the old layout back, unless
