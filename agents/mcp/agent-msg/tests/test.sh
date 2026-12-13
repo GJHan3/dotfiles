@@ -5,7 +5,7 @@ set -euo pipefail
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR="$(mktemp -d /tmp/agent-msg.XXXXXX)" # short, because socket paths are limited
 unset TMUX TMUX_PANE
-export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=8 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2
+export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=120 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2
 cleanup() {
   tmux kill-server 2>/dev/null || true
   "${PROGRAM_DIR}/agent-msg.sh" stop >/dev/null 2>&1 || true
@@ -177,13 +177,26 @@ tmux send-keys -t %0 2
 wait_for %0 '排队中'
 [[ "$(screen %0)" != *"BY MISTAKE"* ]] || fail "a dialog was approved"
 
+# Only here messages expire soon; a slow machine would lose the others. The sender is told
+# "queued" after 5 seconds, so it has to be longer than that.
+for _ in $(seq 75); do
+  [[ "$(msg status)" != *' 0 message(s) queued'* ]] || break # stopping now would interrupt the typing
+  sleep 0.2
+done
+msg stop >/dev/null
+export AGENT_MSG_EXPIRE=8
 tmux send-keys -t %2 dialog Enter
 expect "expiry" "$(msg send --from %1 two:codex 过期)" 'queued: two:'
-sleep 6
+for _ in $(seq 75); do
+  [[ "$(msg log)" != *expired* ]] || break
+  sleep 0.2
+done
 expect "expiry" "$(msg log)" 'expired'
 
 expect "unanswered question" "$(msg status)" '3 question(s) waiting'
 grep -q '"reminded"' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "the user was not told about an unanswered question"
+msg stop >/dev/null
+export AGENT_MSG_EXPIRE=120
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
 for _ in 1 2 3 4 5 6 7 8 9 10; do last="$(msg send --from %0 claude x)"; done
