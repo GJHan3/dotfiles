@@ -476,6 +476,27 @@ address_for() {
   fi
 }
 
+# An agent may settle on a similar name on its own. mcp.mjs passes what the user called the
+# recipient, and this stops unless that means the same agent. check_name <to> <pane or address>
+check_name() {
+  local said=${AGENT_MSG_USER_SAID:-} to=$1 target=$2 lower
+  [[ -n "$said" ]] || return 0
+  lower=$(tr '[:upper:]' '[:lower:]' <<<"$said")
+  [[ "$lower" != "$(tr '[:upper:]' '[:lower:]' <<<"$to")" ]] || return 0
+  if [[ "$target" == */* ]]; then
+    # On another machine the session may be left out.
+    to=$(tr '[:upper:]' '[:lower:]' <<<"$target")
+    [[ "$lower" != "${to%%/*}/${to##*[:/]}" ]] || return 0
+  else
+    # The session may be left out when the name is the only one on this machine.
+    for to in "$said" "$lower"; do
+      [[ "$(resolve "$to" 2>/dev/null)" != "$target" && "$(find_agent all "$to")" != "$target" ]] || return 0
+    done
+    target="$(label "$target") ($target)"
+  fi
+  die "NOT SENT: the user said '$said', but that is not the name of $target. Do not try again now: tell your user which agents there are, ask which one they mean, and wait for the answer"
+}
+
 # send <type> <target, or question number for a reply> <message>
 send() {
   local type=$1 target text question='' raw='' host='' other
@@ -493,6 +514,7 @@ send() {
   else
     target=$(resolve "$2") || exit 1
   fi
+  [[ "$type" == reply ]] || check_name "$2" "$target"
   shift 2
   text="$*"
   [[ "$text" != - ]] || text=$(cat)

@@ -394,14 +394,25 @@ expect "reconnect" "$(cat "${TEST_DIR}/ask")" 'sent to gpu/claude'
 sleep 3
 [[ "$(far tmux capture-pane -p -J -S - -t %0 | grep -c '<<GOT')" == 1 ]] || fail "the question arrived twice"
 
+# The program compares what the user called an agent with the one that is about to get a message.
+said() { AGENT_MSG_USER_SAID="$1" msg ask --from %2 "$2" x; }
+expect "similar name" "$(said 审查 one:%0)" "NOT SENT: the user said '审查'"
+expect "similar name on another machine" "$(said reviewer2 gpu/blog:reviewer)" "NOT SENT: the user said 'reviewer2'"
+expect "another machine than the user said" "$(said reviewer gpu/blog:reviewer)" 'NOT SENT'
+expect "remote name without session" "$(said GPU/reviewer gpu/blog:reviewer)" 'sent to gpu/blog:reviewer'
+expect "name without session" "$(AGENT_MSG_USER_SAID='审查 50% #S' msg ask --from %1 'two:审查 50% #S' x)" 'sent to two:'
 mcp="$(printf '%s\n' '{"id":1,"method":"initialize"}' '{"id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{"from":"%0"}}}' \
-  '{"id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"notice","to":"codex","from":"%2","message":"x"}}}' \
+  '{"id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"notice","to":"codex","user_said":"Codex","from":"%2","message":"x"}}}' \
+  '{"id":5,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"question","to":"one:%0","from":"%2","message":"x"}}}' \
+  '{"id":6,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"question","to":"one:%0","user_said":"codex9","from":"%2","message":"x"}}}' \
   '{"id":4,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"reply","message":"x"}}}' |
   { cat; sleep 3; } | "${PROGRAM_DIR}/agent-msg.sh" mcp)"
 expect "mcp" "$mcp" '"serverInfo"'
 expect "mcp" "$mcp" 'Session: one'
 expect "mcp notice" "$mcp" 'your own pane'
 expect "mcp reply" "$mcp" 'needs reply_to'
+expect "mcp without the name" "$mcp" 'user_said is required'
+expect "mcp similar name" "$mcp" "the user said 'codex9'"
 
 pid="$(cat "${AGENT_MSG_STATE_DIR}/daemon.pid")"
 tmux kill-server

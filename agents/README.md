@@ -61,6 +61,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 
 - 消息分提问（question）、回复（reply）、通知（notice）。agent 看到的文字由 `daemon.mjs` 的 `compose` 生成；不要在其中写 `---` 之类的 Markdown 标记，Codex 会把上一行显示成标题。
 - 格式只说明要不要回复，不代替授权：能不能回复仍由每个 agent 的权限和用户决定。
+- agent 有时会自己换成名字相近的对象，只写说明拦不住。所以 `send_message` 的提问和通知必须带 `user_said`（用户说的原名），`check_name` 核对它和 `to` 是同一个 agent，对不上就不发送，让 agent 先问用户。用户没有指定对象时填空字符串。
 - 只有对方的输入框为空时才输入，靠识别光标前的提示符判断；agent 更新后如果界面变了，先检查 `is_ready`。
 - 跨机器：本机的 `daemon.mjs` 用 SSH 在对方机器运行 `agent-msg bridge`，通过这条连接交出提问、每 3 秒取一次回答；空闲 5 分钟后断开。对方不需要能连回本机，也不开端口。
 - 对方机器不能主动发消息过来：本机只接受对未回答提问的回答，并且必须来自当初提问的那台机器。改动时保留这条限制。
