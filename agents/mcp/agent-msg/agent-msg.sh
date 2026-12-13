@@ -199,7 +199,7 @@ resolve() {
     matches=$(find_agent "$session" "${1#*:}")
   fi
   [[ -n "$matches" ]] ||
-    die "no agent called '$1' here; run: agent-msg list. For another tmux session use session:target, see: agent-msg list --all"
+    die "no agent called '$1' here; run: agent-msg list. For another tmux session use session:target, see: agent-msg list --all. Do not pick another agent yourself: ask your user which one they mean"
   [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes; use a pane ID: ${matches//$'\n'/ }"
   echo "$matches"
 }
@@ -345,7 +345,7 @@ address() {
     session=$(session_id "${1%%:*}")
     [[ -z "$session" ]] || matches=$(find_agent "$session" "${1#*:}")
   fi
-  [[ -n "$matches" ]] || die "no agent called '$1' there; run: agent-msg list --hosts"
+  [[ -n "$matches" ]] || die "no agent called '$1' there; run: agent-msg list --hosts. Do not pick another agent yourself: ask your user which one they mean"
   [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes there; use session:target or a pane ID: ${matches//$'\n'/ }"
   printf '%s\t%s\t%s\t%s\n' "$SERVER" "$matches" "$(label "$matches")" "$(name_of "$matches")"
 }
