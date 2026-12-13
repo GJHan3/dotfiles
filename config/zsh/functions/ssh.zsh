@@ -1,5 +1,19 @@
 # SSH host selection, key setup, and remote commands.
 
+# Where an ssh command goes, such as "gpu → me@10.0.0.5:22", read from the SSH config.
+_dotfiles_ssh_info() {
+  command ssh -G "$@" 2>/dev/null </dev/null | awk '
+    $1 == "host" || $1 == "user" || $1 == "hostname" || $1 == "port" || $1 == "proxyjump" { value[$1] = $2 }
+    END {
+      if (value["hostname"] == "") exit
+      if (value["host"] != "" && value["host"] != value["hostname"]) text = value["host"] " → "
+      text = text value["user"] "@" value["hostname"] ":" value["port"]
+      if (value["proxyjump"] != "" && value["proxyjump"] != "none") text = text " via " value["proxyjump"]
+      gsub(/#/, "", text) # tmux styles start with it
+      print text
+    }'
+}
+
 sshhosts() {
   emulate -L zsh
 

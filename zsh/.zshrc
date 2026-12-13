@@ -96,6 +96,10 @@ add-zsh-hook precmd _dotfiles_reset_terminal_input_modes
 ssh() {
   emulate -L zsh
 
+  if [[ -t 0 && -t 1 && -n "$TMUX" && -n "$TMUX_PANE" ]]; then
+    # Show on the pane label where this goes.
+    tmux set-option -p -t "$TMUX_PANE" @ssh_info "$(_dotfiles_ssh_info "$@")" 2>/dev/null
+  fi
   command ssh "$@"
   local ssh_status=$?
   _dotfiles_reset_terminal_input_modes
