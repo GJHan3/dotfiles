@@ -148,7 +148,8 @@ for Lark CLI setup, `whiteboard-cli --help` to verify the whiteboard renderer,
 `claude` for Claude Code,
 `sudo tailscale up` on Linux or `open -a Tailscale` on macOS to join the tailnet, `tailscale status` to
 list devices, and `proxy_on` if you want to enable the local proxy manually.
-Proxy is off by default. Bootstrap also installs the Feishu/Lark CLI skill with
+Proxy is off by default. If the running tmux server is older or newer than the installed
+tmux, a `[NEXT]` block asks you to restart it; bootstrap never does, because that closes all sessions. Bootstrap also installs the Feishu/Lark CLI skill with
 `npx skills add larksuite/cli -g -y`.
 
 After changing files under `config/nvim`, verify the config before committing:

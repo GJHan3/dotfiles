@@ -178,6 +178,7 @@ main() {
 
   print_post_install_notes
   warn_duplicate_installs
+  warn_outdated_tmux_server
   print_phase_timings
   if ! print_bootstrap_result; then
     return 1

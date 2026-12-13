@@ -432,6 +432,23 @@ if install_shell_framework; then
   fail "shell framework installer masked a repository failure"
 fi
 
+# A tmux server that still runs another version is reported, and nothing else is.
+(
+  tmux() {
+    case "$1" in
+      -V) echo "tmux 3.8a" ;;
+      display-message) [[ -n "$server" ]] && echo "$server" ;;
+      *) fail "bootstrap changed the tmux server: $*" ;;
+    esac
+  }
+  ONLY_TOOLS=tmux
+  server=3.6
+  [[ "$(warn_outdated_tmux_server)" == *"Restart tmux to use 3.8a"*"still 3.6"* ]] || fail "an outdated tmux server was not reported"
+  for server in 3.8a ""; do
+    [[ -z "$(warn_outdated_tmux_server)" ]] || fail "tmux server '${server}' was reported"
+  done
+)
+
 original_tools_manifest=$TOOLS_MANIFEST
 printf '%s\n' 'broken|npm|package|command|--version|all|Missing fallback column' > "${TEST_TMP_DIR}/invalid-tools.tsv"
 TOOLS_MANIFEST="${TEST_TMP_DIR}/invalid-tools.tsv"

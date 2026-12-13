@@ -140,6 +140,21 @@ warn_duplicate_installs() {
   for_each_manifest_tool warn_duplicate_manifest_row
 }
 
+# A running tmux server keeps the version it was started with, so an update only works after
+# a restart. That closes every session, so leave it to the user.
+warn_outdated_tmux_server() {
+  local running installed
+  tool_selected tmux || return 0
+  running="$(tmux display-message -p '#{version}' 2>/dev/null)" || return 0 # no server
+  installed="$(tmux -V 2>/dev/null)" || return 0
+  installed=${installed#tmux }
+  [[ -n "$running" && "$running" != "$installed" ]] || return 0
+  print_status_header NEXT "Restart tmux to use ${installed}"
+  printf '  The running tmux server is still %s. Restarting it closes all tmux sessions, so save your work first.\n' "$running"
+  print_command_hint "Run:" "tmux kill-server"
+  printf '  Then open a new terminal or SSH login before starting tmux, because an old shell may still find the old version.\n'
+}
+
 print_post_install_notes() {
   if command_runs codex --version; then
     print_status_header NEXT "Codex CLI"
