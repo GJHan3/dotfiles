@@ -244,9 +244,18 @@ function build(height, width) {
     if (out.length) out.push({});
     out.push({ ...heading(title, count, right), act });
   };
-  const agentRow = ({ pane, state, kind, name }, label, indent) => {
-    const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
-    return { pane, parts: [[style, `${indent}${mark} `], ...colored(label ?? name, kind)], right: [[quiet, ` ${text} `]] };
+  // Agents below their session. Those of another machine cannot be clicked.
+  const tree = (list, indent, local) => {
+    for (const group of new Set(list.map((agent) => agent.session))) {
+      const members = list.filter((agent) => agent.session === group);
+      const current = local && group === session;
+      out.push({ parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: [["dim", current ? " 当前会话 " : ""]] });
+      members.forEach(({ pane, state, kind, name }, index) => {
+        const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
+        const branch = index === members.length - 1 ? "└ " : "├ ";
+        out.push({ pane: local ? pane : undefined, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name]], right: [[quiet, ` ${text} `]] });
+      });
+    }
   };
   const card = (entry, time, late) => [
     { base: "card", pane: entry.target, parts: [["wait", `▎#${entry.id} `], ...route(entry)], right: [[late ? "bad" : "dim", ` ${ago(time)} `]] },
@@ -255,7 +264,7 @@ function build(height, width) {
 
   section("Agent", agents.length);
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
-  for (const agent of agents) out.push(agentRow(agent, agent.session === session ? undefined : `${agent.session}:${agent.name}`, " "));
+  tree(agents, " ", true);
 
   const allowed = machines.filter(({ on }) => on);
   section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
@@ -268,9 +277,9 @@ function build(height, width) {
     const { list, problem } = remote[host] ?? {};
     const there = parseAgents(list ?? "");
     const known = list !== undefined;
-    out.push({ parts: [[problem ? "bad" : known ? "good" : "wait", " ⇄ "], ["text", clean(host)]], right: [problem ? ["bad", " 不可用 "] : ["dim", !known ? " 连接中… " : there.length ? "" : " 没有 agent "]] });
+    out.push({ parts: [["text", " 💻 "], ["bold", clean(host)]], right: [problem ? ["bad", " 不可用 "] : !known ? ["wait", " 连接中… "] : ["good", there.length ? " 已连接 " : " 没有 agent "]] });
     if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) out.push({ parts: [["dim", `   ${text}`]] });
-    else for (const agent of there) out.push({ ...agentRow(agent, `${agent.session}:${agent.name}`, "   "), pane: undefined });
+    else tree(there, "   ", false);
   }
 
   section("等待回复", questions.length, questions.length ? [] : [["dim", "没有 "]]);

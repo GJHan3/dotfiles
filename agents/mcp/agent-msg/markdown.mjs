@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 // Add your own colors to this object. A part is [color, text], and a row is what line() takes: { parts, right, fill, base }.
 export const color = {
   title: "1;38;2;130;170;255", dim: "38;2;130;139;184", text: "38;2;200;211;245", good: "38;2;195;232;141", wait: "38;2;255;199;119", bad: "38;2;255;117;127",
-  rule: "38;2;59;66;97", button: "1;38;2;134;225;252;48;2;59;66;97", card: "48;2;43;48;80",
+  rule: "38;2;122;136;207", button: "1;38;2;134;225;252;48;2;59;66;97", card: "48;2;43;48;80",
   bold: "1;38;2;255;255;255", code: "38;2;255;199;119", link: "4;38;2;130;170;255", mark: "38;2;134;225;252",
 };
 

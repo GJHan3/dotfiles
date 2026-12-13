@@ -86,7 +86,8 @@ open_sidebar() {
 }
 open_sidebar
 wait_for "$sidebar" '● codex'
-wait_for "$sidebar" '● two:审查 50% #S'
+wait_for "$sidebar" '📁 two'
+wait_for "$sidebar" '└ ● 审查 50% #S'
 wait_for "$sidebar" '✓ #5 回复'
 # An update of the program restarts the sidebar in its pane.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
@@ -255,11 +256,12 @@ far_wait %1 '›'
 tmux send-keys -t %2 2 # close the dialog from above
 expect "list --hosts" "$(msg list --hosts)" 'reviewer'
 open_sidebar
-wait_for "$sidebar" '⇄ gpu'
+wait_for "$sidebar" '💻 gpu'
 sleep 4
 msg sidebar one: # nobody looks at this window, so only opening it refreshes the list
 open_sidebar
-wait_for "$sidebar" '● blog:reviewer'
+wait_for "$sidebar" '📁 blog'
+wait_for "$sidebar" '● reviewer'
 # What the card of a machine says.
 wait_card() {
   local i
