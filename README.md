@@ -82,11 +82,14 @@ Independent tool failures are collected instead of stopping later installers.
 The final summary returns a non-zero status and lists failed tool names; `[DONE]`
 is printed only when every selected installer completed successfully.
 
-System-level operations authenticate lazily with `sudo`: bootstrap asks only
-when the first selected operation actually needs administrator access, refreshes
-that credential while the script is running, and invalidates it on exit. It does
-not store or pipe the password. macOS can still show separate, unavoidable
-System Settings confirmations for macFUSE and Tailscale extensions.
+Everything that needs you comes first: the Git name and email if they are not set, and the
+`sudo` password if a selected operation needs administrator access. After that the installation
+runs unattended. Confirmations are answered with yes, changed apt configuration files are kept,
+and the default shell becomes `zsh`. The password is asked once; bootstrap refreshes the
+session while it runs and invalidates it on exit, and does not store or pipe the password. With
+`--update` on macOS it is asked only when a new version needs it, which can be later. macOS can
+still show separate, unavoidable System Settings confirmations for macFUSE and Tailscale
+extensions.
 On macOS, the installed Tailscale version is read from the app plist with
 `plutil`, with the system package receipt as a fallback. An already-current app
 is not reinstalled, including during `--update`, and a pkg install is accepted
@@ -101,8 +104,8 @@ only after its installed version matches the resolved stable release.
 - install `oh-my-zsh` and `powerlevel10k`
 - install Meslo Nerd Font
 - relink dotfiles into place
-- optionally configure global Git identity
-- optionally switch the default shell to `zsh`
+- configure the global Git identity if you enter one
+- switch the default shell to `zsh`
 
 Standard Homebrew, apt, and npm software is declared in `bootstrap/tools.tsv`,
 with targeted-install dependencies in `bootstrap/dependencies.tsv`.

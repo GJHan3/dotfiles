@@ -77,7 +77,8 @@ Ubuntu/Debian 分支判断，不要假设 Homebrew、apt、字体路径或二进
 - 传给 `run_optional_step` 的函数会处于 Bash 条件上下文，不能只依赖 `set -e`；下载、解压、构建和
   安装等关键命令必须显式使用 `|| return 1`，多项独立操作则累计失败后返回非零状态。
 - 需要管理员权限的单条命令使用 `run_sudo`；包含多个 `sudo` 或管道右侧必须直接调用 `sudo` 的连续
-  安装步骤，应先调用 `ensure_sudo_session`。认证只在首次真实需要时发生，由入口的 EXIT trap 调用
+  安装步骤，应先调用 `ensure_sudo_session`。需要用户输入的内容都放进 `ask_user_first`，在安装开始前问完，后面的步骤不能再停下来提问；认证也在那里完成，没预见到的才在首次真实需要时发生。apt 统一用 `run_apt_get`，
+  需要密码的 Homebrew 命令用 `brew_with_sudo`。由入口的 EXIT trap 调用
   `stop_sudo_session` 停止保活并清除缓存；不要自行保存、管道传递密码或新增宽泛的 NOPASSWD 规则。
 - 可独立运行的用户级二进制优先安装到 `~/.local/bin`（大型目录放 `~/.local/opt`），并利用现有 PATH
   加载；只有包管理器、系统服务、内核/网络扩展或必须写入系统目录的操作才申请管理员权限。

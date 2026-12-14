@@ -30,6 +30,7 @@ CURRENT_OS=""
 INSTALL_FAILURE_COUNT=0
 INSTALL_FAILURE_MESSAGES=()
 SUDO_SESSION_STARTED=0
+SUDO_SESSION_FAILED=0
 SUDO_KEEPALIVE_PID=""
 SUDO_KEEPALIVE_INTERVAL_SECONDS=50
 RETRY_DELAY_SECONDS=3
@@ -129,6 +130,8 @@ main() {
     print_status_header INFO "Updating managed tools only."
     printf '  Dotfile relinking, Git identity setup, and default shell changes will be skipped.\n'
   fi
+
+  ask_user_first
 
   begin_phase "System packages"
   case "$CURRENT_OS" in

@@ -19,6 +19,17 @@ run_ubuntu_release_installers() {
   return 0
 }
 
+# Whether a step will need the password. A newer Node.js source is only known later.
+needs_admin_ubuntu() {
+  local -a APT_PACKAGES=()
+  [[ $UPDATE_ONLY -eq 0 ]] || return 0
+  for_each_manifest_tool collect_apt_manifest_row
+  (( ${#APT_PACKAGES[@]} == 0 )) || return 0
+  if tool_selected node && ! need_apt_package nodejs; then return 0; fi
+  if tool_selected tailscale && { [[ ! -f "$TAILSCALE_SOURCE_FILE" ]] || ! need_apt_package tailscale; }; then return 0; fi
+  return 1
+}
+
 install_packages_ubuntu() {
   local can_install_tailscale=0 package
   local -a APT_PACKAGES=()
@@ -43,14 +54,14 @@ install_packages_ubuntu() {
   fi
 
   if (( ${#APT_PACKAGES[@]} > 0 )); then
-    if ! run_sudo apt-get update; then
+    if ! run_apt_get update; then
       print_warning "APT update failed" "Continuing with existing package metadata; latest versions cannot be guaranteed."
       record_install_failure apt "package metadata update failed"
     fi
     # Install in one transaction; retry one by one only to isolate failures.
-    if ! run_sudo apt-get install -y "${APT_PACKAGES[@]}"; then
+    if ! run_apt_get install "${APT_PACKAGES[@]}"; then
       for package in "${APT_PACKAGES[@]}"; do
-        if ! run_sudo apt-get install -y "$package"; then
+        if ! run_apt_get install "$package"; then
           print_warning "APT package install failed" "Continuing after ${package} failed."
           record_install_failure "$package" "apt install failed"
         fi

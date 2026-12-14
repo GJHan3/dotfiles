@@ -122,7 +122,7 @@ remove_replaced_apt_package() {
   release_binary_works "$package" || return 1
   removals="$(apt-get -s remove "$package" 2>/dev/null | grep -c '^Remv ' || true)"
   [[ "$removals" == 1 ]] || return 0
-  run_sudo apt-get remove -y "$package"
+  run_apt_get remove "$package"
 }
 
 release_binary_works() {

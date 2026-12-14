@@ -5,7 +5,24 @@ install_homebrew() {
   local installer
   installer="$(fetch_url https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" || return 1
   ensure_sudo_session || return 1
-  /bin/bash -c "$installer"
+  NONINTERACTIVE=1 /bin/bash -c "$installer"
+}
+
+# Homebrew forgets the sudo password before a package first uses it, so that other packages
+# cannot use it unnoticed. Only for a package that needs it, keep the session of bootstrap;
+# without this variable, Homebrew just asks again.
+brew_with_sudo() {
+  ensure_sudo_session || return 1
+  HOMEBREW_SUDO_CHECKED=1 "$@"
+}
+
+# Whether a step will need the password. An update finds that out from the new versions.
+needs_admin_macos() {
+  need_cmd brew || return 0
+  [[ $UPDATE_ONLY -eq 0 ]] || return 1
+  if tool_selected sshfs && { ! need_macos_pkg io.macfuse.installer.components.core || ! command_runs sshfs --version; }; then return 0; fi
+  if tool_selected tailscale && ! installed_tailscale_macos_version >/dev/null; then return 0; fi
+  return 1
 }
 
 line_list_contains() {
@@ -67,6 +84,7 @@ install_im_select_macos() {
 install_packages_macos() {
   local -a BREW_FORMULAE=() BREW_UPGRADES=()
   local BREW_BIN BREW_INSTALLED BREW_OUTDATED
+  export HOMEBREW_NO_ASK=1 # it asks before installing dependencies otherwise
   if ! install_homebrew; then
     print_warning "Homebrew install failed" "Managed macOS packages could not be installed."
     record_install_failure homebrew "installation failed"

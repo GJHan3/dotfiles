@@ -43,10 +43,13 @@ print_warning() {
   printf "  %s\n" "$2"
 }
 
+# Ask for the password once. The session stays active until bootstrap exits, and after a wrong
+# password the other steps that need it fail instead of asking again and again.
 ensure_sudo_session() {
-  if (( SUDO_SESSION_STARTED == 1 )); then
+  if (( SUDO_SESSION_STARTED == 1 )) && kill -0 "$SUDO_KEEPALIVE_PID" 2>/dev/null; then
     return 0
   fi
+  (( ${SUDO_SESSION_FAILED:-0} == 0 )) || return 1
   if ! need_cmd sudo; then
     print_warning "Administrator access unavailable" "sudo is required for this selected system-level operation."
     return 1
@@ -55,7 +58,8 @@ ensure_sudo_session() {
   print_status_header INFO "Administrator access"
   printf '  Authenticate once; bootstrap will keep this sudo session active only until it exits.\n'
   if ! sudo -v; then
-    print_warning "Administrator authentication failed" "The selected system-level operation cannot continue."
+    SUDO_SESSION_FAILED=1
+    print_warning "Administrator authentication failed" "System-level operations are skipped; run bootstrap again for them."
     return 1
   fi
 
@@ -71,6 +75,13 @@ ensure_sudo_session() {
 run_sudo() {
   ensure_sudo_session || return 1
   sudo "$@"
+}
+
+# apt-get without questions: changed configuration files stay as they are, and services that
+# should be restarted are only listed.
+run_apt_get() {
+  run_sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
+    apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@"
 }
 
 stop_sudo_session() {

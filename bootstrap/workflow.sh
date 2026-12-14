@@ -78,42 +78,58 @@ ensure_codex_xauthority_bridge() {
   ln -sfn "${HOME}/.Xauthority" "${HOME}/.codex-home/.Xauthority"
 }
 
+# Any zsh will do, such as /bin/zsh on macOS.
+default_shell_is_zsh() {
+  [[ "${SHELL##*/}" == zsh && -x "$SHELL" ]]
+}
+
 set_default_shell_to_zsh() {
-  local zsh_path reply
-  zsh_path="$(command -v zsh)"
-  [[ "${SHELL:-}" != "$zsh_path" ]] || return 0
-  if [[ $INTERACTIVE -eq 1 ]]; then
-    printf 'Set default shell to %s? [Y/n] ' "$zsh_path"
-    read -r reply
-    reply=${reply:-Y}
-    if [[ "$reply" =~ ^[Yy]$ ]]; then
-      if ! run_sudo chsh -s "$zsh_path" "$USER"; then
-        print_warning "Default shell unchanged" "Could not set the default shell to ${zsh_path}."
-      fi
-    fi
+  local zsh_path
+  [[ $INTERACTIVE -eq 1 ]] || return 0
+  ! default_shell_is_zsh || return 0
+  zsh_path="$(command -v zsh)" || return 0
+  if run_sudo chsh -s "$zsh_path" "$USER"; then
+    print_status_header INFO "Default shell is now ${zsh_path}"
+    print_command_hint "Change it back:" "chsh -s ${SHELL}"
+  else
+    print_warning "Default shell unchanged" "Could not set the default shell to ${zsh_path}."
+  fi
+}
+
+# Everything that needs the user comes first, so that the installation can run unattended.
+GIT_NAME_ANSWER=""
+GIT_EMAIL_ANSWER=""
+ask_user_first() {
+  [[ $INTERACTIVE -eq 1 ]] || return 0
+  if [[ $UPDATE_ONLY -eq 0 ]]; then
+    ask_git_identity
+  fi
+  if "needs_admin_${CURRENT_OS}" || { [[ $UPDATE_ONLY -eq 0 ]] && ! default_shell_is_zsh; }; then
+    ensure_sudo_session || true # the steps that need it are reported later
+  fi
+  print_status_header INFO "No more questions: the installation runs on its own from here."
+}
+
+git_identity() {
+  # On a new Mac, git only opens a window that offers to install it.
+  [[ "$CURRENT_OS" != macos ]] || xcode-select -p >/dev/null 2>&1 || return 0
+  git config --global "$1" 2>/dev/null || true
+}
+
+ask_git_identity() {
+  if [[ -z "$(git_identity user.name)" ]]; then
+    printf 'Git user.name (Enter to skip): '
+    read -r GIT_NAME_ANSWER || true
+  fi
+  if [[ -z "$(git_identity user.email)" ]]; then
+    printf 'Git user.email (Enter to skip): '
+    read -r GIT_EMAIL_ANSWER || true
   fi
 }
 
 configure_git_identity() {
-  local current_name current_email git_name git_email reply
-  current_name="$(git config --global user.name || true)"
-  current_email="$(git config --global user.email || true)"
-  [[ -z "$current_name" || -z "$current_email" ]] || return 0
-  [[ $INTERACTIVE -eq 1 ]] || return 0
-  printf 'Configure global git user.name and user.email now? [Y/n] '
-  read -r reply
-  reply=${reply:-Y}
-  [[ "$reply" =~ ^[Yy]$ ]] || return 0
-  if [[ -z "$current_name" ]]; then
-    printf 'Git user.name: '
-    read -r git_name
-    [[ -z "$git_name" ]] || git config --global user.name "$git_name"
-  fi
-  if [[ -z "$current_email" ]]; then
-    printf 'Git user.email: '
-    read -r git_email
-    [[ -z "$git_email" ]] || git config --global user.email "$git_email"
-  fi
+  [[ -z "$GIT_NAME_ANSWER" ]] || git config --global user.name "$GIT_NAME_ANSWER"
+  [[ -z "$GIT_EMAIL_ANSWER" ]] || git config --global user.email "$GIT_EMAIL_ANSWER"
 }
 
 # Each tool should have one install source. Report other copies on PATH instead

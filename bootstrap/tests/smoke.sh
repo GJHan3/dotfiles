@@ -399,7 +399,46 @@ ensure_sudo_session > /dev/null
 stop_sudo_session
 [[ $SUDO_SESSION_STARTED -eq 0 ]] || fail "sudo session did not stop"
 assert_contains "${TEST_TMP_DIR}/sudo-calls.txt" '^-k$'
+# apt must not stop for questions.
+run_apt_get install example > /dev/null
+assert_contains "${TEST_TMP_DIR}/sudo-calls.txt" 'DEBIAN_FRONTEND=noninteractive .*apt-get -y .*--force-confold install example'
+stop_sudo_session
 unset -f sudo
+# After a wrong password, nothing asks a second time.
+(
+  sudo() { echo asked >> "${TEST_TMP_DIR}/sudo-refused.txt"; return 1; }
+  SUDO_SESSION_STARTED=0 SUDO_SESSION_FAILED=0
+  ! run_sudo true > /dev/null || fail "a refused sudo session was used"
+  ! run_sudo true > /dev/null || fail "a refused sudo session was used"
+  [[ "$(grep -c asked "${TEST_TMP_DIR}/sudo-refused.txt")" == 1 ]] || fail "the password was asked again"
+)
+# Everything that needs the user comes before the installation.
+(
+  export HOME="${TEST_TMP_DIR}/first-home" SHELL=/bin/sh
+  mkdir -p "$HOME"
+  INTERACTIVE=1 UPDATE_ONLY=0 CURRENT_OS=ubuntu SUDO_SESSION_STARTED=0 SUDO_SESSION_FAILED=0
+  needs_admin_ubuntu() { return 1; }
+  sudo() { echo "$*" >> "${TEST_TMP_DIR}/first-calls.txt"; }
+  ask_user_first < <(printf '%s\n' 'Test User' 'test@example.invalid') > "${TEST_TMP_DIR}/first.txt"
+  assert_contains "${TEST_TMP_DIR}/first.txt" 'No more questions'
+  assert_contains "${TEST_TMP_DIR}/first-calls.txt" '^-v$' # for the default shell
+  configure_git_identity < /dev/null
+  set_default_shell_to_zsh < /dev/null > /dev/null
+  [[ "$(git config --global user.name)" == 'Test User' ]] || fail "the Git name was not set"
+  [[ "$(git config --global user.email)" == test@example.invalid ]] || fail "the Git email was not set"
+  ! need_cmd zsh || assert_contains "${TEST_TMP_DIR}/first-calls.txt" '^chsh -s '
+  [[ "$(grep -c '^-v$' "${TEST_TMP_DIR}/first-calls.txt")" == 1 ]] || fail "the password was asked more than once"
+  stop_sudo_session
+)
+# Questions belong into ask_user_first; elsewhere they would stop an unattended installation.
+[[ "$(cat "${REPO_DIR}"/bootstrap.sh "${REPO_DIR}"/bootstrap/{workflow.sh,lib/*.sh,platforms/*.sh,installers/*.sh,custom/*.sh} | grep -cE '\[Y/n\]|read -r (reply|answer)')" == 0 ]] || fail "a step still asks for a confirmation"
+(
+  fake_brew() { echo "checked=${HOMEBREW_SUDO_CHECKED:-}" ; }
+  ensure_sudo_session() { return 0; }
+  [[ "$(brew_with_sudo fake_brew)" == checked=1 ]] || fail "Homebrew would drop the sudo session"
+  ensure_sudo_session() { return 1; }
+  ! brew_with_sudo fake_brew > /dev/null || fail "Homebrew ran without the sudo session it needs"
+)
 
 INSTALL_FAILURE_COUNT=0
 INSTALL_FAILURE_MESSAGES=()
