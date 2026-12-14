@@ -204,6 +204,14 @@ async function runDaemon() {
       save();
       return answer({ proposal });
     }
+    // A team is paused: what its agents ask or were asked is not answered any more.
+    if (request.action === "drop") {
+      const gone = ({ tmux, sender, target, delivering }) => tmux === request.tmux && !delivering && (request.panes.includes(sender) || request.panes.includes(target));
+      state.jobs = state.jobs.filter((job) => !gone(job));
+      state.questions = state.questions.filter((question) => !gone(question));
+      save();
+      return answer({ status: "dropped" });
+    }
     if (request.action === "submit") return submit(request, answer);
     return answer({ status: "failed", detail: "unknown action" });
   };

@@ -219,6 +219,30 @@ async function revive({ id }) {
   if (result.leader?.startsWith("%")) run("tmux", ["switch-client", "-t", result.leader]);
 }
 
+let pausing = ""; // the team that waits for a confirmation, as "session team"
+let paused = ""; // what happens to it, or why that failed
+async function pauseTeam(pane) {
+  paused = "正在暂停…";
+  draw();
+  paused = await withInput(["team", "pause", pane], "");
+  if (!paused) pausing = "";
+  await loadOpenTeams();
+  draw();
+}
+
+// The question below a team whose pause button was clicked.
+function pauseRows(team, inside, width) {
+  const busy = paused.startsWith("正在");
+  const active = inside.filter(({ state }) => state !== "ready").length;
+  const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在“可恢复的团队”里恢复`;
+  const rows = [
+    { parts: [["bold", `暂停「${clean(team)}」？`]] },
+    ...wrap(text, width - 6).map((part) => ({ parts: [[paused && !busy ? "bad" : active && !busy ? "wait" : "dim", part]] })),
+    ...(busy ? [] : [{ parts: [["offButton", " 取消 "]], act: () => (pausing = ""), right: [["onButton", "   暂停   "]], rightAct: () => pauseTeam(inside[0].pane) }]),
+  ];
+  return frame(rows, "wait", "card");
+}
+
 async function forgetTeam({ id }) {
   if (!forgetting) return void (forgetting = true);
   await run(script, ["team", "forget", id]);
@@ -236,7 +260,7 @@ function closedTeamRows(team, width) {
   if (!isOpen) return [{ act: toggle, parts: [["text", " 👥 "], ["bold", clean(name)], ["dim", ` 领导 + ${members.length} 人`]], right: [["button", " 恢复 "], ["text", " "]] }];
   const busy = revived.startsWith("正在");
   const rows = [
-    { parts: [["bold", clean(name)]], right: [["dim", ` ${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`]] },
+    { parts: [["bold", clean(name)]], right: [["dim", ` ${team.paused ? "暂停于 " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`]] },
     ...members.map(({ name, lead, type, conversation }) => ({ parts: [[type, clean(name)], ["wait", lead ? " ★ 组长" : ""]], right: [["dim", conversation ? "" : " 重新开始"]] })),
     ...wrap(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", width - 6).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
     ...(busy ? [] : [{ parts: [["offButton", forgetting ? " 确认删除？ " : " 删除 "]], act: () => forgetTeam(team), right: [["onButton", "   恢复   "]], rightAct: () => revive(team) }]),
@@ -533,7 +557,12 @@ function build(height, width) {
         if (window === undefined) return rows(inside, indent);
         const last = index === windows.length - 1;
         const here = current && window.startsWith(`${ownWindow}:`);
-        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", inside.every(({ team }) => team && team === inside[0].team) ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]] });
+        const { team } = inside[0];
+        const isTeam = Boolean(team) && inside.every((agent) => agent.team === team);
+        const key = `${group} ${team}`;
+        const pause = local && isTeam && { right: [["dim", here ? " 当前窗口" : ""], ["link", " 暂停 "]], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
+        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", isTeam ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]], ...pause });
+        if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
         rows(inside, `${indent}${last ? "  " : "│ "}`);
       });
     }

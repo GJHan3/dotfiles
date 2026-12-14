@@ -122,7 +122,7 @@ async function openAgent({ type, dir, conversation }, text, place, options) {
   // An interactive shell has the PATH of the user, and stays when the agent quits.
   const command = [shell, "-ic", `${TYPES[type][conversation ? 1 : 0]}; exec "$0" -i`, shell, text, ...(conversation ? [conversation] : [])];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
-  const set = Object.entries({ ...options, "@agent_type": type }).filter(([, value]) => value);
+  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation }).filter(([, value]) => value);
   await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
   return pane;
 }
@@ -200,7 +200,8 @@ async function restore(id, width, height) {
   const again = (agent) => ({ ...agent, dir: statSync(agent.dir, { throwIfNoEntry: false })?.isDirectory() ? agent.dir : homedir(), conversation: conversationExists(agent.type, agent.conversation) ? agent.conversation : undefined });
   const members = saved.members.map(again);
   const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
-  const news = `电脑或 tmux 重启过，用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
+  const reason = saved.paused ? "团队之前被用户暂停了，现在" : saved.leader.server === server ? "团队之前关闭了，现在" : "电脑或 tmux 重启过，";
+  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
 
   // Several teams can have the same leader, who is there already after the first one.
   let leader = live.find(({ leader_id }) => leader_id === saved.leader.id)?.pane;
@@ -218,7 +219,7 @@ async function restore(id, width, height) {
     if (!member.conversation) return briefing(member, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members);
     const head = members.find(({ lead }) => lead);
     return [
-      `电脑或 tmux 重启过，用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
+      `${reason}用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
       member.lead ? "之前领导给你的任务和你派出去的活都已作废，等领导重新安排。" : `组长：${head?.name ?? "还没有"}。之前没做完的任务已经作废，等组长重新安排。`,
       "现在不要继续之前的任务，也不要修改文件，只回复“已恢复”。",
     ].join("\n");
@@ -226,6 +227,26 @@ async function restore(id, width, height) {
   await openMembers({ id, team, leader }, members, text, () => {});
   await saveTeams(server);
   console.log(leader);
+}
+
+// Close the agents of a team and keep it in the archive. "restore" opens it again.
+async function pause(pane) {
+  const id = await show(pane, "#{@team_id}");
+  if (!id) await saveTeams(server); // gives a team from an older version its id
+  const team_id = id || (await show(pane, "#{@team_id}"));
+  const members = (await panes()).filter((member) => team_id && member.team_id === team_id && member.agent_lead);
+  if (!members.length) throw new Error("this is not a member of a team");
+  await saveTeams(server);
+  const archive = loadArchive();
+  const saved = archive.find((team) => team.id === team_id);
+  if (saved?.members.length !== members.length) throw new Error("the team could not be saved, so it stays open");
+  writeArchive(archive.map((team) => (team === saved ? { ...team, paused: true } : team)));
+  await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
+  const [{ agent_lead: leader }] = members;
+  const name = await show(leader, "#{@agent_name}").catch(() => "");
+  if (name) await tell(leader, name, `用户在 AI中心里暂停了「${saved.team}」团队，成员已关闭，对话都保留着。没做完的任务已作废，不会再有回复。用户恢复团队时你会收到通知，在那之前不要找他们，也不要重新申请这个团队。`);
+  // In one command, so that the daemon never saves half of the team.
+  await tmux(...members.flatMap((member, index) => [...(index ? [";"] : []), "kill-pane", "-t", member.pane]));
 }
 
 async function forget(id) {
@@ -252,7 +273,7 @@ async function types() {
 }
 
 const [action, ...args] = process.argv.slice(2);
-const actions = { propose, open, refuse, role: changeRole, types, restore, forget, save: () => saveTeams(server) };
+const actions = { propose, open, refuse, role: changeRole, types, pause, restore, forget, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);

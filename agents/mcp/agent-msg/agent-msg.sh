@@ -761,7 +761,7 @@ case ${1:-} in
     [[ "$(show "$SELF" '#{@agent_msg_sidebar}')" == 1 ]] || die "only the user can do this, in the sidebar"
     shift
     case ${1:-} in
-      open | refuse | types | restore | forget) ;;
+      open | refuse | types | pause | restore | forget) ;;
       role) set -- role "${2:-}" "$(label "${2:-}")" ;;
       *) die "unknown action" ;;
     esac

@@ -107,6 +107,25 @@ expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测�
 expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '#{pane_current_path}')" '项目'
 expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
 
+# Pausing closes the members at once, keeps everything, and the leader stays.
+question="$(msg ask --from "$restored" 贪吃蛇 没做完的事)"
+expect "a task" "$question" 'sent to 贪吃蛇:架构'
+expect "pausing as an agent" "$(msg team --from "$restored" pause "$(pane_named 贪吃蛇:架构)")" 'only the user can do this'
+before="$(t list-panes -a -F x | grep -c x)"
+msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
+[[ "$(t list-panes -a -F x | grep -c x)" == "$((before - 3))" ]] || fail "not exactly the three members were closed"
+expect "the leader stays" "$(t display-message -p -t "$restored" '#{session_name}')" '工作'
+expect "no open question" "$(msg status)" '0 question(s) waiting'
+sleep 3 # the daemon saves meanwhile
+expect "the archive is complete" "$(node -p 'const [team] = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")); team.paused + " " + team.members.length')" 'true 3'
+expect "the leader is told" "$(t capture-pane -p -J -S - -t "$restored")" '暂停了「贪吃蛇」团队'
+expect "resuming" "$(msg team --from "$button" restore "$id" 200 50)" "$restored"
+wait_list 'team: 贪吃蛇 (lead)'
+sleep 1
+expect "the lead goes on after a pause" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "resume ${lead}"
+expect "the reason" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" '团队之前被用户暂停了'
+
+msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
 msg team --from "$button" forget "$id"
 t kill-session -t 工作
 sleep 1
