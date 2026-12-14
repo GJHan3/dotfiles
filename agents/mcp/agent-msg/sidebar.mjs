@@ -60,6 +60,7 @@ const ago = (since) => {
 
 let agents = [];
 let session = "";
+let ownWindow = ""; // index of the window with this sidebar
 let server = "";
 let rows = []; // what is on each screen row: the arguments of line(), and what a click does: { pane, act, rightAct }
 let machines = []; // SSH names: { name, on }
@@ -79,11 +80,13 @@ const trouble = new Map(); // machine -> why that failed
 function parseAgents(list) {
   const found = [];
   let group = "";
+  let window; // an older version on another machine does not tell it
   for (const text of list.split("\n")) {
-    if (text.startsWith("Session: ")) group = clean(text.slice(9));
+    if (text.startsWith("Session: ")) [group, window] = [clean(text.slice(9))];
+    if (text.startsWith(" Window ")) window = clean(text.slice(8)).replace(": ", ":");
     const match = text.match(/^ {2}(%\d+) +(\S+) +(\S+) +(.*)$/);
     const [, name, host] = match?.[4].match(/^(.*?)(?:  \(on (\S+) through ssh\))?$/) ?? [];
-    if (match) found.push({ session: group, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
+    if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
   }
   return found;
 }
@@ -267,7 +270,7 @@ function build(height, width) {
     if (out.length) out.push({});
     out.push({ ...heading(title, count, right), act });
   };
-  // Agents below their session. Those of another machine cannot be clicked.
+  // Agents below their session and window. Those of another machine cannot be clicked.
   // A session that is open in a pane here through SSH leads to that pane.
   const tree = (list, indent, doors) => {
     const local = !doors;
@@ -276,10 +279,20 @@ function build(height, width) {
       const current = local && group === session;
       const door = doors?.get(group);
       out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
-      members.forEach(({ pane, state, kind, name, host }, index) => {
-        const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
-        const branch = index === members.length - 1 ? "└ " : "├ ";
-        out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+      const rows = (agents, indent) =>
+        agents.forEach(({ pane, state, kind, name, host }, index) => {
+          const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
+          const branch = index === agents.length - 1 ? "└ " : "├ ";
+          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+        });
+      const windows = [...new Set(members.map((agent) => agent.window))];
+      windows.forEach((window, index) => {
+        const inside = members.filter((agent) => agent.window === window);
+        if (window === undefined) return rows(inside, indent);
+        const last = index === windows.length - 1;
+        const here = current && window.startsWith(`${ownWindow}:`);
+        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]] });
+        rows(inside, `${indent}${last ? "  " : "│ "}`);
       });
     }
   };
@@ -381,10 +394,10 @@ async function reloadAfterUpdate() {
 
 async function refresh() {
   await reloadAfterUpdate();
-  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{session_name}"]);
+  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}"]);
   if (info === null) quit();
   let panes;
-  [panes, server, session] = info.trimEnd().split("\t");
+  [panes, server, ownWindow, session] = info.trimEnd().split("\t");
   if (panes === "1") quit(); // the panes next to it are gone
   // Nobody sees a window in the background, so leave the agents alone meanwhile.
   const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);

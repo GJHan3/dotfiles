@@ -688,11 +688,13 @@ case ${1:-} in
     if [[ "${2:-}" == --hosts ]]; then list_hosts; exit; fi
     scope=${SELF_SESSION:-all}
     [[ "${2:-}" != --all ]] || scope=all
-    last=''
+    last='' last_window=''
     agents "$scope" | while read -r pane kind name; do
       screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
-      last=$SESSION
+      window=$(show "$pane" '#{window_index}: #{window_name}')
+      [[ "$SESSION" == "$last" && "$window" == "$last_window" ]] || echo " Window $window"
+      last=$SESSION last_window=$window
       note=''
       [[ "$pane" != "$SELF" ]] || note='  (you)'
       host=$(ssh_host "$pane")

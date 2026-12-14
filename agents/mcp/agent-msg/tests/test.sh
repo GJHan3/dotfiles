@@ -6,6 +6,7 @@ PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR="$(mktemp -d /tmp/agent-msg.XXXXXX)" # short, because socket paths are limited
 unset TMUX TMUX_PANE
 export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=120 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2
+export XDG_CONFIG_HOME="${TEST_DIR}/config" # not the machines that the user allowed
 cleanup() {
   tmux kill-server 2>/dev/null || true
   "${PROGRAM_DIR}/agent-msg.sh" stop >/dev/null 2>&1 || true
@@ -107,6 +108,12 @@ tmux kill-pane -t "$fourth"
 expect "a number that is not needed stays" "$(names)" "%1=claude-2 "
 tmux set-option -pu -t %1 @agent_name
 
+# Agents are grouped by window, too.
+tmux rename-window -t one: 主窗口
+extra="$(tmux new-window -d -t two: -n 副窗口 -P -F '#{pane_id}' "$(run_agent agy)")"
+wait_for "$extra" '›'
+expect "list by window" "$(msg list --all --from %0)" ' Window 1: 副窗口'
+
 # The sidebar opens without taking the focus, and closing it restores the layout.
 layout="$(tmux display-message -p -t one: '#{pane_id} #{window_layout}')"
 open_sidebar() {
@@ -117,6 +124,9 @@ open_sidebar() {
 open_sidebar
 wait_for "$sidebar" '● codex'
 wait_for "$sidebar" '📁 two'
+wait_for "$sidebar" '└ 🪟 0:主窗口'
+wait_for "$sidebar" '└ 🪟 1:副窗口'
+tmux kill-pane -t "$extra"
 wait_for "$sidebar" '└ ● 审查 50% #S'
 wait_for "$sidebar" '✓ #5 回复'
 # An update of the program restarts the sidebar in its pane.
