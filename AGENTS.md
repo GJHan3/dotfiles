@@ -118,7 +118,7 @@ Neovim 结构规则见 `config/nvim/README.md`：`lua/config/autocmds.lua` 只�
 
 凡是修改 `zsh`、`tmux`、`config/nvim`、`yazi` 或其他交互式工具的快捷键、命令入口、
 默认工作流时，都要同步更新对应说明文档。优先维护仓库中的实际行为说明；
-如果没有更细的专项文档，至少更新 `docs/shortcuts.md`，避免文档与真实配置脱节。
+`agent-msg` 的用法写在 `docs/agent-msg.md`；如果没有更细的专项文档，至少更新 `docs/shortcuts.md`，避免文档与真实配置脱节。
 
 ## 提交与合并请求规范
 

@@ -52,7 +52,7 @@ Claude、Codex、agy 共用的内容。新增后运行对应命令，再重启 a
 
 ## agent-msg
 
-让 tmux 里打开的 agent 互相发消息，用法见 [docs/shortcuts.md](../docs/shortcuts.md)。
+让 tmux 里打开的 agent 互相发消息，用法见 [docs/agent-msg.md](../docs/agent-msg.md)，改动用法时同步更新它。
 
 ```
 agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每个用户一个）─ agent-msg.sh ─ tmux 面板

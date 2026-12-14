@@ -297,6 +297,8 @@ machine, not just this machine itself.
   common file-manager shortcuts
 - [docs/shortcuts.md](docs/shortcuts.md): shortcut
   cheat sheet for Yazi, Neovim, and Tmux
+- [docs/agent-msg.md](docs/agent-msg.md): let the agents in tmux ask each other
+  questions, also on other machines
 - `scripts/check-osc52.sh`: emit a one-time OSC 52 clipboard token for quick
   terminal/tmux verification
 
