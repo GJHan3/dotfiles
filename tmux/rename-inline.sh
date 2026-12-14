@@ -30,6 +30,7 @@ edit_name() {
   saved=$(stty -g) || return 1
   trap 'name=$left$right; save; [[ -z $on_label ]] || tmux set-option -pu -t "$pane" @rename_space; exit 0' HUP # a click outside closed the box
   stty -echo -icanon -isig -ixon min 1 time 0
+  print -n '\e[1 q\e]12;#c53b53\a' # a blinking red block as the cursor
   {
     while true; do
       # Take all that was typed before drawing: an input method sends several characters at once.
@@ -115,7 +116,7 @@ if [[ $1 == open ]]; then
   size=($(tmux display-message -p -t "$pane" '#{window_width} #{window_height} #{pane_top} #{client_height}')) || exit 1
   (( column <= size[1] - width )) || column=$(( size[1] > width ? size[1] - width : 0 ))
   box=("$0" "$kind" "$client" "$pane")
-  style='fg=#1b1d2b,bg=#c4f0f8'
+  style='fg=#1b1d2b,bg=#ffd866,bold' # unlike any label, so that it stands out
   if [[ $(tmux list-commands new-pane 2>/dev/null) == *-X\ x-position* ]]; then
     # A modal pane (tmux 3.8+) closes when the mouse is clicked outside it; a popup ignores that.
     # It cannot cover the status line, so there it is drawn right above.
