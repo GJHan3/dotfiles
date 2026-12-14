@@ -275,7 +275,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -313,7 +313,7 @@ install_there() {
     return 3
   fi
   [[ "$found" != "$own" ]] || return 0
-  # Each file is replaced in one step, and daemon.mjs last, because a running daemon watches it.
+  # Each file is replaced in one step, and daemon.mjs last, because it needs the others.
   # shellcheck disable=SC2086
   (cd "$PROGRAM_DIR" && COPYFILE_DISABLE=1 tar -cf - $PROGRAM_FILES) | on_host "$host" '
     set -e

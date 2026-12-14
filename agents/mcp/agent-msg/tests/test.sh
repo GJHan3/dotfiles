@@ -238,6 +238,14 @@ daemon_is 'not running'
 watch
 expect "stopped on purpose" "$(msg status)" 'not running'
 
+# Each part of the program is copied to other machines, and the daemon restarts after its update.
+for part in "${PROGRAM_DIR}"/*.mjs; do
+  grep "^PROGRAM_FILES=" "${PROGRAM_DIR}/agent-msg.sh" | grep -qwF "${part##*/}" || fail "${part##*/} is not in PROGRAM_FILES"
+done
+for part in $(sed -n 's|^import .* from "\./\(.*\)";|\1|p' "${PROGRAM_DIR}"/{daemon,common,store,ssh,remote}.mjs | sort -u); do
+  grep "^const PROGRAM = " "${PROGRAM_DIR}/common.mjs" | grep -qF "\"${part}\"" || fail "the daemon does not watch ${part}"
+done
+
 # Another machine: a fake ssh that runs the command with its own home, tmux, and state.
 remote="${TEST_DIR}/far"
 mkdir -p "${TEST_DIR}/bin" "${remote}/.local/bin" "${TEST_DIR}/config/agent-msg"

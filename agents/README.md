@@ -59,7 +59,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
         提供工具                     找到对方、计数    排队、重试、记录            输入并回车
 ```
 
-- 消息分提问（question）、回复（reply）、通知（notice）。agent 看到的文字由 `daemon.mjs` 的 `compose` 生成；不要在其中写 `---` 之类的 Markdown 标记，Codex 会把上一行显示成标题。
+- 消息分提问（question）、回复（reply）、通知（notice）。agent 看到的文字由 `common.mjs` 的 `compose` 生成；不要在其中写 `---` 之类的 Markdown 标记，Codex 会把上一行显示成标题。
 - 格式只说明要不要回复，不代替授权：能不能回复仍由每个 agent 的权限和用户决定。
 - agent 有时会自己换成名字相近的对象，只写说明拦不住。所以 `send_message` 的提问和通知必须带 `user_said`（用户说的原名），`check_name` 核对它和 `to` 是同一个 agent，对不上就不发送，让 agent 先问用户。用户没有指定对象时填空字符串。
 - 只有对方的输入框为空时才输入，靠识别光标前的提示符判断；agent 更新后如果界面变了，先检查 `is_ready`。
@@ -68,6 +68,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 在本机面板里用 `ssh` 打开、没有用 tmux 的 agent 和本机 agent 一样列出：对方的 `agent-msg visitors` 按环境变量 `LC_AGENT_MSG_PANE` 找到它们，本机 daemon 记在面板的 `@ssh_agent`。提问由本机输入到那个面板，输入前先向对方确认 agent 还在并登记（`register`），回答和其他远程回答一样取回。这类 agent 同样只能回答。输入前还要通过 `in_input_box`，避免把文字交给远程 shell 执行。
 - 用户选择的机器记在 `~/.config/agent-msg/hosts`，只能由用户增减。每次建立连接前，`install_there` 会比较两边的程序，不同就更新对方的 `~/.local/share/agent-msg/`；对方由自己的 dotfiles 管理时只比较 `daemon.mjs` 的 `PROTOCOL`，不改文件。改了两边之间传递的内容后，把 `PROTOCOL` 加 1。
 - 崩溃恢复：`tmux/.tmux.conf` 的 `status-right` 每分钟运行一次 `agent-msg watch`。`daemon.pid` 还在而进程不在才算崩溃，所以主动退出时必须删除这个文件。
+- 后台程序分成五个文件：`daemon.mjs` 是入口，负责排队后输入到面板、提醒和命令行；`store.mjs` 保存队列、提问和历史；`ssh.mjs` 是 SSH 连接的两端；`remote.mjs` 负责和其他机器交接提问与回答、查看那边的 agent；`common.mjs` 放共用的路径、工具和消息文字。新增文件时，加进 `common.mjs` 的 `PROGRAM`（更新后自动重启）和 `agent-msg.sh` 的 `PROGRAM_FILES`（复制到其他机器），测试会检查。
 - `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，唯一会改的是选择哪些机器；改这两处的格式时要一起改。
 - `markdown.mjs` 负责在终端里显示 Markdown、换行和计算中文与 emoji 的宽度，不依赖 agent-msg；其他程序可以 `import { markdown, line }`，也可以直接运行 `node markdown.mjs [文件]`。
 - 测试：`./agents/mcp/agent-msg/tests/test.sh`，使用独立的 tmux 和模拟 agent。
