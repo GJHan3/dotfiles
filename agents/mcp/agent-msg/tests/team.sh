@@ -108,20 +108,30 @@ sleep 0.3
 screen send-keys -t screen -l $'\e[<0;20;40M'
 screen send-keys -t screen -l $'\e[<0;20;40m'
 wait_for '写登录接口和页面'
-# The directory, too: first one that does not exist. This one would run a command if tmux expanded it.
-change_directory() {
-  click "$2"
-  for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
-  sleep 0.7
-  screen send-keys -t screen C-u
-  screen send-keys -t screen -l "$1"
-  screen send-keys -t screen Enter
-  sleep 0.7
-}
-change_directory 没有这里 '📂 '
-wait_for '点这里修改'
-change_directory '接口#(touch ran)' '点这里修改' # a click on the hint
-for _ in $(seq 50); do [[ "$(view)" == *点这里修改* ]] || break; sleep 0.1; done
+# A member can be removed; the last card has the lowest button.
+click '＋ 加一个成员'
+wait_for '3 / 4 人'
+wait_for '还没有职责'
+place="$(view | awk '/✕ ╮/ { line = NR } END { print line }')"
+screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
+screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
+wait_for '2 / 3 人'
+# The directory is picked in a list, or typed. This one would run a command if tmux expanded it.
+click '📂 '
+wait_for '的工作目录'
+click '上一级'
+click '领导的目录'
+click '✎ 输入路径'
+for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
+sleep 0.7
+screen send-keys -t screen C-u
+screen send-keys -t screen -l 没有这里
+screen send-keys -t screen Enter
+wait_for '没有这个目录'
+click '📁 接口#(touch ran)'
+wait_for '没有子目录'
+click '选这里'
+wait_for '改团队名'
 # Another lead and another name for the team.
 click '☆ 设为组长'
 wait_for '审查 ★ 组长'

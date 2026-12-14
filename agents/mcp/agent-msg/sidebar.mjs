@@ -4,7 +4,7 @@
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, and decide about a team that an agent proposes (see team.mjs).
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,6 +201,7 @@ const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(ho
 const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
 let installed = Object.keys(typeLabels); // what the user's shell can start
 const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
+let browsing; // { member, dir, note } while the user picks the directory of a member
 let teamStatus = ""; // what happens after the decision, or why it failed
 
 // Let the user edit a text in a box on a row of this pane; null when nothing changed.
@@ -251,12 +252,68 @@ function showTeam(id) {
 const home = (dir) => dir.replace(new RegExp(`^${RegExp.escape?.(homedir()) ?? homedir().replace(/[^\w/]/g, "\\$&")}(?=/|$)`), "~");
 const isDirectory = (dir) => Boolean(statSync(dir, { throwIfNoEntry: false })?.isDirectory());
 
-// Ask for the directory or the role of a member.
-async function changeDirectory(member, project, row) {
-  const text = await edit(home(member.dir), row);
-  if (text) member.dir = resolvePath(project, text.replace(/^~(?=\/|$)/, homedir()));
-  draw();
+// Pick a directory with the mouse, or type it.
+function browse(member) {
+  let { dir } = member;
+  while (!isDirectory(dir)) dir = dirname(dir);
+  browsing = { member, dir, note: "", back: scrolled };
+  scrolled = 0;
 }
+function endBrowsing(dir) {
+  if (dir) browsing.member.dir = dir;
+  scrolled = browsing.back;
+  browsing = undefined;
+}
+
+function buildBrowser(project, height, width) {
+  const { member, dir, note } = browsing;
+  const go = (to) => () => {
+    Object.assign(browsing, { dir: to, note: "" });
+    scrolled = 0;
+  };
+  const type = async (row) => {
+    const text = await edit(home(dir), row);
+    if (text && browsing) {
+      const typed = resolvePath(project, text.replace(/^~(?=\/|$)/, homedir()));
+      if (isDirectory(typed)) endBrowsing(typed);
+      else browsing.note = `没有这个目录：${home(typed)}`;
+    }
+    draw();
+  };
+  let names = [];
+  let problem = "";
+  try {
+    const entries = readdirSync(dir, { withFileTypes: true }).filter(({ name }) => !name.startsWith("."));
+    names = entries.filter((entry) => entry.isDirectory() || (entry.isSymbolicLink() && isDirectory(join(dir, entry.name)))).map(({ name }) => name);
+    names.sort((a, b) => a.localeCompare(b, "zh", { numeric: true }));
+  } catch {
+    problem = "没有权限查看这个目录";
+  }
+  const top = [
+    { ...back, act: () => endBrowsing() },
+    {},
+    heading(`${member.name} 的工作目录`),
+    { parts: [["button", " 领导的目录 "]], act: go(project), right: [["button", " 主目录 "], ["text", " "]], rightAct: go(homedir()) },
+    {},
+    ...wrap(clean(home(dir)), width - 2).map((text) => ({ parts: [["bold", `  ${text}`]] })),
+  ];
+  const list = [
+    ...(dirname(dir) === dir ? [] : [{ parts: [["link", "  ↑ 上一级"]], act: go(dirname(dir)) }]),
+    ...names.map((name) => ({ parts: [["text", `  📁 ${clean(name)}`]], act: go(join(dir, name)) })),
+    ...(names.length ? [] : [{ parts: [["dim", `  ${problem || "没有子目录"}`]] }]),
+  ];
+  const bottom = [
+    ...wrap(note, width - 2).filter(Boolean).slice(0, 3).map((text) => ({ parts: [["bad", `  ${text}`]] })),
+    { parts: [["offButton", " ✎ 输入路径 "]], act: type, right: [["onButton", "   选这里   "]], rightAct: () => endBrowsing(dir) },
+  ];
+  const room = Math.max(height - top.length - bottom.length - 1, 1);
+  const last = Math.max(list.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  return [...top, ...list.slice(scrolled, scrolled + room), {}, ...bottom].slice(0, height);
+}
+
 async function changeText(member, field, row) {
   const text = await edit(member[field], row);
   if (text) member[field] = text;
@@ -264,18 +321,19 @@ async function changeText(member, field, row) {
 }
 
 // makeLead: undefined when the team has its lead already
-function memberCard(member, project, width, makeLead) {
+function memberCard(member, width, makeLead, remove) {
   const { name, type, role, on, dir, lead } = member;
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
   const rows = [
     { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
-    ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: (row) => changeDirectory(member, project, row) })),
+    ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
     {},
     { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
   ];
-  return frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
+  const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
+  return [{ ...first, right: [["bad", " ✕ "], ...first.right], rightAct: remove }, ...rest];
 }
 
 function buildTeam(proposal, height, width) {
@@ -297,7 +355,7 @@ function buildTeam(proposal, height, width) {
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
-    ...members.flatMap((member) => memberCard(member, dir, width, makeLead(member) || undefined)),
+    ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1))),
     ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
@@ -305,8 +363,8 @@ function buildTeam(proposal, height, width) {
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
   const noLead = needsLead && chosen.length && !chosen.some(({ lead }) => lead);
   const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : noLead ? "还没有组长，点成员的“☆ 设为组长”" : "";
-  const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && ((row) => changeDirectory(noDirectory, dir, row));
-  const status = teamStatus || missing || "点卡片选择或取消，每个成员都会消耗额度";
+  const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
+  const status = teamStatus || missing || "点名字选择或取消，点 ✕ 删除。每个成员都会消耗额度";
   const bottom = [
     ...wrap(status, width - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
     busy
@@ -512,8 +570,8 @@ function draw() {
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
-  if (!proposal) deciding = undefined;
-  rows = proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
+  if (!proposal) deciding = browsing = undefined;
+  rows = browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
