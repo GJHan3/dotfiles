@@ -195,6 +195,55 @@ function buildMachines(height, width) {
   return [...top, ...cards.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
+// --- teams from before a restart ---
+
+let openTeams = new Set(); // the ids of the teams that are open
+let reviving = ""; // the team whose card is open
+let revived = ""; // what happens to it, or why that failed
+let forgetting = false; // the delete button waits for a second click
+const closedTeams = () => parse(read("teams.json"), []).filter(({ id }) => !openTeams.has(id)).sort((a, b) => b.saved - a.saved);
+
+async function loadOpenTeams() {
+  openTeams = new Set((await run("tmux", ["list-panes", "-a", "-F", "#{@team_id}"]))?.split("\n"));
+}
+
+async function revive({ id }) {
+  revived = "正在恢复…";
+  draw();
+  const size = (await run("tmux", ["display-message", "-p", "-t", own, "#{window_width} #{window_height}"])).trim().split(" ");
+  const result = await new Promise((resolve) => execFile(script, ["team", "restore", id, ...size], { timeout: 60000 }, (error, stdout, stderr) => resolve(error ? { problem: clean(stderr).replace(/^agent-msg: /, "") || "失败" } : { leader: stdout.trim() })));
+  revived = result.problem ?? "";
+  await loadOpenTeams();
+  if (!result.problem) reviving = "";
+  draw();
+  if (result.leader?.startsWith("%")) run("tmux", ["switch-client", "-t", result.leader]);
+}
+
+async function forgetTeam({ id }) {
+  if (!forgetting) return void (forgetting = true);
+  await run(script, ["team", "forget", id]);
+  reviving = "";
+  draw();
+}
+
+function closedTeamRows(team, width) {
+  const { id, team: name, members, saved } = team;
+  const isOpen = reviving === id;
+  const toggle = () => {
+    if (revived.startsWith("正在")) return;
+    [reviving, revived, forgetting] = [isOpen ? "" : id, "", false];
+  };
+  if (!isOpen) return [{ act: toggle, parts: [["text", " 👥 "], ["bold", clean(name)], ["dim", ` 领导 + ${members.length} 人`]], right: [["button", " 恢复 "], ["text", " "]] }];
+  const busy = revived.startsWith("正在");
+  const rows = [
+    { parts: [["bold", clean(name)]], right: [["dim", ` ${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`]] },
+    ...members.map(({ name, lead, type, conversation }) => ({ parts: [[type, clean(name)], ["wait", lead ? " ★ 组长" : ""]], right: [["dim", conversation ? "" : " 重新开始"]] })),
+    ...wrap(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", width - 6).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
+    ...(busy ? [] : [{ parts: [["offButton", forgetting ? " 确认删除？ " : " 删除 "]], act: () => forgetTeam(team), right: [["onButton", "   恢复   "]], rightAct: () => revive(team) }]),
+  ];
+  return frame(rows, "on", "card", toggle);
+}
+
 // --- a proposed team ---
 
 const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(homedir(), ".config/tmux/rename-inline.sh")].find(existsSync);
@@ -506,6 +555,13 @@ function build(height, width) {
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
   tree(agents, " ");
 
+  const closed = closedTeams();
+  if (closed.length) {
+    section("可恢复的团队", closed.length);
+    const shown = closed.slice(0, 5);
+    for (const team of shown) out.push(...closedTeamRows(team, width));
+  }
+
   const allowed = machines.filter(({ on }) => on);
   section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
     choosing = true;
@@ -614,6 +670,7 @@ async function refresh() {
     remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
     if (list !== null) agents = parseAgents(list);
     await loadVisits();
+    await loadOpenTeams();
     agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     draw();
   }

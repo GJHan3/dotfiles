@@ -237,7 +237,7 @@ async function runDaemon() {
         state.questions = state.questions.filter((question) => question.tmux !== tmux);
         state.proposals = state.proposals.filter((proposal) => proposal.tmux !== tmux);
         save();
-      }
+      } else await runScript({ tmux }, ["save-teams"]); // to open them again after a restart
     }
     if (!state.servers.length && !state.jobs.length) stop();
   }, Number(process.env.AGENT_MSG_CHECK || 60) * 1000);

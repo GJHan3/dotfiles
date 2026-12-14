@@ -39,7 +39,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `./bootstrap/tests/syntax.sh`：检查仓库内所有 Shell、Zsh 和 `.mjs` 文件的语法（Bash 用 macOS 自带的 3.2），新增文件自动纳入；
   装有 ShellCheck 时一并运行，只有 error 判失败，加 `--warnings` 列出警告。
 - `./bootstrap/tests/smoke.sh`：执行安装架构的跨平台无副作用冒烟测试。
-- `./agents/mcp/agent-msg/tests/test.sh` 和 `team.sh`：在独立的 tmux 中用模拟 agent 测试 `agent-msg` 和组队。
+- `./agents/mcp/agent-msg/tests/test.sh`、`team.sh` 和 `restore.sh`：在独立的 tmux 中用模拟 agent 测试 `agent-msg`、组队和重启后恢复。
 - `./tmux/tests/rename-inline.sh`：在独立的 tmux 中测试改名输入框，包括中文、光标移动和超长名字。
 - `stylua --check config/nvim`：在已安装 `stylua` 时检查 Lua 格式。
 - `nvim --headless '+qa'`：在本机做一次 Neovim 启动冒烟测试。

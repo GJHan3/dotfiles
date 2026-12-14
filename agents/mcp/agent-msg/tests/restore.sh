@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# Tests saving the teams and opening them again after tmux was stopped, with simulated agents
+# and conversations in a private home directory.
+set -euo pipefail
+
+PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEST_DIR="$(mktemp -d /tmp/agent-restore.XXXXXX)"
+unset TMUX TMUX_PANE CODEX_HOME
+[[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
+NODE="$(node -p process.execPath)"
+NODE_LIB="$(dirname "$(dirname "$NODE")")/lib" # Homebrew's node needs its library
+mkdir -p "${TEST_DIR}/home" "${TEST_DIR}/state" "${TEST_DIR}/config" "${TEST_DIR}/bin" "${TEST_DIR}/项目"
+export HOME="${TEST_DIR}/home" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_CHECK=2
+t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
+cleanup() {
+  t kill-server 2>/dev/null || true
+  node "${PROGRAM_DIR}/daemon.mjs" stop >/dev/null 2>&1 || true
+  rm -rf "$TEST_DIR"
+}
+trap cleanup EXIT
+fail() {
+  echo "restore test failed: $*" >&2
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg restore test::%s\n' "${*//$'\n'/%0A}"
+  exit 1
+}
+expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
+msg() { TMUX="$(t display-message -p '#{socket_path},#{pid},0')" "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
+for agent in claude codex; do
+  cp "$NODE" "${TEST_DIR}/bin/${agent}"
+  printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${HOME}/.bashrc"
+done
+start_tmux() { # <session>: with a claude
+  t -f /dev/null new-session -d -s "$1" -x 200 -y 50 -c "${TEST_DIR}/项目" "exec /bin/bash -ic claude"
+  t set-option -g default-shell /bin/bash
+}
+wait_list() { # wait until the list has a text
+  local i
+  for ((i = 0; i < 100; i++)); do
+    [[ "$(msg list --all)" != *"$1"* ]] || return 0
+    sleep 0.2
+  done
+  fail "'$1' is not in: $(msg list --all)"
+}
+# The program behind a pane, and its arguments.
+process_of() { pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1; }
+arguments_of() { ps -ww -o args= -p "$(process_of "$1")"; }
+pane_named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
+
+start_tmux 工作
+sleep 1
+# The sidebar is only allowed to do this, so a pane stands in for it.
+button="$(t new-window -d -P -F '#{pane_id}' -t 工作: 'exec cat')"
+t set-option -p -t "$button" @agent_msg_sidebar 1
+printf '{"team":"贪吃蛇","goal":"做游戏","members":[{"name":"架构","type":"claude","role":"设计","lead":true},{"name":"开发","type":"codex","role":"写代码"},{"name":"测试","type":"claude","role":"写测试"}]}' |
+  msg propose --from %0 >/dev/null
+printf '{"team":"贪吃蛇","members":[{"name":"架构","type":"claude","role":"设计","lead":true,"dir":"%s"},{"name":"开发","type":"codex","role":"写代码","dir":"%s"},{"name":"测试","type":"claude","role":"写测试","dir":"%s"}]}' \
+  "${TEST_DIR}/项目" "${TEST_DIR}/项目" "${TEST_DIR}/项目" | msg team --from "$button" open 1
+wait_list 'team: 贪吃蛇 (lead)'
+sleep 1
+
+# Claude keeps the conversation of each process, and Codex a file that begins with the briefing.
+mkdir -p "${HOME}/.claude/sessions" "${HOME}/.claude/projects/x" "${HOME}/.codex/sessions/2026/12/14"
+leader=11111111-1111-4111-8111-111111111111
+lead=22222222-2222-4222-8222-222222222222
+codex=33333333-3333-4333-8333-333333333333
+claude_conversation() { # <pane> <conversation>
+  printf '{"sessionId":"%s","cwd":"%s"}' "$2" "${TEST_DIR}/项目" >"${HOME}/.claude/sessions/$(process_of "$1").json"
+  echo '{}' >"${HOME}/.claude/projects/x/$2.jsonl"
+}
+# The leader was started with "exec", so its shell may have become the agent itself.
+leader_pid="$(process_of %0 || true)"
+[[ -n "$leader_pid" ]] || leader_pid="$(t display-message -p -t %0 '#{pane_pid}')"
+printf '{"sessionId":"%s","cwd":"%s"}' "$leader" "${TEST_DIR}/项目" >"${HOME}/.claude/sessions/${leader_pid}.json"
+echo '{}' >"${HOME}/.claude/projects/x/${leader}.jsonl"
+claude_conversation "$(pane_named 贪吃蛇:架构)" "$lead"
+printf '{"type":"session_meta"}\n{"text":"你是「贪吃蛇」团队的组员「开发」，由用户批准"}\n' >"${HOME}/.codex/sessions/2026/12/14/rollout-2026-12-14T10-00-00-${codex}.jsonl"
+printf '{"type":"session_meta"}\n{"text":"你是「别的」团队的组员「开发」"}\n' >"${HOME}/.codex/sessions/2026/12/14/rollout-2026-12-14T11-00-00-44444444-4444-4444-8444-444444444444.jsonl"
+# A changed role is saved as well, by the daemon.
+t set-option -p -t "$(pane_named 贪吃蛇:开发)" @agent_role 只写核心代码
+for _ in $(seq 50); do ! grep -q 只写核心代码 "${AGENT_MSG_STATE_DIR}/teams.json" 2>/dev/null || ! grep -q "$codex" "${AGENT_MSG_STATE_DIR}/teams.json" || break; sleep 0.2; done
+archive="$(cat "${AGENT_MSG_STATE_DIR}/teams.json")"
+for text in "$leader" "$lead" "$codex" 只写核心代码 做游戏; do expect "archive" "$archive" "$text"; done
+
+# Everything stops, and only an unrelated session is there afterwards.
+t kill-server
+for _ in $(seq 50); do ! t list-sessions >/dev/null 2>&1 || sleep 0.1; done
+sleep 1
+start_tmux 新的
+sleep 1
+button="$(t new-window -d -P -F '#{pane_id}' -t 新的: 'exec cat')"
+t set-option -p -t "$button" @agent_msg_sidebar 1
+id="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json"))[0].id')"
+expect "restoring as an agent" "$(msg team --from %0 restore "$id" 200 50)" 'only the user can do this'
+restored="$(msg team --from "$button" restore "$id" 200 50)"
+[[ "$restored" =~ ^%[0-9]+$ ]] || fail "not restored: $restored"
+wait_list 'team: 贪吃蛇 (lead)'
+wait_list 'role: 只写核心代码'
+wait_list 'leader of: 贪吃蛇'
+expect "session" "$(t display-message -p -t "$restored" '#{session_name}')" '工作'
+sleep 1
+expect "the leader goes on" "$(arguments_of "$restored")" "--resume ${leader}"
+expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--resume ${lead}"
+expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"
+new="$(arguments_of "$(pane_named 贪吃蛇:测试)")"
+[[ "$new" != *--resume* ]] || fail "a conversation that does not exist was resumed: $new"
+expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测试」'
+expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '#{pane_current_path}')" '项目'
+expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
+
+msg team --from "$button" forget "$id"
+t kill-session -t 工作
+sleep 1
+[[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *"$id"* ]] || fail "the team is still in the archive"
+echo "agent-msg restore tests passed"

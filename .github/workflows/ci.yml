@@ -54,6 +54,7 @@ jobs:
         run: |
           ./agents/mcp/agent-msg/tests/test.sh
           ./agents/mcp/agent-msg/tests/team.sh
+          ./agents/mcp/agent-msg/tests/restore.sh
 
   ubuntu-install:
     name: Real install (Ubuntu)
@@ -87,6 +88,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           ./agents/mcp/agent-msg/tests/test.sh
           ./agents/mcp/agent-msg/tests/team.sh
+          ./agents/mcp/agent-msg/tests/restore.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}

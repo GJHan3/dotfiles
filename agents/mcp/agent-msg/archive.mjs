@@ -1,0 +1,148 @@
+// What is needed to open the teams again after tmux or the computer was restarted: who was in
+// them, and the conversation of each agent. The daemon saves this every minute while the teams
+// are open; team.mjs opens them again when the user asks for it in the sidebar.
+import { execFile } from "node:child_process";
+import { closeSync, existsSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { file, readJson } from "./common.mjs";
+
+const KEEP_MS = 30 * 24 * 3600 * 1000;
+const START_BYTES = 1024 * 1024; // the first message is in this part of a conversation
+const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+const agyHome = join(homedir(), ".gemini/antigravity-cli");
+
+const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000, maxBuffer: 1e7 }, (error, stdout) => resolve(error ? "" : stdout)));
+const list = (dir) => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+export const loadArchive = () => readJson(file("teams.json"), []);
+export function writeArchive(teams) {
+  const path = file("teams.json");
+  writeFileSync(`${path}.tmp`, JSON.stringify(teams), { mode: 0o600 });
+  renameSync(`${path}.tmp`, path);
+}
+
+// --- conversations ---
+
+const startOf = (path) => {
+  try {
+    const descriptor = openSync(path, "r");
+    const buffer = Buffer.alloc(START_BYTES);
+    const size = readSync(descriptor, buffer, 0, START_BYTES, 0);
+    closeSync(descriptor);
+    return buffer.toString("utf8", 0, size);
+  } catch {
+    return "";
+  }
+};
+// The files of all conversations of a type since a time: { id, path }.
+function conversations(type, since) {
+  const found = [];
+  if (type === "codex")
+    for (const year of list(join(codexHome, "sessions")))
+      for (const month of list(join(codexHome, "sessions", year)))
+        for (const day of list(join(codexHome, "sessions", year, month)))
+          for (const name of list(join(codexHome, "sessions", year, month, day))) {
+            const id = name.match(/^rollout-.*-([0-9a-f]{8}-[0-9a-f-]{27})\.jsonl$/)?.[1];
+            if (id) found.push({ id, path: join(codexHome, "sessions", year, month, day, name) });
+          }
+  if (type === "agy") for (const id of list(join(agyHome, "brain"))) found.push({ id, path: join(agyHome, "brain", id, ".system_generated/logs/transcript.jsonl") });
+  return found.filter(({ path }) => (statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= since);
+}
+
+export function conversationExists(type, id) {
+  if (!id) return false;
+  if (type === "claude") return list(join(homedir(), ".claude/projects")).some((project) => existsSync(join(homedir(), ".claude/projects", project, `${id}.jsonl`)));
+  return conversations(type, 0).some((other) => other.id === id);
+}
+
+// Claude tells the conversation of each process. The others do not, but theirs begins with the
+// briefing, whose first line has the names of the team and the member.
+function findConversation({ type, pid }, processes, briefing) {
+  if (type === "claude") {
+    for (const child of [pid, ...(processes.get(pid) ?? [])]) {
+      const { sessionId, cwd } = readJson(join(homedir(), ".claude/sessions", `${child}.json`), {});
+      if (sessionId) return { conversation: sessionId, dir: cwd };
+    }
+    return {};
+  }
+  if (!briefing) return {};
+  const newest = conversations(type, Date.now() - KEEP_MS).sort((a, b) => statSync(b.path).mtimeMs - statSync(a.path).mtimeMs);
+  return { conversation: newest.find(({ path }) => startOf(path).includes(briefing))?.id };
+}
+
+// --- saving ---
+
+const typeOf = (command) => (/^codex/.test(command) ? "codex" : /^(agy|antigravity)$/.test(command) ? "agy" : /^(claude|\d+\.\d+\.\d+)$/.test(command) ? "claude" : "");
+const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name"];
+
+// All panes with what the teams need to know: pane, pid, dir, type, session, and the options.
+export async function panes() {
+  const format = ["#{pane_id}", "#{pane_pid}", "#{pane_current_command}", "#{pane_current_path}", "#{session_name}", ...options.map((name) => `#{${name}}`)].join("\t");
+  return (await run("tmux", ["list-panes", "-a", "-F", format]))
+    .split("\n")
+    .filter(Boolean)
+    .map((text) => {
+      const [pane, pid, command, dir, session, ...values] = text.split("\t");
+      const option = Object.fromEntries(options.map((name, index) => [name.slice(1), values[index]]));
+      return { pane, pid, dir, session, type: option.agent_type || typeOf(command), ...option };
+    });
+}
+
+export const firstLine = (team, lead, name) => `你是「${team}」团队的${lead ? "组长" : "组员"}「${name}」`;
+
+// Save the teams that are open in this tmux. A team that is gone stays in the archive.
+export async function saveTeams(server, goals = {}) {
+  const all = await panes();
+  const members = all.filter(({ agent_lead, team_name }) => agent_lead && team_name);
+  const old = loadArchive();
+  const teams = new Map(old.filter(({ saved }) => Date.now() - saved < KEEP_MS).map((team) => [team.id, team]));
+  if (members.length) {
+    const processes = new Map();
+    for (const text of (await run("ps", ["-axo", "ppid=,pid="])).split("\n")) {
+      const [parent, child] = text.trim().split(/\s+/);
+      processes.set(parent, [...(processes.get(parent) ?? []), child]);
+    }
+    const mark = (pane, name, value) => run("tmux", ["set-option", "-p", "-t", pane, name, value]);
+    for (const key of new Set(members.map(({ agent_lead, team_name }) => `${agent_lead} ${team_name}`))) {
+      const group = members.filter(({ agent_lead, team_name }) => `${agent_lead} ${team_name}` === key);
+      const id = group.find(({ team_id }) => team_id)?.team_id || randomUUID();
+      for (const { pane, team_id } of group) if (team_id !== id) await mark(pane, "@team_id", id);
+      const before = teams.get(id);
+      const [{ agent_lead, team_name: team }] = group;
+      const describe = (pane, known, briefing) => {
+        const same = known?.server === server && known.pane === pane.pane;
+        // The search is slow, so a conversation that was found stays with its pane.
+        const { conversation, dir } = same && known.conversation && pane.type !== "claude" ? known : findConversation(pane, processes, briefing);
+        return { name: pane.pane_name, type: pane.type || (same && known.type) || "claude", role: pane.agent_role, dir: dir || pane.dir, conversation: conversation ?? (same ? known.conversation : undefined), pane: pane.pane, server };
+      };
+      const head = all.find(({ pane }) => pane === agent_lead);
+      let leader = before?.leader;
+      if (head) {
+        const leaderId = head.leader_id || randomUUID();
+        if (!head.leader_id) await mark(head.pane, "@leader_id", leaderId);
+        leader = { ...describe(head, leader), id: leaderId, session: head.session };
+      }
+      teams.set(id, {
+        id,
+        team,
+        goal: goals[team] ?? before?.goal ?? "",
+        saved: Date.now(),
+        leader,
+        members: group.map((pane) => {
+          const known = before?.members.find((member) => member.pane === pane.pane && member.server === server);
+          const lead = pane.team_lead === "1";
+          return { ...describe(pane, known, firstLine(team, lead, pane.pane_name)), lead };
+        }),
+      });
+    }
+  }
+  if (teams.size || old.length) writeArchive([...teams.values()]);
+}

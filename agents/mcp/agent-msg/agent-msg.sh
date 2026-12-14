@@ -308,7 +308,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs archive.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -675,6 +675,7 @@ case ${1:-} in
   alive) same_server; exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
+  save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
   bridge) exec node "$DAEMON" bridge ;;
@@ -760,7 +761,7 @@ case ${1:-} in
     [[ "$(show "$SELF" '#{@agent_msg_sidebar}')" == 1 ]] || die "only the user can do this, in the sidebar"
     shift
     case ${1:-} in
-      open | refuse | types) ;;
+      open | refuse | types | restore | forget) ;;
       role) set -- role "${2:-}" "$(label "${2:-}")" ;;
       *) die "unknown action" ;;
     esac

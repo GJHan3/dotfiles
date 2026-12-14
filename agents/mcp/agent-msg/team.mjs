@@ -5,11 +5,18 @@
 // has checked who asks: "propose" is for agents, and everything else for the sidebar.
 import { execFile } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, resolve as resolvePath } from "node:path";
+import { conversationExists, firstLine, loadArchive, panes, saveTeams, writeArchive } from "./archive.mjs";
 import { request, requestOrStart } from "./common.mjs";
 
-const TYPES = { claude: ["claude"], codex: ["codex"], agy: ["agy", "-i"] }; // how to start one with a first message
+// How to start one with a first message ($1), and how to go on with a conversation ($2).
+const TYPES = {
+  claude: ['claude "$1"', 'claude --resume "$2" "$1"'],
+  codex: ['codex "$1"', 'codex resume "$2" "$1"'],
+  agy: ['agy -i "$1"', 'agy --conversation "$2" -i "$1"'],
+};
 const MAX_MEMBERS = 4; // of a team with its lead, and
 const MAX_TEAMS = 3; // of a leader, because each agent uses the quota of the user
 const server = process.env.AGENT_MSG_TMUX;
@@ -82,7 +89,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
   const head = others.find((other) => other.lead);
   const list = others.map((other) => `- ${other.name}${other.lead ? "（组长）" : ""}${other.role ? `：${other.role}` : ""}`).join("\n");
   return [
-    `你是「${team}」团队的${lead ? "组长" : "组员"}「${name}」，由用户在 AI中心里批准打开。`,
+    `${firstLine(team, lead, name)}，由用户在 AI中心里批准打开。`,
     `你的工作目录：${dir}`,
     dir !== project && `领导的目录：${project}`,
     goal && `团队目标：${goal}`,
@@ -108,16 +115,31 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 // A message from the user's choice in the sidebar, typed into the pane like all others.
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
-async function openMember(member, proposal, text, place) {
+// Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
+async function openAgent({ type, dir, conversation }, text, place, options) {
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
-  const [program, ...options] = TYPES[member.type];
   // An interactive shell has the PATH of the user, and stays when the agent quits.
-  const command = [shell, "-ic", `${[program, ...options].join(" ")} "$1"; exec "$0" -i`, shell, text];
-  const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", member.dir.replaceAll("#", "##"), ...command);
-  const set = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": proposal.lead, "@team_name": proposal.team, "@team_lead": member.lead ? "1" : "" };
-  await tmux(...Object.entries(set).flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
+  const command = [shell, "-ic", `${TYPES[type][conversation ? 1 : 0]}; exec "$0" -i`, shell, text, ...(conversation ? [conversation] : [])];
+  const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
+  const set = Object.entries({ ...options, "@agent_type": type }).filter(([, value]) => value);
+  await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
   return pane;
+}
+
+// Open members in the window of their team: a new one, so that the one of the leader stays as it
+// is, or beside a member. Calls "opened" for each.
+async function openMembers({ id, team, leader, beside }, members, text, opened) {
+  const session = await show(leader, "#{session_id}");
+  for (const member of members) {
+    const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
+    const options = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_id": id };
+    const pane = await openAgent(member, text(member), place, options);
+    beside ??= pane;
+    opened(member, pane);
+    const [width, count] = (await show(pane, "#{window_width} #{window_panes}")).split(" ").map(Number);
+    await tmux("select-layout", "-t", pane, width / count >= 80 ? "even-horizontal" : "tiled");
+  }
 }
 
 const numbered = (name, used) => {
@@ -143,23 +165,17 @@ async function open(id) {
   const { lead: leader, from } = proposal;
   const opened = [];
   try {
-    const session = await show(leader, "#{session_id}");
     const used = new Set(there.map(({ name }) => name));
     for (const member of members) used.add((member.name = numbered(member.name, used)));
-    // A team has a window of its own, so that the one of the leader stays as it is.
-    let beside = there[0]?.pane;
-    for (const member of members) {
-      const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
-      const pane = await openMember(member, proposal, briefing(member, proposal, team, [...there, ...members]), place);
-      beside ??= pane;
-      opened.push({ ...member, pane });
-      const [width, count] = (await show(pane, "#{window_width} #{window_panes}")).split(" ").map(Number);
-      await tmux("select-layout", "-t", pane, width / count >= 80 ? "even-horizontal" : "tiled");
-    }
+    const beside = there[0]?.pane;
+    const teamId = (beside && (await show(beside, "#{@team_id}"))) || randomUUID();
+    const text = (member) => briefing(member, proposal, team, [...there, ...members]);
+    await openMembers({ id: teamId, team, leader, beside }, members, text, (member, pane) => opened.push({ ...member, pane }));
   } catch (error) {
     await tell(leader, from, `用户批准了组队，但没有全部打开：${error.message}\n已打开：${opened.map(({ name }) => name).join("、") || "无"}。先告诉用户，不要自己重试。`);
     throw error;
   }
+  await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
   const list = opened.map(({ name, pane, type, role, dir, lead }) => `- ${name}${lead ? "（组长）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
@@ -170,6 +186,50 @@ async function open(id) {
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
       "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。",
   );
+}
+
+// Open a team from the archive again, with the conversations that still exist.
+async function restore(id, width, height) {
+  const archive = loadArchive();
+  const saved = archive.find((other) => other.id === id);
+  if (!saved?.members.length || !saved.leader) throw new Error("this team is not in the archive");
+  const live = await panes();
+  if (live.some(({ team_id }) => team_id === id)) throw new Error("this team is open already");
+  const taken = new Set(live.filter(({ agent_lead }) => agent_lead).map(({ team_name }) => team_name));
+  const team = numbered(saved.team, taken);
+  const again = (agent) => ({ ...agent, dir: statSync(agent.dir, { throwIfNoEntry: false })?.isDirectory() ? agent.dir : homedir(), conversation: conversationExists(agent.type, agent.conversation) ? agent.conversation : undefined });
+  const members = saved.members.map(again);
+  const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
+  const news = `电脑或 tmux 重启过，用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
+
+  // Several teams can have the same leader, who is there already after the first one.
+  let leader = live.find(({ leader_id }) => leader_id === saved.leader.id)?.pane;
+  if (leader) {
+    const name = (await show(leader, "#{@agent_name}")) || "领导";
+    await tell(leader, name, news);
+  } else {
+    const head = again(saved.leader);
+    const exists = await tmux("has-session", "-t", `=${head.session}`).then(() => true, () => false);
+    const size = width > 0 && height > 0 ? ["-x", width, "-y", height] : [];
+    const place = exists ? ["new-window", "-t", `=${head.session}:`] : ["new-session", "-s", head.session, ...size];
+    leader = await openAgent(head, news, place, { "@pane_name": head.name, "@agent_role": head.role, "@leader_id": head.id });
+  }
+  const text = (member) => {
+    if (!member.conversation) return briefing(member, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members);
+    const head = members.find(({ lead }) => lead);
+    return [
+      `电脑或 tmux 重启过，用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
+      member.lead ? "之前领导给你的任务和你派出去的活都已作废，等领导重新安排。" : `组长：${head?.name ?? "还没有"}。之前没做完的任务已经作废，等组长重新安排。`,
+      "现在不要继续之前的任务，也不要修改文件，只回复“已恢复”。",
+    ].join("\n");
+  };
+  await openMembers({ id, team, leader }, members, text, () => {});
+  await saveTeams(server);
+  console.log(leader);
+}
+
+async function forget(id) {
+  writeArchive(loadArchive().filter((team) => team.id !== id));
 }
 
 async function refuse(id) {
@@ -192,7 +252,7 @@ async function types() {
 }
 
 const [action, ...args] = process.argv.slice(2);
-const actions = { propose, open, refuse, role: changeRole, types };
+const actions = { propose, open, refuse, role: changeRole, types, restore, forget, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);
