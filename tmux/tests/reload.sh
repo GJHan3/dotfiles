@@ -51,4 +51,15 @@ for ((i = 0; i < 30; i++)); do [[ "$(screen capture-pane -p -t screen)" != *'has
 sed -i.bak -e '/no-such-command/d' -e 's/@added works/@added again/' "${TEST_DIR}/repo/.tmux.conf"
 wait_option @added again
 [[ "$(screen capture-pane -p -t screen)" != *'not ready'* ]] || fail "the status line shows the command"
+
+# A change before the first terminal connects is loaded, too.
+t kill-server
+screen kill-server
+sleep 1
+touch -t 202601010000 "${TEST_DIR}/repo/.tmux.conf"
+t -f "${HOME}/.tmux.conf" new-session -d -s one -x 180 -y 20 'exec cat'
+sleep 1.1 # the times have whole seconds
+echo 'set -g @added early' >>"${TEST_DIR}/repo/.tmux.conf"
+screen -f /dev/null new-session -d -s screen -x 180 -y 20 "unset TMUX; exec tmux -S '${TEST_DIR}/socket' attach -t one"
+wait_option @added early
 echo "tmux reload tests passed"

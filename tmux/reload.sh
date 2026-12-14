@@ -6,8 +6,10 @@ echo # the status line waits for a first line
 option() { tmux show-options -gqv "$1"; }
 
 now=$(date -r "$config" +%s 2>/dev/null) || { sleep 5; exit 0; } # follows the link
-if [[ -z "$(option @config_loaded)" ]]; then
-  tmux set-option -g @config_loaded "$now" # tmux has just read it
+# This only runs while a terminal is connected, so the file may have changed between the start
+# of tmux and the first run.
+if [[ -z "$(option @config_loaded)" ]] && ((now <= $(tmux display-message -p '#{start_time}'))); then
+  tmux set-option -g @config_loaded "$now"
 elif [[ "$now" != "$(option @config_loaded)" ]]; then
   # Wait until the file stays the same, because it may still be written.
   if [[ "$now" == "$(option @config_seen)" ]]; then
