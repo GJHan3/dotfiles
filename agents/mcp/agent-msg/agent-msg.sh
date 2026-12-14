@@ -95,23 +95,24 @@ agent_kind() {
 }
 
 # Print "<pane> <kind> <name>" for every agent in a session, or everywhere with "all".
-# Names are unique on the machine: the pane name the user chose, or the type, and a number
-# when another agent has it already. A pane remembers its name in @agent_name, so that it
+# Names are unique in a team (@team_name), and for agents without one in their tmux session:
+# the pane name the user chose, or the type, and a number when another agent there has it already. A pane remembers its name in @agent_name, so that it
 # does not change when another agent quits; @agent_base tells what it was made from.
 # Compare names only with LC_ALL=C: otherwise awk on macOS takes all Chinese names for equal.
 agents() {
   local pane kind name session base changed
   local tab=$'\t'
-  tmux list-panes -a -F "#{pane_id}${tab}#{session_id}${tab}${KIND_FORMAT}${tab}#{@agent_base}${tab}#{@agent_name}${tab}#{@pane_name}" |
+  tmux list-panes -a -F "#{pane_id}${tab}#{session_id}${tab}${KIND_FORMAT}${tab}#{@agent_base}${tab}#{@agent_name}${tab}#{@pane_name}${tab}#{@team_name}" |
     while IFS= read -r name; do
       kind=${name#*"$tab"*"$tab"}
       kind=$(agent_kind "${kind%%"$tab"*}")
       [[ -z "$kind" ]] || printf '%s\t%s\n' "$kind" "$name"
     done |
     LC_ALL=C awk -F '\t' '
-      function take(i, name) { names[i] = name; taken[name] = 1 }
+      function take(i, name) { names[i] = name; taken[scope[i], name] = 1 }
       { n++; kind[n] = $1; pane[n] = $2; session[n] = $3; old_base[n] = $5; old[n] = $6
-        chosen[n] = ($7 != ""); base[n] = chosen[n] ? $7 : $1 }
+        chosen[n] = ($7 != ""); base[n] = chosen[n] ? $7 : $1
+        scope[n] = $8 == "" ? "session " $3 : "team " $8 }
       END {
         for (i = 1; i <= n; i++) { # the oldest pane first
           for (k = i; k > 1 && substr(pane[order[k - 1]], 2) + 0 > substr(pane[i], 2) + 0; k--) order[k] = order[k - 1]
@@ -122,9 +123,9 @@ agents() {
           for (k = 1; k <= n; k++) {
             i = order[k]
             if (names[i] != "" || chosen[i] != (round <= 2)) continue
-            if (round % 2) { if (old_base[i] == base[i] && old[i] != "" && !(old[i] in taken)) take(i, old[i]); continue }
+            if (round % 2) { if (old_base[i] == base[i] && old[i] != "" && !((scope[i], old[i]) in taken)) take(i, old[i]); continue }
             name = base[i]
-            for (number = 2; name in taken; number++) name = base[i] "-" number
+            for (number = 2; (scope[i], name) in taken; number++) name = base[i] "-" number
             take(i, name)
           }
         for (i = 1; i <= n; i++)
@@ -192,17 +193,48 @@ find_agent() {
   echo "$matches"
 }
 
-resolve() {
-  local matches session
-  matches=$(find_agent "$SELF_SESSION" "$1")
-  if [[ -z "$matches" && "$1" == *:* ]]; then
+# A member of a team by its name, or without one the team lead.
+find_in_team() {
+  tmux list-panes -a -F $'#{pane_id}\t#{@team_lead}\t#{@team_name}' |
+    FOUND=$(agents all) TEAM=$1 NAME=${2:-} LC_ALL=C awk -F '\t' '
+      BEGIN {
+        count = split(ENVIRON["FOUND"], lines, "\n")
+        for (i = 1; i <= count; i++) {
+          pane = name = lines[i]
+          sub(/ .*/, "", pane); sub(/^[^ ]+ [^ ]+ /, "", name)
+          names[pane] = name
+        }
+        name = ENVIRON["NAME"]
+        if (name == "组长") name = ""
+      }
+      $3 == ENVIRON["TEAM"] && ($1 in names) && (name == "" ? $2 == 1 : names[$1] == name) { print $1 }'
+}
+
+# "session:name", "team:name", or the name of a team for its lead.
+find_elsewhere() {
+  local matches='' session
+  if [[ "$1" == *:* ]]; then
     session=$(session_id "${1%%:*}")
-    [[ -n "$session" ]] || die "no tmux session called '${1%%:*}'; run: agent-msg list --all"
-    matches=$(find_agent "$session" "${1#*:}")
+    [[ -z "$session" ]] || matches=$(find_agent "$session" "${1#*:}")
+    [[ -n "$matches" && "$matches" != *$'\n'* ]] || matches=$(find_in_team "${1%%:*}" "${1#*:}" | grep . || echo "$matches")
+  else
+    matches=$(find_in_team "$1")
   fi
+  echo "$matches"
+}
+
+resolve() {
+  local matches='' team=''
+  # Two teams in a session can have the same names, so the own team comes first.
+  [[ -z "$SELF" ]] || team=$(show "$SELF" '#{@team_name}')
+  [[ -z "$team" ]] || matches=$(find_in_team "$team" "$1")
+  [[ -n "$matches" ]] || matches=$(find_agent "$SELF_SESSION" "$1")
+  [[ -n "$matches" ]] || matches=$(find_elsewhere "$1")
+  [[ -n "$matches" || "$1" != *:* || -n "$(session_id "${1%%:*}")" || -n "$(find_in_team "${1%%:*}")" ]] ||
+    die "no tmux session or team called '${1%%:*}'; run: agent-msg list --all"
   [[ -n "$matches" ]] ||
-    die "no agent called '$1' here; run: agent-msg list. For another tmux session use session:target, see: agent-msg list --all. Do not pick another agent yourself: ask your user which one they mean"
-  [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes; use a pane ID: ${matches//$'\n'/ }"
+    die "no agent called '$1' here; run: agent-msg list. For another tmux session use session:target, and for a team its name or team:target, see: agent-msg list --all. Do not pick another agent yourself: ask your user which one they mean"
+  [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes; use team:target or a pane ID: ${matches//$'\n'/ }"
   echo "$matches"
 }
 
@@ -341,12 +373,9 @@ list_hosts() {
 
 # For a question from another machine: where the target is, as tab-separated values.
 address() {
-  local matches session
+  local matches
   matches=$(find_agent all "$1")
-  if [[ -z "$matches" && "$1" == *:* ]]; then
-    session=$(session_id "${1%%:*}")
-    [[ -z "$session" ]] || matches=$(find_agent "$session" "${1#*:}")
-  fi
+  [[ -n "$matches" ]] || matches=$(find_elsewhere "$1")
   [[ -n "$matches" ]] || die "no agent called '$1' there; run: agent-msg list --hosts. Do not pick another agent yourself: ask your user which one they mean"
   [[ "$matches" != *$'\n'* ]] || die "'$1' matches several panes there; use session:target or a pane ID: ${matches//$'\n'/ }"
   printf '%s\t%s\t%s\t%s\n' "$SERVER" "$matches" "$(label "$matches")" "$(name_of "$matches")"
@@ -429,10 +458,11 @@ ssh_panes() {
   done
 }
 
+# "session:name", or "team:name" for the members of a team.
 label() {
   local name
   name=$(name_of "$1")
-  echo "$(show "$1" '#{session_name}'):${name:-$1}"
+  echo "$(show "$1" '#{?#{@team_name},#{@team_name},#{session_name}}'):${name:-$1}"
 }
 
 # Show a line in the status bar of every client, whichever session it displays.
@@ -490,8 +520,9 @@ check_name() {
     to=$(tr '[:upper:]' '[:lower:]' <<<"$target")
     [[ "$lower" != "${to%%/*}/${to##*[:/]}" ]] || return 0
   else
-    # The session may be left out when the name is the only one on this machine.
-    for to in "$said" "$lower"; do
+    # The session may be left out when no other session has the same name.
+    # Users also say "the 测试 of 贪吃蛇" or "the team 贪吃蛇".
+    for to in "$said" "$lower" "$(sed -E 's/(团队)?[[:space:]]*(的|·|：|:)[[:space:]]*/:/; s/团队$//' <<<"$said")"; do
       [[ "$(resolve "$to" 2>/dev/null)" != "$target" && "$(find_agent all "$to")" != "$target" ]] || return 0
     done
     target="$(label "$target") ($target)"
@@ -690,6 +721,7 @@ case ${1:-} in
     scope=${SELF_SESSION:-all}
     [[ "${2:-}" != --all ]] || scope=all
     last='' last_window=''
+    teams=$(tmux list-panes -a -F '#{@agent_lead} #{@team_name}' | sort -u)
     agents "$scope" | while read -r pane kind name; do
       screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
@@ -703,6 +735,9 @@ case ${1:-} in
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
       role=$(show "$pane" '#{@agent_role}')
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
+      team=$(show "$pane" '#{?#{@team_name},#{@team_name}#{?#{@team_lead}, (lead),},}')
+      [[ -z "$team" ]] || printf '        team: %s\n' "$team"
+      grep "^$pane ." <<<"$teams" | while read -r _ team; do printf '        leader of: %s\n' "$team"; done
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
@@ -714,7 +749,7 @@ case ${1:-} in
   propose)
     # Checked here, because an agent must not open others on its own or through a member.
     [[ -n "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only an agent can propose a team"
-    [[ -z "$(show "$SELF" '#{@agent_lead}')" ]] || die "you are a member of a team, so only its lead can ask for more members"
+    [[ -z "$(show "$SELF" '#{@agent_lead}')" ]] || die "you are in a team, so only the leader that opened it can propose more agents; tell your team lead or leader what is missing"
     AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" propose "$SELF" "$(label "$SELF")" || exit 1
     window=$(show "$SELF" '#{window_id}')
     tmux list-panes -t "$window" -F '#{@agent_msg_sidebar}' | grep -qx 1 || toggle_sidebar "$window"

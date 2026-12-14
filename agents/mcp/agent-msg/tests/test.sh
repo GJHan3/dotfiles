@@ -65,7 +65,7 @@ expect "tell" "$(msg tell --from %0 claude 通知)" 'No reply is expected'
 wait_for %1 '[agent-msg 通知 #3]'
 expect "own pane" "$(msg send --from %1 %1 x)" 'your own pane'
 expect "other session by default" "$(msg send --from %1 %2 x)" 'no agent called'
-expect "unknown session" "$(msg send --from %1 tw:codex x)" 'no tmux session'
+expect "unknown session" "$(msg send --from %1 tw:codex x)" 'no tmux session or team'
 expect "cross session" "$(msg send --from %1 'two:审查 50% #S' hi)" 'Question #4 sent to two:审查 50% #S'
 wait_for %2 'claude（one:%1）→ 审查 50% #S（two:%2）'
 expect "send answers an open question" "$(msg send --from %2 one:claude ok)" 'Reply #5 sent'
@@ -78,28 +78,28 @@ for text in '✅' '⚠️' '👨‍👩‍👧' '中'; do
   expect "width of $text" "$(MODULE="${PROGRAM_DIR}/markdown.mjs" CHAR="$text" node --input-type=module -e 'const { widthOf } = await import(process.env.MODULE); console.log(widthOf([["text", process.env.CHAR]]))')" 2
 done
 
-# Names are unique on the machine: the second codex gets a number and keeps it, and a name
+# Names are unique in a session: the second codex gets a number and keeps it, and a name
 # that the user gives twice gets one, too.
-third="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
-fourth="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
+third="$(tmux new-window -d -t one: -P -F '#{pane_id}' "$(run_agent codex)")"
+fourth="$(tmux new-window -d -t one: -P -F '#{pane_id}' "$(run_agent codex)")"
 wait_for "$fourth" '›'
 names() { msg list --all --from %0 | awk '/^  %/ { printf "%s=%s ", $1, $4 }'; }
 expect "second name" "$(names)" "${third}=codex-2 "
 expect "third name" "$(names)" "${fourth}=codex-3 "
-expect "ask by unique name" "$(msg tell --from %2 codex-3 编号)" 'sent to two:codex-3'
+expect "ask by unique name" "$(msg tell --from %1 codex-3 编号)" 'sent to one:codex-3'
 tmux kill-pane -t "$third"
 expect "names stay" "$(names)" "${fourth}=codex-3"
 tmux set-option -p -t "$fourth" @pane_name claude
 expect "a chosen name comes first" "$(names)" "%1=claude-2 "
 expect "a chosen name" "$(names)" "${fourth}=claude "
 # Different Chinese names are different; awk on macOS sees them as equal in a UTF-8 locale.
-fifth="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
+fifth="$(tmux new-window -d -t one: -P -F '#{pane_id}' "$(run_agent codex)")"
 wait_for "$fifth" '›'
 tmux set-option -p -t "$fourth" @pane_name 前端 \; set-option -p -t "$fifth" @pane_name 后端
 expect "Chinese names" "$(names)" "${fourth}=前端 "
 expect "Chinese names" "$(names)" "${fifth}=后端 "
-expect "ask by Chinese name" "$(msg tell --from %2 后端 中文名)" "sent to two:后端 (${fifth})"
-expect "unknown Chinese name" "$(msg tell --from %2 前端机 x)" "no agent called '前端机'"
+expect "ask by Chinese name" "$(msg tell --from %1 后端 中文名)" "sent to one:后端 (${fifth})"
+expect "unknown Chinese name" "$(msg tell --from %1 前端机 x)" "no agent called '前端机'"
 tmux set-option -p -t "$fifth" @pane_name 前端
 expect "the same Chinese name twice" "$(names)" "${fifth}=前端-2 "
 tmux kill-pane -t "$fifth" \; set-option -p -t "$fourth" @pane_name claude
@@ -107,7 +107,6 @@ names >/dev/null
 tmux kill-pane -t "$fourth"
 expect "a number that is not needed stays" "$(names)" "%1=claude-2 "
 tmux set-option -pu -t %1 @agent_name
-
 # Agents are grouped by window, too.
 tmux rename-window -t one: 主窗口
 extra="$(tmux new-window -d -t two: -n 副窗口 -P -F '#{pane_id}' "$(run_agent agy)")"
@@ -444,6 +443,16 @@ expect "similar name on another machine" "$(said reviewer2 gpu/blog:reviewer)" "
 expect "another machine than the user said" "$(said reviewer gpu/blog:reviewer)" 'NOT SENT'
 expect "remote name without session" "$(said GPU/reviewer gpu/blog:reviewer)" 'sent to gpu/blog:reviewer'
 expect "name without session" "$(AGENT_MSG_USER_SAID='审查 50% #S' msg ask --from %1 'two:审查 50% #S' x)" 'sent to two:'
+# Another session can have the same name. Without a session, it means the one in your own.
+other="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent claude)")"
+wait_for "$other" '›'
+expect "same name in two sessions" "$(names)" "%1=claude "
+expect "same name in two sessions" "$(names)" "${other}=claude "
+expect "own session first" "$(msg tell --from %2 claude 同名)" "sent to two:claude (${other})"
+expect "the other session" "$(msg tell --from %2 one:claude 同名)" 'sent to one:claude (%1)'
+expect "name in two other places" "$(AGENT_MSG_USER_SAID=claude msg ask --from %0 two:claude x)" 'NOT SENT'
+tmux kill-pane -t "$other"
+
 mcp="$(printf '%s\n' '{"id":1,"method":"initialize"}' '{"id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{"from":"%0"}}}' \
   '{"id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"notice","to":"codex","user_said":"Codex","from":"%2","message":"x"}}}' \
   '{"id":5,"method":"tools/call","params":{"name":"send_message","arguments":{"type":"question","to":"one:%0","from":"%2","message":"x"}}}' \

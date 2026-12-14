@@ -172,7 +172,7 @@ async function runDaemon() {
   };
 
   const handle = (request, answer) => {
-    if (request.action === "status") return answer({ pid: process.pid, started, jobs: state.jobs, questions: state.questions, problems: Object.fromEntries([...problems].map(([host, { text }]) => [host, text])) });
+    if (request.action === "status") return answer({ pid: process.pid, started, jobs: state.jobs, questions: state.questions, proposals: state.proposals, problems: Object.fromEntries([...problems].map(([host, { text }]) => [host, text])) });
     if (request.action === "stop") {
       answer({ status: "stopped", queued: state.jobs.length });
       return setTimeout(stop, 50);
@@ -191,8 +191,8 @@ async function runDaemon() {
     if (request.action === "collect") return answer(remote.takeAnswers(request));
     // A proposal for a team waits for the user, see team.mjs. Each agent has at most one.
     if (request.action === "propose") {
-      const { tmux, lead, from, dir, goal, members } = request;
-      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, members };
+      const { tmux, lead, from, dir, goal, team, there, members } = request;
+      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members };
       state.proposals = [...state.proposals.filter((other) => other.tmux !== tmux || other.lead !== lead), proposal];
       useServer(tmux);
       save();

@@ -6,7 +6,7 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve as resolvePath } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, preview, widthOf, wrap } from "./markdown.mjs";
 
@@ -89,6 +89,9 @@ function parseAgents(list) {
     const [, name, host] = match?.[4].match(/^(.*?)(?:  \(on (\S+) through ssh\))?$/) ?? [];
     const role = text.match(/^ {8}role: (.*)$/);
     if (role && found.length) found.at(-1).role = clean(role[1]);
+    const team = text.match(/^ {8}team: (.*?)( \(lead\))?$/);
+    if (team && found.length) Object.assign(found.at(-1), { team: clean(team[1]), lead: Boolean(team[2]) });
+    if (text.startsWith("        leader of: ") && found.length) found.at(-1).leader = true;
     if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
   }
   return found;
@@ -197,7 +200,7 @@ function buildMachines(height, width) {
 const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(homedir(), ".config/tmux/rename-inline.sh")].find(existsSync);
 const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
 let installed = Object.keys(typeLabels); // what the user's shell can start
-const drafts = new Map(); // proposal id -> the members as the user changed them, until the decision
+const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
 let teamStatus = ""; // what happens after the decision, or why it failed
 
 // Let the user edit a text in a box on a row of this pane; null when nothing changed.
@@ -221,14 +224,14 @@ const withInput = (args, input) =>
   });
 
 async function changeRole({ pane, role }, row) {
-  const changed = await edit(role, row);
+  const changed = await edit(role ?? "", row);
   if (changed) await withInput(["team", "role", pane], changed);
 }
 
-async function settle(id, action, members = []) {
+async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify(members.map(({ name, type, role, dir }) => ({ name, type, role, dir }))));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead }) => ({ name, type, role, dir, lead })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -260,45 +263,55 @@ async function changeText(member, field, row) {
   draw();
 }
 
-function memberCard(member, project, width) {
-  const { name, type, role, on, dir } = member;
+// makeLead: undefined when the team has its lead already
+function memberCard(member, project, width, makeLead) {
+  const { name, type, role, on, dir, lead } = member;
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
   const rows = [
-    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
-    ...wrap(role || "（点这里填写职责）", width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
+    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
+    ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: (row) => changeDirectory(member, project, row) })),
     {},
-    { parts: [["offButton", " 改名字 "]], right: [["offButton", " 改职责 "]], act: change("name"), rightAct: change("role") },
+    { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
   ];
   return frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
 }
 
 function buildTeam(proposal, height, width) {
-  if (!drafts.has(proposal.id)) drafts.set(proposal.id, proposal.members.map((member) => ({ dir: proposal.dir, ...member, on: true })));
-  const members = drafts.get(proposal.id);
+  const { there = [], dir } = proposal; // there: names of those who are in the team already
+  if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true })) });
+  const draft = drafts.get(proposal.id);
+  const { team, members } = draft;
   const chosen = members.filter(({ on }) => on);
+  const needsLead = members.some(({ lead }) => lead) || !there.length;
+  const makeLead = (member) => needsLead && (() => members.forEach((other) => (other.lead = other === member)));
   const busy = teamStatus.startsWith("正在");
-  const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading("组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
+  const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(there.length ? "团队加人申请" : "组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
   const body = [
-    { parts: [["dim", "  负责人 "], ["bold", withoutSession(clean(proposal.from))]] },
-    ...wrap(`目录 ${clean(home(proposal.dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
+    there.length
+      ? { parts: [["text", "  团队 "], ["bold", team]] }
+      : { parts: [["text", "  团队 "], ["bold", team]], right: [["offButton", " 改团队名 "], ["text", " "]], act: (row) => changeText(draft, "team", row), rightAct: (row) => changeText(draft, "team", row) },
+    ...(there.length ? wrap(`已有 ${there.map(clean).join("、")}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })) : []),
+    { parts: [["dim", "  领导 "], ["text", withoutSession(clean(proposal.from))]] },
+    ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
-    ...members.flatMap((member) => memberCard(member, proposal.dir, width)),
-    ...(members.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir: proposal.dir, on: true }) }] : []),
+    ...members.flatMap((member) => memberCard(member, dir, width, makeLead(member) || undefined)),
+    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : "";
-  const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && ((row) => changeDirectory(noDirectory, proposal.dir, row));
+  const noLead = needsLead && chosen.length && !chosen.some(({ lead }) => lead);
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : noLead ? "还没有组长，点成员的“☆ 设为组长”" : "";
+  const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && ((row) => changeDirectory(noDirectory, dir, row));
   const status = teamStatus || missing || "点卡片选择或取消，每个成员都会消耗额度";
   const bottom = [
     ...wrap(status, width - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
     busy
       ? {}
-      : { parts: [["offButton", "   拒绝   "]], act: () => settle(proposal.id, "refuse"), right: chosen.length && !missing ? [["onButton", `   打开 ${chosen.length} 个   `]] : [["offButton", "   打开   "]], rightAct: () => chosen.length && !missing && settle(proposal.id, "open", chosen) },
+      : { parts: [["offButton", "   拒绝   "]], act: () => settle(proposal.id, "refuse"), right: chosen.length && !missing ? [["onButton", `   打开 ${chosen.length} 个   `]] : [["offButton", "   打开   "]], rightAct: () => chosen.length && !missing && settle(proposal.id, "open", draft) },
   ];
   const room = Math.max(height - top.length - bottom.length - 1, 1);
   const last = Math.max(body.length - room, 0);
@@ -401,19 +414,19 @@ function build(height, width) {
       out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
-          const { pane, state, kind, name, host, role } = agent;
+          const { pane, state, kind, name, host, role, lead, leader } = agent;
           const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
-          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
-          if (role) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role]] });
+          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", lead ? " ★ 组长" : leader ? " ♛ 领导" : ""], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+          if (role || (leader && local)) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role || "✎ 写职责，例如听谁安排"]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];
       windows.forEach((window, index) => {
-        const inside = members.filter((agent) => agent.window === window);
+        const inside = members.filter((agent) => agent.window === window).sort((a, b) => Boolean(b.lead) - Boolean(a.lead)); // the team lead first
         if (window === undefined) return rows(inside, indent);
         const last = index === windows.length - 1;
         const here = current && window.startsWith(`${ownWindow}:`);
-        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]] });
+        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", inside.every(({ team }) => team && team === inside[0].team) ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]] });
         rows(inside, `${indent}${last ? "  " : "│ "}`);
       });
     }
@@ -423,9 +436,9 @@ function build(height, width) {
     { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
   ];
 
-  for (const { id, from, goal, members } of proposals()) {
+  for (const { id, from, goal, team, there, members } of proposals()) {
     const rows = [
-      { parts: [["wait", "组队申请 "], ["bold", withoutSession(clean(from))]], right: [["wait", ` ${members.length} 人`]] },
+      { parts: [["wait", there?.length ? "团队加人 " : "组队申请 "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length} 人`]] },
       ...wrap(clean(goal), width - 6).slice(0, 2).map((text) => ({ parts: [["text", text]] })),
       { right: [["onButton", " 查看并决定 "]] },
     ];
