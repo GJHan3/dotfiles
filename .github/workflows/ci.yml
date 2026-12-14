@@ -46,9 +46,11 @@ jobs:
           tmux -f /dev/null new-session -d
           tmux source-file tmux/.tmux.conf
           tmux kill-server
-      - name: Rename box
+      - name: Rename box and reload
         if: runner.os == 'macOS'
-        run: ./tmux/tests/rename-inline.sh
+        run: |
+          ./tmux/tests/rename-inline.sh
+          ./tmux/tests/reload.sh
       - name: Agent messaging
         if: runner.os == 'macOS'
         run: |
@@ -80,9 +82,11 @@ jobs:
           "$tmux" -f /dev/null new-session -d
           "$tmux" source-file tmux/.tmux.conf
           "$tmux" kill-server
-      - name: Rename box
+      - name: Rename box and reload
         run: |
-          PATH="$HOME/.local/bin:$PATH" ./tmux/tests/rename-inline.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          ./tmux/tests/rename-inline.sh
+          ./tmux/tests/reload.sh
       - name: Agent messaging
         run: |
           export PATH="$HOME/.local/bin:$PATH"

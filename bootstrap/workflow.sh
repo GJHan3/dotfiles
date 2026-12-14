@@ -166,7 +166,7 @@ warn_outdated_tmux_server() {
   installed=${installed#tmux }
   [[ -n "$running" && "$running" != "$installed" ]] || return 0
   print_status_header NEXT "Restart tmux to use ${installed}"
-  printf '  The running tmux server is still %s. Restarting it closes all tmux sessions, so save your work first.\n' "$running"
+  printf '  The running tmux server is still %s. Until you restart it, it goes on working as before.\n  Restarting closes all tmux sessions, so save your work first; agent teams can be opened again in the agent-msg sidebar.\n' "$running"
   print_command_hint "Run:" "tmux kill-server"
   printf '  Then open a new terminal or SSH login before starting tmux, because an old shell may still find the old version.\n'
 }

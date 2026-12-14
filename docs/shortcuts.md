@@ -235,6 +235,7 @@ X11 辅助脚本从当前加载的 dotfiles 仓库目录定位，因此仓库无
 
 当前仓库里的 [tmux/.tmux.conf](../tmux/.tmux.conf) 当前配置了：
 
+- 更新 dotfiles 后不用重启 tmux：配置文件变了，正在运行的 tmux 会在十几秒内自动加载，并在底部提示 `tmux config reloaded`（由 `tmux/reload.sh` 实现）；已经打开的 shell 要运行 `exec zsh` 才会用上新的 zsh 配置。只有 tmux 程序本身换了版本，才需要 `tmux kill-server` 后重新打开，`bootstrap.sh` 会在需要时提示
 - 前缀键是反引号 `` ` ``，按两次 `` ` `` 可发送原始前缀
 - `set -g mouse on`: 开启鼠标支持
 - `default-terminal` 使用 `tmux-256color`，减少现代终端能力声明和 `screen-256color` 之间的偏差
