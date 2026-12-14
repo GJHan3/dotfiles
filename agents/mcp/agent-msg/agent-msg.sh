@@ -97,6 +97,7 @@ agent_kind() {
 # Names are unique on the machine: the pane name the user chose, or the type, and a number
 # when another agent has it already. A pane remembers its name in @agent_name, so that it
 # does not change when another agent quits; @agent_base tells what it was made from.
+# Compare names only with LC_ALL=C: otherwise awk on macOS takes all Chinese names for equal.
 agents() {
   local pane kind name session base changed
   local tab=$'\t'
@@ -106,7 +107,7 @@ agents() {
       kind=$(agent_kind "${kind%%"$tab"*}")
       [[ -z "$kind" ]] || printf '%s\t%s\n' "$kind" "$name"
     done |
-    awk -F '\t' '
+    LC_ALL=C awk -F '\t' '
       function take(i, name) { names[i] = name; taken[name] = 1 }
       { n++; kind[n] = $1; pane[n] = $2; session[n] = $3; old_base[n] = $5; old[n] = $6
         chosen[n] = ($7 != ""); base[n] = chosen[n] ? $7 : $1 }
@@ -137,7 +138,7 @@ agents() {
 # Session ID for an exact session name; tmux itself would also accept a prefix.
 session_id() {
   tmux list-sessions -F '#{session_id} #{session_name}' |
-    awk -v n="$1" '{ id = $1; sub(/^[^ ]+ /, ""); if ($0 == n) print id }'
+    LC_ALL=C awk -v n="$1" '{ id = $1; sub(/^[^ ]+ /, ""); if ($0 == n) print id }'
 }
 
 # Read what a pane shows with one call to tmux: SESSION, the cursor, and the lines in
@@ -185,8 +186,8 @@ screen_state() {
 find_agent() {
   local found matches
   found=$(agents "$1")
-  matches=$(awk -v t="$2" '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } $1 == t || name == t { print $1 }' <<<"$found")
-  [[ -n "$matches" ]] || matches=$(awk -v t="$2" '$2 == t { print $1 }' <<<"$found")
+  matches=$(LC_ALL=C awk -v t="$2" '{ name = $0; sub(/^[^ ]+ [^ ]+ /, "", name) } $1 == t || name == t { print $1 }' <<<"$found")
+  [[ -n "$matches" ]] || matches=$(LC_ALL=C awk -v t="$2" '$2 == t { print $1 }' <<<"$found")
   echo "$matches"
 }
 

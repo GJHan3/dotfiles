@@ -91,6 +91,18 @@ expect "names stay" "$(names)" "${fourth}=codex-3"
 tmux set-option -p -t "$fourth" @pane_name claude
 expect "a chosen name comes first" "$(names)" "%1=claude-2 "
 expect "a chosen name" "$(names)" "${fourth}=claude "
+# Different Chinese names are different; awk on macOS sees them as equal in a UTF-8 locale.
+fifth="$(tmux split-window -d -t two: -P -F '#{pane_id}' "$(run_agent codex)")"
+wait_for "$fifth" '›'
+tmux set-option -p -t "$fourth" @pane_name 前端 \; set-option -p -t "$fifth" @pane_name 后端
+expect "Chinese names" "$(names)" "${fourth}=前端 "
+expect "Chinese names" "$(names)" "${fifth}=后端 "
+expect "ask by Chinese name" "$(msg tell --from %2 后端 中文名)" "sent to two:后端 (${fifth})"
+expect "unknown Chinese name" "$(msg tell --from %2 前端机 x)" "no agent called '前端机'"
+tmux set-option -p -t "$fifth" @pane_name 前端
+expect "the same Chinese name twice" "$(names)" "${fifth}=前端-2 "
+tmux kill-pane -t "$fifth" \; set-option -p -t "$fourth" @pane_name claude
+names >/dev/null
 tmux kill-pane -t "$fourth"
 expect "a number that is not needed stays" "$(names)" "%1=claude-2 "
 tmux set-option -pu -t %1 @agent_name
