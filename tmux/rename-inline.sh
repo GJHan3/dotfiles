@@ -4,6 +4,68 @@
 # "new-session" asks for a name, then creates that session or switches to it.
 # Enter saves, Esc cancels. An empty name resets a window or pane and keeps a session.
 
+# Without a UTF-8 locale, tmux and zsh would not read Chinese names as characters.
+case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+  *[Uu][Tt][Ff]*8*) ;;
+  *) [[ $OSTYPE == darwin* ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8 ;;
+esac
+
+# Edit $name in one line; fails when cancelled. zle is not used, because in a terminal with
+# one line it counts Chinese characters as one column and then mixes them up.
+edit_name() {
+  local prompt=$1 left=$name right='' key seq columns shown rest saved
+  saved=$(stty -g) || return 1
+  stty -echo -icanon -isig -ixon min 1 time 0
+  {
+    while true; do
+      columns=${"$(stty size)"#* } # the popup gets its size only after this has started
+      # Scroll sideways so that the cursor stays visible. (m) counts columns.
+      shown=$prompt$left
+      if (( ${(m)#shown} >= columns )); then
+        while (( ${(m)#shown} >= columns - 1 )); do shown=${shown#?}; done
+        shown="<$shown"
+      fi
+      rest=$right
+      while (( ${(m)#shown} + ${(m)#rest} >= columns )); do rest=${rest%?}; done
+      print -rn -- $'\r\e[K'"$shown$rest"$'\r'
+      (( ${(m)#shown} == 0 )) || print -n -- "\e[${(m)#shown}C"
+
+      read -rk 1 key || return 1
+      if [[ $key == $'\e' ]]; then
+        read -rk 1 -t 0.05 seq || return 1 # Esc alone
+        [[ $seq == [\[O] ]] || continue
+        while read -rk 1 -t 0.05 key; do
+          seq+=$key
+          [[ $key != [A-Za-z~] ]] || break
+        done
+        case $seq in
+          ?D) key=$'\x02' ;;
+          ?C) key=$'\x06' ;;
+          ?H | '[1~' | '[7~') key=$'\x01' ;;
+          ?F | '[4~' | '[8~') key=$'\x05' ;;
+          '[3~') key=$'\x04' ;;
+          *) continue ;;
+        esac
+      fi
+      case $key in
+        $'\r' | $'\n') name=$left$right; return 0 ;;
+        $'\x03' | $'\x07') return 1 ;;                                           # Ctrl-C, Ctrl-G
+        $'\x7f' | $'\b') left=${left%?} ;;
+        $'\x04') right=${right#?} ;;                                             # Ctrl-D, Delete
+        $'\x02') [[ -z $left ]] || { right=${left[-1]}$right; left=${left%?}; } ;; # Ctrl-B, Left
+        $'\x06') [[ -z $right ]] || { left+=${right[1]}; right=${right#?}; } ;;    # Ctrl-F, Right
+        $'\x01') right=$left$right left='' ;;                                    # Ctrl-A, Home
+        $'\x05') left=$left$right right='' ;;                                    # Ctrl-E, End
+        $'\x15') left='' right='' ;;                                             # Ctrl-U
+        $'\x0b') right='' ;;                                                     # Ctrl-K
+        $'\x17') left=${left%${left##*[! ]}}; left=${left%${left##* }} ;;        # Ctrl-W
+        [[:cntrl:]]) ;;
+        *) left+=$key ;;
+      esac
+    done
+  } always { stty "$saved" }
+}
+
 kind=$1
 case $kind in
   session) info=$(tmux display-message -p '#{session_id} #{session_name}') ;;
@@ -15,14 +77,8 @@ esac
 target=${info%% *}
 name=${info#* }
 
-# Scroll sideways instead of wrapping: the popup has a single line.
-setopt single_line_zle
-KEYTIMEOUT=5
-bindkey -e
-bindkey '\e' send-break
-bindkey '^U' kill-whole-line
 old_name=$name
-vared -p "${prompt:-}" name 2>/dev/null || exit 0
+edit_name "${prompt:-}" || exit 0
 # Unchanged: do not turn an automatic name into a fixed one.
 [[ $name != "$old_name" ]] || exit 0
 
