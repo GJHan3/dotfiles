@@ -54,7 +54,7 @@ wait_option @added again
 
 # A change before the first terminal connects is loaded, too.
 t kill-server
-screen kill-server
+screen kill-server 2>/dev/null || true # it ends with its only program
 sleep 1
 touch -t 202601010000 "${TEST_DIR}/repo/.tmux.conf"
 t -f "${HOME}/.tmux.conf" new-session -d -s one -x 180 -y 20 'exec cat'
