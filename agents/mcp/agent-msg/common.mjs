@@ -84,7 +84,7 @@ export async function requestOrStart(body) {
 }
 
 // What the receiving agent reads. The first line says whether an answer is expected.
-export function compose({ id, type, replyTo, route, body, machine }) {
+export function compose({ id, type, replyTo, route, body, machine, system }) {
   const title = { question: `提问 #${id}`, reply: `回复 #${id}，回答 #${replyTo}`, notice: `通知 #${id}` }[type];
   const lines = [`[agent-msg ${title}] ${route}　${type === "question" ? "需要回复" : "不用回复"}`, body, ""];
   if (type === "question")
@@ -93,6 +93,7 @@ export function compose({ id, type, replyTo, route, body, machine }) {
       `完成后用 agent-msg 的 send_message 工具回复：type=reply，reply_to=${id}。没有这个工具就运行：agent-msg reply ${id} "内容"`,
       "不能回复时，请在这里告诉你的用户原因。",
     );
+  else if (system) lines.push("这是用户在 AI中心里的操作，由程序转达。");
   else lines.push(`发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户。`);
   return lines.join("\n");
 }

@@ -2,11 +2,11 @@
 // Narrow tmux pane that shows what agent-msg is doing: which agents can take a message,
 // questions without an answer, queued messages, and the latest history. It only reads the
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
-// the other machines, which is the only thing it changes.
+// the other machines, and decide about a team that an agent proposes (see team.mjs).
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, preview, widthOf, wrap } from "./markdown.mjs";
 
@@ -66,6 +66,7 @@ let rows = []; // what is on each screen row: the arguments of line(), and what 
 let machines = []; // SSH names: { name, on }
 let machinesTime = 0;
 let remote = {}; // what the daemon knows about the allowed ones
+let deciding; // id of the proposal for a team that is shown instead
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
 let opened; // the message that is shown in full
@@ -86,6 +87,8 @@ function parseAgents(list) {
     if (text.startsWith(" Window ")) window = clean(text.slice(8)).replace(": ", ":");
     const match = text.match(/^ {2}(%\d+) +(\S+) +(\S+) +(.*)$/);
     const [, name, host] = match?.[4].match(/^(.*?)(?:  \(on (\S+) through ssh\))?$/) ?? [];
+    const role = text.match(/^ {8}role: (.*)$/);
+    if (role && found.length) found.at(-1).role = clean(role[1]);
     if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
   }
   return found;
@@ -189,6 +192,123 @@ function buildMachines(height, width) {
   return [...top, ...cards.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
+// --- a proposed team ---
+
+const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(homedir(), ".config/tmux/rename-inline.sh")].find(existsSync);
+const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
+let installed = Object.keys(typeLabels); // what the user's shell can start
+const drafts = new Map(); // proposal id -> the members as the user changed them, until the decision
+let teamStatus = ""; // what happens after the decision, or why it failed
+
+// Let the user edit a text in a box on a row of this pane; null when nothing changed.
+async function edit(text, row) {
+  if (!editor) return null;
+  const top = Number(await run("tmux", ["display-message", "-p", "-t", own, "#{pane_top}"]));
+  const client = (await run("tmux", ["display-message", "-p", "-t", own, "#{client_name}"])).trim();
+  await run("tmux", ["set-option", "-p", "-t", own, "--", "@edit_text", text]);
+  const done = new Promise((resolve) => execFile("tmux", ["wait-for", `edit-${own}`], resolve));
+  execFile(editor, ["open", "text", client, own, "0", String(top + row)], (error) => error && execFile("tmux", ["wait-for", "-S", `edit-${own}`]));
+  await done;
+  const changed = clean(await run("tmux", ["display-message", "-p", "-t", own, "#{@edit_text}"]));
+  return changed && changed !== text ? changed : null;
+}
+
+const withInput = (args, input) =>
+  new Promise((resolve) => {
+    const child = execFile(script, args, { timeout: 60000 }, (error, stdout, stderr) => resolve(error ? clean(stderr).replace(/^agent-msg: /, "") || "失败" : ""));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+
+async function changeRole({ pane, role }, row) {
+  const changed = await edit(role, row);
+  if (changed) await withInput(["team", "role", pane], changed);
+}
+
+async function settle(id, action, members = []) {
+  teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
+  draw();
+  const problem = await withInput(["team", action, String(id)], JSON.stringify(members.map(({ name, type, role, dir }) => ({ name, type, role, dir }))));
+  teamStatus = problem;
+  if (!problem) deciding = undefined;
+  draw();
+}
+
+function showTeam(id) {
+  deciding = id;
+  scrolled = 0;
+  teamStatus = "";
+  run(script, ["team", "types"]).then((list) => {
+    const found = clean(list).split(" ").filter((type) => type in typeLabels);
+    if (found.length) installed = found;
+    draw();
+  });
+}
+
+const home = (dir) => dir.replace(new RegExp(`^${RegExp.escape?.(homedir()) ?? homedir().replace(/[^\w/]/g, "\\$&")}(?=/|$)`), "~");
+const isDirectory = (dir) => Boolean(statSync(dir, { throwIfNoEntry: false })?.isDirectory());
+
+// Ask for the directory or the role of a member.
+async function changeDirectory(member, project, row) {
+  const text = await edit(home(member.dir), row);
+  if (text) member.dir = resolvePath(project, text.replace(/^~(?=\/|$)/, homedir()));
+  draw();
+}
+async function changeText(member, field, row) {
+  const text = await edit(member[field], row);
+  if (text) member[field] = text;
+  draw();
+}
+
+function memberCard(member, project, width) {
+  const { name, type, role, on, dir } = member;
+  const change = (field) => (row) => changeText(member, field, row);
+  const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
+  const rows = [
+    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
+    ...wrap(role || "（点这里填写职责）", width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
+    ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: (row) => changeDirectory(member, project, row) })),
+    {},
+    { parts: [["offButton", " 改名字 "]], right: [["offButton", " 改职责 "]], act: change("name"), rightAct: change("role") },
+  ];
+  return frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
+}
+
+function buildTeam(proposal, height, width) {
+  if (!drafts.has(proposal.id)) drafts.set(proposal.id, proposal.members.map((member) => ({ dir: proposal.dir, ...member, on: true })));
+  const members = drafts.get(proposal.id);
+  const chosen = members.filter(({ on }) => on);
+  const busy = teamStatus.startsWith("正在");
+  const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading("组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
+  const body = [
+    { parts: [["dim", "  负责人 "], ["bold", withoutSession(clean(proposal.from))]] },
+    ...wrap(`目录 ${clean(home(proposal.dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
+    ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
+    {},
+    ...members.flatMap((member) => memberCard(member, proposal.dir, width)),
+    ...(members.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir: proposal.dir, on: true }) }] : []),
+  ];
+  // What has to be corrected first; a click on the hint does that.
+  const noRole = chosen.find(({ role }) => !role);
+  const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : "";
+  const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && ((row) => changeDirectory(noDirectory, proposal.dir, row));
+  const status = teamStatus || missing || "点卡片选择或取消，每个成员都会消耗额度";
+  const bottom = [
+    ...wrap(status, width - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
+    busy
+      ? {}
+      : { parts: [["offButton", "   拒绝   "]], act: () => settle(proposal.id, "refuse"), right: chosen.length && !missing ? [["onButton", `   打开 ${chosen.length} 个   `]] : [["offButton", "   打开   "]], rightAct: () => chosen.length && !missing && settle(proposal.id, "open", chosen) },
+  ];
+  const room = Math.max(height - top.length - bottom.length - 1, 1);
+  const last = Math.max(body.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  return [...top, ...body.slice(scrolled, scrolled + room), {}, ...bottom].slice(0, height);
+}
+const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server);
+
 // The last entry of each message, which has its final status, oldest first. Scrolling draws
 // often, so the file is read again only after a change.
 let history = new Map();
@@ -280,10 +400,12 @@ function build(height, width) {
       const door = doors?.get(group);
       out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
       const rows = (agents, indent) =>
-        agents.forEach(({ pane, state, kind, name, host }, index) => {
+        agents.forEach((agent, index) => {
+          const { pane, state, kind, name, host, role } = agent;
           const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
           out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+          if (role) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];
       windows.forEach((window, index) => {
@@ -301,6 +423,14 @@ function build(height, width) {
     { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
   ];
 
+  for (const { id, from, goal, members } of proposals()) {
+    const rows = [
+      { parts: [["wait", "组队申请 "], ["bold", withoutSession(clean(from))]], right: [["wait", ` ${members.length} 人`]] },
+      ...wrap(clean(goal), width - 6).slice(0, 2).map((text) => ({ parts: [["text", text]] })),
+      { right: [["onButton", " 查看并决定 "]] },
+    ];
+    out.push(...frame(rows, "wait", "card", () => showTeam(id)));
+  }
   section("Agent", agents.length);
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
   tree(agents, " ");
@@ -368,7 +498,9 @@ function draw() {
   loadHistory();
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
-  rows = (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
+  const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
+  if (!proposal) deciding = undefined;
+  rows = proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
@@ -446,14 +578,17 @@ process.stdin.on("data", (data) => {
   const click = release && release[2] === pressed && release;
   if (release) pressed = 0;
   const row = (click && rows[click[2] - 1]) || {};
-  if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) return row.rightAct();
+  if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) {
+    row.rightAct(click[2] - 1);
+    return draw();
+  }
   if (opened !== undefined && (click || data === "\x1b")) {
     opened = undefined;
     return draw();
   }
   const { pane, act } = row;
   if (act) {
-    act();
+    act(click[2] - 1);
     draw();
   }
   if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);

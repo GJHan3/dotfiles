@@ -35,6 +35,7 @@ Usage:
   agent-msg sidebar                  Open or close a pane that shows all of this
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
+  agent-msg propose                  Ask the user to open a team; reads JSON: goal, members (for agents)
 
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
@@ -275,7 +276,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -700,6 +701,8 @@ case ${1:-} in
       host=$(ssh_host "$pane")
       [[ -z "$host" ]] || note="  (on $host through ssh)"
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
+      role=$(show "$pane" '#{@agent_role}')
+      [[ -z "$role" ]] || printf '        role: %s\n' "$role"
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
@@ -708,6 +711,26 @@ case ${1:-} in
   reply) shift; send reply "$@" ;;
   tell) shift; send notice "$@" ;;
   send) shift; send auto "$@" ;;
+  propose)
+    # Checked here, because an agent must not open others on its own or through a member.
+    [[ -n "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only an agent can propose a team"
+    [[ -z "$(show "$SELF" '#{@agent_lead}')" ]] || die "you are a member of a team, so only its lead can ask for more members"
+    AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" propose "$SELF" "$(label "$SELF")" || exit 1
+    window=$(show "$SELF" '#{window_id}')
+    tmux list-panes -t "$window" -F '#{@agent_msg_sidebar}' | grep -qx 1 || toggle_sidebar "$window"
+    notice "$(label "$SELF") proposes a team: decide in the sidebar"
+    ;;
+  team)
+    # What the user clicks in the sidebar. Agents cannot approve a team or change a role.
+    [[ "$(show "$SELF" '#{@agent_msg_sidebar}')" == 1 ]] || die "only the user can do this, in the sidebar"
+    shift
+    case ${1:-} in
+      open | refuse | types) ;;
+      role) set -- role "${2:-}" "$(label "${2:-}")" ;;
+      *) die "unknown action" ;;
+    esac
+    AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/team.mjs" "$@"
+    ;;
   reset)
     [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may reset the limits"
     tmux show-options -g | awk '/^@agent_msg_/ { print $1 }' | while read -r key; do tmux set-option -gu "$key"; done

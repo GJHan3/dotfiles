@@ -2,6 +2,8 @@
 # Edit a tmux session, window, or pane name in a one-line box drawn over its label.
 # Usage: rename-inline.sh open session|window|pane|new-session <client> <pane ID> <column>
 # "new-session" asks for a name, then creates that session or switches to it.
+# "text" edits the option @edit_text of the pane for another program, on the row given last, and
+# signals "tmux wait-for" with the channel edit-<pane ID> when it is done.
 # Enter or a click outside the box saves, Esc cancels. An empty name resets a window or pane
 # and keeps a session.
 
@@ -27,6 +29,7 @@ resize_box() {
 edit_name() {
   local prompt=$1 left=$name right='' key seq columns shown rest saved all
   local most=${2:-0} on_label=${3:-} # most: 0 for a box that keeps its size
+  [[ $kind != text ]] || most=0
   saved=$(stty -g) || return 1
   trap 'name=$left$right; save; [[ -z $on_label ]] || tmux set-option -pu -t "$pane" @rename_space; exit 0' HUP # a click outside closed the box
   stty -echo -icanon -isig -ixon min 1 time 0
@@ -104,6 +107,7 @@ read_name() {
     window) info=$(tmux display-message -p -t "$pane" '#{window_id} #{window_name}') ;;
     pane)   info=$(tmux display-message -p -t "$pane" '#{pane_id} #{E:@pane_label}') ;; # as on the label
     new-session) info="$client " prompt='new session: ' ;;
+    text) info=$(tmux display-message -p -t "$pane" '#{pane_id} #{@edit_text}') ;;
     *) exit 2 ;;
   esac
   target=${info%% *}
@@ -114,6 +118,13 @@ if [[ $1 == open ]]; then
   kind=$2 client=$3 pane=$4 column=$5 width=30 # keep this much room for longer names
   [[ $pane == %<-> && $column == <-> ]] || exit 2
   size=($(tmux display-message -p -t "$pane" '#{window_width} #{window_height} #{pane_top} #{client_height}')) || exit 1
+  if [[ $kind == text ]]; then
+    read_name
+    width=$(( ${(m)#name} + 20 ))
+    (( width >= 60 )) || width=60
+    (( width <= size[1] )) || width=$size[1]
+    column=$(( size[1] - width ))
+  fi
   (( column <= size[1] - width )) || column=$(( size[1] > width ? size[1] - width : 0 ))
   box=("$0" "$kind" "$client" "$pane")
   style='fg=#1b1d2b,bg=#ffd866,bold' # unlike any label, so that it stands out
@@ -125,19 +136,21 @@ if [[ $1 == open ]]; then
     [[ $kind != pane || ${6:-} == status ]] || { row=$(( size[3] - 1 )); (( column < 3 )) || (( column -= 3 )); on_label=1; }
     read_name
     most=$(( size[1] - column ))
-    width=$(box_width "$prompt$name")
+    [[ $kind == text ]] && row=$6 || width=$(box_width "$prompt$name")
     (( width <= most )) || width=$most
     label=$(tmux display-message -p -t "$pane" '#{pane_index} #{E:@pane_label}')
     tmux new-pane -A -O -K -C -B none -s "$style" -x "$width" -y 1 -X "$column" -Y "$(( row > 0 ? row : 0 ))" \
       -t "$pane" "${box[@]}" "$most" "${on_label:-}" \; set-option -p @rename_box "$label"
   else
     [[ $kind == pane && ${6:-} != status ]] && row=$size[3] || row=$size[4]
+    [[ $kind != text ]] || row=$(( $6 + 1 ))
     tmux display-popup -c "$client" -B -E -h 1 -w "$width" -s "$style" -x "$column" -y "$row" "${(j: :)${(@q)box}}"
   fi
   exit
 fi
 
 kind=$1 client=$2 pane=$3
+zshexit() { [[ $kind != text ]] || tmux wait-for -S "edit-$pane" }
 read_name
 old_name=$name
 
@@ -155,6 +168,8 @@ save() {
     [[ -n $name ]] || return 0
     tmux rename-session -t "$target" -- "$name" 2>/dev/null ||
       tmux display-message -d 3000 "cannot rename session, name already used: $name"
+  elif [[ $kind == text ]]; then
+    tmux set-option -p -t "$target" -- @edit_text "$name"
   elif [[ $kind == window ]]; then
     if [[ -n $name ]]; then
       tmux rename-window -t "$target" -- "$name"

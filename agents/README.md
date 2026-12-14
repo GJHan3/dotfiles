@@ -69,6 +69,8 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 用户选择的机器记在 `~/.config/agent-msg/hosts`，只能由用户增减。每次建立连接前，`install_there` 会比较两边的程序，不同就更新对方的 `~/.local/share/agent-msg/`；对方由自己的 dotfiles 管理时只比较 `daemon.mjs` 的 `PROTOCOL`，不改文件。改了两边之间传递的内容后，把 `PROTOCOL` 加 1。
 - 崩溃恢复：`tmux/.tmux.conf` 的 `status-right` 每分钟运行一次 `agent-msg watch`。`daemon.pid` 还在而进程不在才算崩溃，所以主动退出时必须删除这个文件。
 - 后台程序分成五个文件：`daemon.mjs` 是入口，负责排队后输入到面板、提醒和命令行；`store.mjs` 保存队列、提问和历史；`ssh.mjs` 是 SSH 连接的两端；`remote.mjs` 负责和其他机器交接提问与回答、查看那边的 agent；`common.mjs` 放共用的路径、工具和消息文字。新增文件时，加进 `common.mjs` 的 `PROGRAM`（更新后自动重启）和 `agent-msg.sh` 的 `PROGRAM_FILES`（复制到其他机器），测试会检查。
-- `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，唯一会改的是选择哪些机器；改这两处的格式时要一起改。
+- 组队在 `team.mjs`：agent 用 `propose_team` 提出名单，存在 daemon 的 `proposals` 里；用户在侧边栏批准后才打开面板。`agent-msg team` 只接受来自侧边栏面板的操作，改动时保留这条限制。名字由 agent 提供，而 tmux 会展开面板名里的 `#(命令)`，所以必须经过 `cleanName`。
+- 职责存在面板的 `@agent_role`，负责人存在 `@agent_lead`，不写进任何 agent 的配置，所以各种 agent 通用，重开也不会丢。
+- `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，会改的只有选择哪些机器和组队；改这两处的格式时要一起改。
 - `markdown.mjs` 负责在终端里显示 Markdown、换行和计算中文与 emoji 的宽度，不依赖 agent-msg；其他程序可以 `import { markdown, line }`，也可以直接运行 `node markdown.mjs [文件]`。
-- 测试：`./agents/mcp/agent-msg/tests/test.sh`，使用独立的 tmux 和模拟 agent。
+- 测试：`./agents/mcp/agent-msg/tests/test.sh`，组队是 `tests/team.sh`，都使用独立的 tmux 和模拟 agent。

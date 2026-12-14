@@ -51,7 +51,9 @@ jobs:
         run: ./tmux/tests/rename-inline.sh
       - name: Agent messaging
         if: runner.os == 'macOS'
-        run: ./agents/mcp/agent-msg/tests/test.sh
+        run: |
+          ./agents/mcp/agent-msg/tests/test.sh
+          ./agents/mcp/agent-msg/tests/team.sh
 
   ubuntu-install:
     name: Real install (Ubuntu)
@@ -82,7 +84,9 @@ jobs:
           PATH="$HOME/.local/bin:$PATH" ./tmux/tests/rename-inline.sh
       - name: Agent messaging
         run: |
-          PATH="$HOME/.local/bin:$PATH" ./agents/mcp/agent-msg/tests/test.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          ./agents/mcp/agent-msg/tests/test.sh
+          ./agents/mcp/agent-msg/tests/team.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}

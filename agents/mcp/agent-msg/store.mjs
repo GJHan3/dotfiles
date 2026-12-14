@@ -1,5 +1,5 @@
 // What the daemon keeps on disk: waiting messages, open questions, answers for other machines,
-// and the history. It also runs agent-msg.sh for a message.
+// proposals for a team, and the history. It also runs agent-msg.sh for a message.
 import { execFile } from "node:child_process";
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -8,7 +8,7 @@ import { file, readJson, script } from "./common.mjs";
 const HISTORY_BYTES = 1024 * 1024;
 
 export function createStore() {
-  const state = { next: 1, jobs: [], servers: [], questions: [], outbox: [], ...readJson(file("queue.json"), {}) };
+  const state = { next: 1, jobs: [], servers: [], questions: [], outbox: [], proposals: [], ...readJson(file("queue.json"), {}) };
   state.peer ??= randomUUID(); // how other machines recognise this one
   const waiting = new Map(); // job id -> function that answers the sender
 

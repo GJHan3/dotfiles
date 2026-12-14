@@ -70,6 +70,7 @@ function createDelivery({ state, save, runScript, finish }, remote) {
     }
     state.questions = state.questions.filter((question) => now - question.created < KEEP_QUESTIONS_MS);
     state.outbox = state.outbox.filter((item) => now - item.time < KEEP_QUESTIONS_MS);
+    state.proposals = state.proposals.filter((proposal) => now - proposal.time < KEEP_QUESTIONS_MS);
   };
   return { tick, remind, busy };
 }
@@ -78,7 +79,7 @@ function createDelivery({ state, save, runScript, finish }, remote) {
 // everything else goes into the queue.
 function createSubmit({ state, waiting, save, record, useServer }, tick) {
   return (request, answer) => {
-    const { sender, target, from, to, route, raw, tmux, host, address, remote, via } = request;
+    const { sender, target, from, to, route, raw, tmux, host, address, remote, via, system } = request;
     let { type, replyTo } = request;
     if (type === "auto") {
       const isOpen = (question) => question.delivered && !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
@@ -104,7 +105,7 @@ function createSubmit({ state, waiting, save, record, useServer }, tick) {
     }
     const job = { id: state.next++, created: Date.now(), key: host ? `ssh ${host}` : `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux, host, address, remote, via, route: via && route };
     if (raw) job.type = "user";
-    job.text = raw ? body : compose({ ...job, route, machine: remote?.machine });
+    job.text = raw ? body : compose({ ...job, route, machine: remote?.machine, system });
     if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux, host: host ?? via, remote });
     state.jobs.push(job);
     useServer(tmux);
@@ -188,6 +189,21 @@ async function runDaemon() {
     if (request.action === "register") return answer(remote.register(request));
     if (request.action === "forget") return answer({ status: remote.forget(request.host) ?? "forgotten" });
     if (request.action === "collect") return answer(remote.takeAnswers(request));
+    // A proposal for a team waits for the user, see team.mjs. Each agent has at most one.
+    if (request.action === "propose") {
+      const { tmux, lead, from, dir, goal, members } = request;
+      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, members };
+      state.proposals = [...state.proposals.filter((other) => other.tmux !== tmux || other.lead !== lead), proposal];
+      useServer(tmux);
+      save();
+      return answer({ id: proposal.id });
+    }
+    if (request.action === "settle") {
+      const proposal = state.proposals.find(({ id, tmux }) => id === request.id && tmux === request.tmux);
+      state.proposals = state.proposals.filter((other) => other !== proposal);
+      save();
+      return answer({ proposal });
+    }
     if (request.action === "submit") return submit(request, answer);
     return answer({ status: "failed", detail: "unknown action" });
   };
@@ -219,6 +235,7 @@ async function runDaemon() {
       if ((await runScript({ tmux }, ["alive"])).code !== 0) {
         state.servers = state.servers.filter((other) => other !== tmux);
         state.questions = state.questions.filter((question) => question.tmux !== tmux);
+        state.proposals = state.proposals.filter((proposal) => proposal.tmux !== tmux);
         save();
       }
     }
