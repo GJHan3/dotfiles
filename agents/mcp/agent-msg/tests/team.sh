@@ -61,15 +61,25 @@ wait_for() {
   done
   fail "'$1' did not appear: $(view)"
 }
-# Click on a text after it has appeared; where it is furthest right, which is the sidebar.
+# Click on a text in the sidebar of the window on the screen, after it has appeared. The panes
+# beside it can show the same text, so only the sidebar is searched.
 click() {
-  local place
+  local place sidebar
   wait_for "$1"
-  place="$(view | TEXT="$1" node -e '
-    const text = require("fs").readFileSync(0, "utf8").split("\n");
-    const y = text.reduce((best, line, at) => (line.lastIndexOf(process.env.TEXT) > (text[best]?.lastIndexOf(process.env.TEXT) ?? -1) ? at : best), -1);
-    const before = text[y].slice(0, text[y].lastIndexOf(process.env.TEXT));
-    console.log([...before].reduce((sum, char) => sum + (/[⺀-￯]|\p{Emoji_Presentation}/u.test(char) && !/[-]/.test(char) ? 2 : 1), 2) + ";" + (y + 1));')"
+  sidebar="$(t list-panes -s -t work -F '#{window_active}#{@agent_msg_sidebar} #{pane_id} #{pane_left} #{pane_top}' | awk '$1 == "11" { print $2, $3, $4; exit }')"
+  [[ -n "$sidebar" ]] || fail "no sidebar on the screen"
+  for _ in $(seq 100); do # it may still be drawn
+    ! place="$(t capture-pane -p -t "${sidebar%% *}" | TEXT="$1" AT="${sidebar#* }" node -e '
+    const lines = require("fs").readFileSync(0, "utf8").split("\n");
+    const [left, top] = process.env.AT.split(" ").map(Number);
+    const y = lines.findIndex((line) => line.includes(process.env.TEXT));
+    if (y < 0) process.exit(1);
+    const before = lines[y].slice(0, lines[y].indexOf(process.env.TEXT));
+    const width = [...before].reduce((sum, char) => sum + (/[\u2e80-\uffef]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1), 0);
+    console.log(`${left + width + 1};${top + y + 1}`);')" || break
+    sleep 0.1
+  done
+  [[ -n "$place" ]] || fail "'$1' is not in the sidebar: $(t capture-pane -p -t "${sidebar%% *}")"
   screen send-keys -t screen -l $'\e[<0;'"${place}M"
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
