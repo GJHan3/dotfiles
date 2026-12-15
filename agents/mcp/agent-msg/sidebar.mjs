@@ -20,7 +20,7 @@ const states = { ready: ["good", "●", "dim", "空闲"], working: ["question", 
 
 Object.assign(color, {
   on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
-  onButton: "1;38;2;27;29;43;48;2;79;214;190", offButton: "38;2;160;170;210;48;2;59;66;97",
+  onButton: "1;38;2;27;29;43;48;2;79;214;190", warnButton: "1;38;2;27;29;43;48;2;255;199;119", offButton: "38;2;160;170;210;48;2;59;66;97",
   claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
   question: "38;2;134;225;252", reply: "38;2;195;232;141", notice: "38;2;130;139;184", user: "38;2;192;153;255",
 });
@@ -281,14 +281,27 @@ const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(ho
 const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
 let installed = Object.keys(typeLabels); // what the user's shell can start
 const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
-// Whether new members of the types that allow it start without asking, as this user chose on
-// this machine. Agents propose a team, but never this.
-const canBeFree = (type) => type === "codex" || type === "agy";
+// How much new members may do without asking, as this user chose on this machine. Agents
+// propose a team, but never this. Keep in step with ACCESS in team.mjs.
+const LEVELS = { ask: ["dim", "✋", "询问", "照常询问"], auto: ["question", "🤖", "自动", "多数直接做，有风险时才问"], full: ["wait", "🔓", "完全", "什么都不问，能改任何文件"] };
+// The three levels side by side; a click on one chooses it. The third element of a part is
+// what a click on it does.
+const choices = (chosen, choose, gap = " ") =>
+  Object.entries(LEVELS).flatMap(([level, [, icon, name]], index) => [
+    ...(index && gap ? [["text", gap]] : []),
+    [level !== chosen ? "offButton" : level === "full" ? "warnButton" : "onButton", ` ${icon} ${name} `, () => choose(level)],
+  ]);
+const levelsOf = () => ["ask", "auto", "full"];
 const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
-const freeByDefault = () => parse(read2(settingsFile), {}).free === true;
-function setFreeByDefault(free) {
+const defaultAccess = () => {
+  const { access, free } = parse(read2(settingsFile), {});
+  return access in LEVELS ? access : free ? "full" : "auto";
+};
+const accessFor = (type, access = defaultAccess()) => (levelsOf(type).includes(access) ? access : "auto");
+function setDefaultAccess(access) {
   mkdirSync(dirname(settingsFile), { recursive: true });
-  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...parse(read2(settingsFile), {}), free }));
+  const { free, ...settings } = parse(read2(settingsFile), {});
+  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...settings, access }));
   renameSync(`${settingsFile}.tmp`, settingsFile);
 }
 let browsing; // { member, dir, note } while the user picks the directory of a member
@@ -322,7 +335,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, free }) => ({ name, type, role, dir, lead, free: Boolean(free && canBeFree(type)) })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, access }) => ({ name, type, role, dir, lead, access: accessFor(type, access) })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -412,16 +425,19 @@ async function changeText(member, field, row) {
 
 // makeLead: undefined when the team has its lead already
 function memberCard(member, width, makeLead, remove) {
-  const { name, type, role, on, dir, lead, free } = member;
+  const { name, type, role, on, dir, lead } = member;
+  const access = accessFor(type, member.access);
+  const levels = levelsOf(type);
+  const [style, , , text] = LEVELS[access];
+
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
   const rows = [
     { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
-    canBeFree(type)
-      ? { parts: [[free ? "wait" : "dim", free ? `🔓 ${type === "codex" ? "完全权限，不再询问" : "信任这个目录"}` : "🔒 照常询问"]], right: [[free ? "onButton" : "offButton", free ? " 已放开 " : " 放开 "]], act: () => (member.free = !free), rightAct: () => (member.free = !free) }
-      : { parts: [["dim", "🔒 Claude 信任过上级目录就不问"]] },
+    { parts: choices(access, (level) => (member.access = level)) },
+    { parts: [[style, text]] },
     {},
     { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
   ];
@@ -431,7 +447,7 @@ function memberCard(member, width, makeLead, remove) {
 
 function buildTeam(proposal, height, width) {
   const { there = [], dir } = proposal; // there: names of those who are in the team already
-  if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true, free: freeByDefault() })) });
+  if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true, access: defaultAccess() })) });
   const draft = drafts.get(proposal.id);
   const { team, members } = draft;
   const chosen = members.filter(({ on }) => on);
@@ -446,19 +462,17 @@ function buildTeam(proposal, height, width) {
     ...(there.length ? wrap(`已有 ${there.map(clean).join("、")}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })) : []),
     { parts: [["dim", "  领导 "], ["text", withoutSession(clean(proposal.from))]] },
     {
-      parts: [["dim", "  默认 "], [freeByDefault() ? "wait" : "text", freeByDefault() ? "🔓 放开权限" : "🔒 照常询问"]],
-      right: [["offButton", " 切换 "], ["text", " "]],
       // The new default applies to this proposal, too.
-      rightAct: () => {
-        setFreeByDefault(!freeByDefault());
-        for (const member of members) member.free = freeByDefault();
-      },
+      parts: [["dim", "  默认 "], ...choices(defaultAccess(), (level) => {
+        setDefaultAccess(level);
+        for (const member of members) member.access = level;
+      }, "")],
     },
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
     ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1))),
-    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, free: freeByDefault() }) }] : []),
+    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
@@ -764,6 +778,15 @@ process.stdin.on("data", (data) => {
   const click = release && release[2] === pressed && release;
   if (release) pressed = 0;
   const row = (click && rows[click[2] - 1]) || {};
+  let column = 1;
+  for (const [style, text, choose] of row.parts ?? []) {
+    const width = widthOf([[style, text]]);
+    if (choose && click[1] >= column && click[1] < column + width) {
+      choose();
+      return draw();
+    }
+    column += width;
+  }
   if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) {
     row.rightAct(click[2] - 1);
     return draw();

@@ -32,7 +32,7 @@ fail() {
 mkdir -p "${TEST_DIR}/项目 1/接口#(touch ran)" "${TEST_DIR}/bin" "${TEST_DIR}/home" "${TEST_DIR}/state" "${TEST_DIR}/config" "${TEST_DIR}/项目 1"
 NODE="$(node -p process.execPath)"
 NODE_LIB="$(dirname "$(dirname "$NODE")")/lib" # Homebrew's node needs its library
-for agent in claude codex; do
+for agent in claude codex agy; do
   cp "$NODE" "${TEST_DIR}/bin/${agent}"
   printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${TEST_DIR}/home/.bashrc"
 done
@@ -74,6 +74,19 @@ click() {
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
 }
+# Click on a text in the first line with it after a line with another text.
+choose_after() {
+  local place
+  place="$(view | AFTER="$1" TEXT="$2" node -e '
+    const lines = require("fs").readFileSync(0, "utf8").split("\n");
+    const start = lines.findIndex((line) => line.includes(process.env.AFTER));
+    const y = lines.findIndex((line, at) => at > start && line.includes(process.env.TEXT));
+    const before = lines[y].slice(0, lines[y].indexOf(process.env.TEXT));
+    console.log([...before].reduce((sum, char) => sum + (/[\u2e80-\uffef]|\p{Emoji_Presentation}/u.test(char) && !/[\ue000-\uf8ff]/.test(char) ? 2 : 1), 2) + ";" + (y + 1));')"
+  screen send-keys -t screen -l $'\e[<0;'"${place}M"
+  screen send-keys -t screen -l $'\e[<0;'"${place}m"
+  sleep 0.5
+}
 propose() { printf '%s' "$2" | msg propose --from "$1"; }
 member() { printf '{"name":"%s","type":"%s","role":"%s"}' "$@"; }
 # team <name> <member>...: the first one is the lead; more <name> <member>...: without a lead.
@@ -92,7 +105,7 @@ expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open
 [[ "$(t list-panes -a -F x | grep -c x)" == 1 ]] || fail "something was opened without the user"
 
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
-expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","free":true}')" "$(member 测试 gemini 补测试)")")" 'Nothing is open yet'
+expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')" "$(member 测试 gemini 补测试)")")" 'Nothing is open yet'
 click '查看并决定'
 wait_for '组队申请'
 wait_for '3 / 3 人'
@@ -132,10 +145,12 @@ click '📁 接口#(touch ran)'
 wait_for '没有子目录'
 click '选这里'
 wait_for '改团队名'
-# The user allows Codex to work without asking; a lead cannot do that in its proposal.
-wait_for '🔒 照常询问'
-click ' 放开 '
-wait_for '🔓 完全权限'
+# Members decide themselves when to ask, unless the user chooses otherwise; a lead cannot
+# give them more in its proposal.
+wait_for '有风险时才问'
+[[ "$(view)" != *'什么都不问'* ]] || fail "a lead gave a member full access"
+choose_after 'codex ⇄' '🔓 完全'
+wait_for '什么都不问'
 # Another lead and another name for the team.
 click '☆ 设为组长'
 wait_for '审查 ★ 组长'
@@ -167,7 +182,9 @@ expect "briefing" "$(t display-message -p -t "$second" '#{@pane_name} #{@agent_l
 arguments_of() { ps -ww -o args= -p "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
 expect "Codex with full access" "$(arguments_of "$second")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
 [[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
-expect "the choice is kept" "$(t display-message -p -t "$second" '#{@agent_free}')" 1
+expect "the choice is kept" "$(t display-message -p -t "$second" '#{@agent_access}')" full
+expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
+[[ "$(arguments_of "$second")" != *approve-for-me* ]] || fail "Codex got two levels"
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
 expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:审查 (${second})"
@@ -208,9 +225,13 @@ expect "a full team" "$(propose %0 "$(more 登录组 "$one")")" 'has 4 already'
 for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$second")" != *来了新组员* ]] || break; sleep 0.2; done
 expect "the team lead is told" "$(t capture-pane -p -J -S - -t "$second")" '来了新组员'
 
-# A second team of the same leader can have the same names.
-propose %0 "$(team 支付 "$(member 审查 claude 写三)" "$(member 甲 claude 写四)")" >/dev/null
+# A second team of the same leader can have the same names. Gemini is allowed by default here.
+propose %0 "$(team 支付 "$(member 审查 claude 写三)" "$(member 甲 agy 写四)")" >/dev/null
 click '查看并决定'
+# The default changes from automatic to full access, and applies to this proposal, too.
+wait_for '默认'
+choose_after '组队申请' '🔓 完全'
+for _ in $(seq 50); do ! grep -q '"full"' "${XDG_CONFIG_HOME}/agent-msg/team.json" 2>/dev/null || break; sleep 0.1; done
 click '打开 2 个'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 支付 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
@@ -218,5 +239,8 @@ other="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 审�
 expect "same name in two teams" "$(msg ask --from %0 支付:审查 问一下)" "sent to 支付:审查 (${other})"
 expect "name of two agents" "$(msg ask --from %0 甲 问一下)" 'matches several panes'
 member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 甲$//p')"
+expect "Claude with full access" "$(arguments_of "$other")" '--dangerously-skip-permissions'
+expect "Gemini with full access" "$(arguments_of "$member_of_team")" '--dangerously-skip-permissions --settings {"trustedWorkspaces":['
+expect "the default is kept" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"access":"full"'
 expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问一下)" "(${other})"
 echo "agent-msg team tests passed"
