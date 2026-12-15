@@ -87,6 +87,16 @@ choose_after() {
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
 }
+# Wait until the box for a text is open and shows it, so that it reads the keys.
+wait_box() {
+  local i pane
+  for ((i = 0; i < 100; i++)); do
+    pane="$(t list-panes -a -F '#{pane_id} #{pane_current_command}' | awk '$2 == "zsh" { print $1; exit }')"
+    [[ -z "$pane" || "$(t capture-pane -p -t "$pane")" != *"$1"* ]] || { sleep 0.3; return 0; }
+    sleep 0.1
+  done
+  fail "no box with '$1': $(view)"
+}
 propose() { printf '%s' "$2" | msg propose --from "$1"; }
 member() { printf '{"name":"%s","type":"%s","role":"%s"}' "$@"; }
 # team <name> <member>...: the first one is the lead; more <name> <member>...: without a lead.
@@ -114,8 +124,7 @@ click ' 测试 '
 wait_for '2 / 3 人'
 # A role is changed in a box that closes with a click elsewhere.
 click '写登录接口'
-for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
-sleep 0.7
+wait_box "写登录接口"
 screen send-keys -t screen -l '和页面'
 sleep 0.3
 screen send-keys -t screen -l $'\e[<0;20;40M'
@@ -135,8 +144,7 @@ wait_for '的工作目录'
 click '上一级'
 click '领导的目录'
 click '✎ 输入路径'
-for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
-sleep 0.7
+wait_box "/"
 screen send-keys -t screen C-u
 screen send-keys -t screen -l 没有这里
 screen send-keys -t screen Enter
@@ -155,8 +163,7 @@ wait_for '什么都不问'
 click '☆ 设为组长'
 wait_for '审查 ★ 组长'
 click '改团队名'
-for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
-sleep 0.7
+wait_box "登录"
 screen send-keys -t screen -l 组
 screen send-keys -t screen Enter
 wait_for '团队 登录组'
@@ -203,8 +210,7 @@ expect "refusal" "$(t capture-pane -p -J -S - -t %0)" '用户没有批准组队'
 
 # The role of an open member can be changed, too.
 click '检查改动，不'
-for _ in $(seq 50); do [[ "$(t list-panes -t work -F '#{pane_current_command}')" != *zsh* ]] || break; sleep 0.1; done
-sleep 0.7
+wait_box "检查改动，不"
 screen send-keys -t screen C-u
 screen send-keys -t screen -l 只看安全问题
 screen send-keys -t screen Enter
