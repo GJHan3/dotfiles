@@ -92,7 +92,7 @@ expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open
 [[ "$(t list-panes -a -F x | grep -c x)" == 1 ]] || fail "something was opened without the user"
 
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
-expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(member 审查 codex 检查改动，不修改文件)" "$(member 测试 gemini 补测试)")")" 'Nothing is open yet'
+expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","free":true}')" "$(member 测试 gemini 补测试)")")" 'Nothing is open yet'
 click '查看并决定'
 wait_for '组队申请'
 wait_for '3 / 3 人'
@@ -132,6 +132,10 @@ click '📁 接口#(touch ran)'
 wait_for '没有子目录'
 click '选这里'
 wait_for '改团队名'
+# The user allows Codex to work without asking; a lead cannot do that in its proposal.
+wait_for '🔒 照常询问'
+click ' 放开 '
+wait_for '🔓 完全权限'
 # Another lead and another name for the team.
 click '☆ 设为组长'
 wait_for '审查 ★ 组长'
@@ -160,6 +164,10 @@ expect "directory" "$(t display-message -p -t "$second" '#{pane_current_path}')|
 [[ -z "$(find "$TEST_DIR" "$HOME/ran" -name ran 2>/dev/null)" ]] || fail "a directory ran a command"
 expect "the lead gets the list" "$(t capture-pane -p -J -S - -t %0)" '写登录接口和页面'
 expect "briefing" "$(t display-message -p -t "$second" '#{@pane_name} #{@agent_lead}')" '审查 %0'
+arguments_of() { ps -ww -o args= -p "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
+expect "Codex with full access" "$(arguments_of "$second")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
+[[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
+expect "the choice is kept" "$(t display-message -p -t "$second" '#{@agent_free}')" 1
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
 expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:审查 (${second})"

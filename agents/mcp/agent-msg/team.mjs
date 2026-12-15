@@ -11,12 +11,21 @@ import { basename, resolve as resolvePath } from "node:path";
 import { conversationExists, firstLine, loadArchive, panes, saveTeams, writeArchive } from "./archive.mjs";
 import { request, requestOrStart } from "./common.mjs";
 
-// How to start one with a first message ($1), and how to go on with a conversation ($2).
+// How to start one with a first message ($1), and how to go on with a conversation ($2). $3 is
+// for "free": what the user allows a member in the sidebar, so that it does not
+// stop to ask. Claude has no option for its question about the directory: it does not ask in a
+// subdirectory of one that the user trusted before.
 const TYPES = {
   claude: ['claude "$1"', 'claude --resume "$2" "$1"'],
-  codex: ['codex "$1"', 'codex resume "$2" "$1"'],
+  // It would ask to be updated first; it still updates itself later.
+  codex: ['codex -c check_for_update_on_startup=false "$1"', 'codex -c check_for_update_on_startup=false resume "$2" "$1"'],
   agy: ['agy -i "$1"', 'agy --conversation "$2" -i "$1"'],
 };
+const FREE = {
+  codex: "--dangerously-bypass-approvals-and-sandbox", // no sandbox, and no questions before commands
+  agy: '--settings "$3"', // settings for this run only, not saved: the directory is trusted
+};
+export const canBeFree = (type) => Object.hasOwn(FREE, type);
 const MAX_MEMBERS = 4; // of a team with its lead, and
 const MAX_TEAMS = 3; // of a leader, because each agent uses the quota of the user
 const server = process.env.AGENT_MSG_TMUX;
@@ -45,7 +54,8 @@ function checkMembers(members, base) {
     const [name, role] = [cleanName(member?.name), oneLine(member?.role, 300)];
     if (!Object.hasOwn(TYPES, type)) throw new Error(`type must be one of: ${Object.keys(TYPES).join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead) };
+    // Only the sidebar may set free, see open().
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), free: member.free === true };
   });
 }
 
@@ -75,7 +85,7 @@ async function checkTeam(leader, team, wanted) {
 async function propose(leader, from) {
   const { goal, team: called, members } = JSON.parse(readFileSync(0, "utf8"));
   const dir = await show(leader, "#{pane_current_path}");
-  const wanted = checkMembers(members, dir);
+  const wanted = checkMembers(members, dir).map(({ free, ...member }) => member); // the user decides that
   const team = cleanName(called);
   const there = await checkTeam(leader, team, wanted);
   const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted });
@@ -116,13 +126,15 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation }, text, place, options) {
+async function openAgent({ type, dir, conversation, free }, text, place, options) {
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
-  const command = [shell, "-ic", `${TYPES[type][conversation ? 1 : 0]}; exec "$0" -i`, shell, text, ...(conversation ? [conversation] : [])];
+  let start = TYPES[type][conversation ? 1 : 0];
+  if (free && canBeFree(type)) start = start.replace(/^\S+ /, (program) => `${program}${FREE[type]} `);
+  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", JSON.stringify({ trustedWorkspaces: [dir] })];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
-  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation }).filter(([, value]) => value);
+  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_free": free && canBeFree(type) ? "1" : "" }).filter(([, value]) => value);
   await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
   return pane;
 }

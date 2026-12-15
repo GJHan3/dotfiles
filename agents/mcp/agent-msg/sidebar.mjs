@@ -4,7 +4,7 @@
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, and decide about a team that an agent proposes (see team.mjs).
 import { execFile, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,6 +30,13 @@ const typeNames = { question: "提问", reply: "回复", notice: "通知", user:
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000, env: { ...process.env, AGENT_MSG_CACHED: "1" } }, (error, stdout) => resolve(error ? null : stdout)));
 const daemon = (args) =>
   new Promise((resolve) => execFile(process.execPath, [join(dirname(script), "daemon.mjs"), ...args], { timeout: 20000, env: { ...process.env, AGENT_MSG_TMUX: server } }, (error, stdout) => resolve(error ? null : stdout)));
+const read2 = (path) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+};
 const read = (name) => {
   try {
     return readFileSync(join(stateDir, name), "utf8");
@@ -274,6 +281,16 @@ const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(ho
 const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
 let installed = Object.keys(typeLabels); // what the user's shell can start
 const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
+// Whether new members of the types that allow it start without asking, as this user chose on
+// this machine. Agents propose a team, but never this.
+const canBeFree = (type) => type === "codex" || type === "agy";
+const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
+const freeByDefault = () => parse(read2(settingsFile), {}).free === true;
+function setFreeByDefault(free) {
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...parse(read2(settingsFile), {}), free }));
+  renameSync(`${settingsFile}.tmp`, settingsFile);
+}
 let browsing; // { member, dir, note } while the user picks the directory of a member
 let teamStatus = ""; // what happens after the decision, or why it failed
 
@@ -305,7 +322,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead }) => ({ name, type, role, dir, lead })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, free }) => ({ name, type, role, dir, lead, free: Boolean(free && canBeFree(type)) })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -395,13 +412,16 @@ async function changeText(member, field, row) {
 
 // makeLead: undefined when the team has its lead already
 function memberCard(member, width, makeLead, remove) {
-  const { name, type, role, on, dir, lead } = member;
+  const { name, type, role, on, dir, lead, free } = member;
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
   const rows = [
     { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
+    canBeFree(type)
+      ? { parts: [[free ? "wait" : "dim", free ? `🔓 ${type === "codex" ? "完全权限，不再询问" : "信任这个目录"}` : "🔒 照常询问"]], right: [[free ? "onButton" : "offButton", free ? " 已放开 " : " 放开 "]], act: () => (member.free = !free), rightAct: () => (member.free = !free) }
+      : { parts: [["dim", "🔒 Claude 信任过上级目录就不问"]] },
     {},
     { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
   ];
@@ -411,7 +431,7 @@ function memberCard(member, width, makeLead, remove) {
 
 function buildTeam(proposal, height, width) {
   const { there = [], dir } = proposal; // there: names of those who are in the team already
-  if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true })) });
+  if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true, free: freeByDefault() })) });
   const draft = drafts.get(proposal.id);
   const { team, members } = draft;
   const chosen = members.filter(({ on }) => on);
@@ -425,11 +445,20 @@ function buildTeam(proposal, height, width) {
       : { parts: [["text", "  团队 "], ["bold", team]], right: [["offButton", " 改团队名 "], ["text", " "]], act: (row) => changeText(draft, "team", row), rightAct: (row) => changeText(draft, "team", row) },
     ...(there.length ? wrap(`已有 ${there.map(clean).join("、")}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })) : []),
     { parts: [["dim", "  领导 "], ["text", withoutSession(clean(proposal.from))]] },
+    {
+      parts: [["dim", "  默认 "], [freeByDefault() ? "wait" : "text", freeByDefault() ? "🔓 放开权限" : "🔒 照常询问"]],
+      right: [["offButton", " 切换 "], ["text", " "]],
+      // The new default applies to this proposal, too.
+      rightAct: () => {
+        setFreeByDefault(!freeByDefault());
+        for (const member of members) member.free = freeByDefault();
+      },
+    },
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
     ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1))),
-    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true }) }] : []),
+    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, free: freeByDefault() }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
