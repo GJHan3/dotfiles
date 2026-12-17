@@ -130,12 +130,14 @@ function fit(parts, width) {
   return out;
 }
 
-// One full row: parts from the left, "right" at the other side, and "fill" between them.
+// One full row: parts from the left, "right" at the other side, and "fill" between them. Without
+// a "base" it has the color "floor", if the program defined one: the lowest layer.
 export function line({ parts = [], right = [], fill = " ", fillStyle = "rule", base }, width) {
   const room = Math.max(width - widthOf(right), 0);
   const shown = fit(parts.filter(([, text]) => text), room);
   const all = [...shown, [fillStyle, fill.repeat(Math.max(room - widthOf(shown), 0))], ...right];
-  return all.map(([style, text]) => `\x1b[${base ? `${color[base]};` : ""}${color[style]}m${text}\x1b[0m`).join("");
+  const ground = color[base ?? "floor"];
+  return all.map(([style, text]) => `\x1b[${ground ? `${ground};` : ""}${color[style]}m${text}\x1b[0m`).join("");
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -134,7 +134,7 @@ click '查看并决定'
 wait_for '组队申请'
 wait_for '3 / 3 人'
 # The architect comes first and leads; it cannot be left out.
-wait_for '架构 ★ 🏛 架构'
+wait_for '架构 ★ 🏛'
 wait_for '团队自带，不能删除'
 click '✓ 架构'
 sleep 0.5
@@ -169,7 +169,7 @@ place="$(view | awk '/✕ ╮/ { line = NR } /组长 ★/ { print line; exit }')
 screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
 screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
 wait_for '3 / 3 人'
-wait_for '架构 ★ 🏛 架构'
+wait_for '架构 ★ 🏛'
 # The directory is picked in a list, or typed. This one would run a command if tmux expanded it.
 click '📂 '
 wait_for '的工作目录'
@@ -193,7 +193,7 @@ choose_after 'codex ⇄' '🔓 完全'
 wait_for '什么都不问'
 # The architect may run as Codex, and the team gets another name.
 click 'claude ⇄'
-wait_for '架构 ★ 🏛 架构'
+wait_for '架构 ★ 🏛'
 click '改团队名'
 wait_box "登录"
 screen send-keys -t screen -l 组
@@ -211,7 +211,8 @@ expect "team lead" "$list" 'team: 登录组 (lead)'
 expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
-wait_for '架构 ★ 🏛 架构'
+wait_for '架构 ★ 🏛'
+wait_for '全队待命' # the simulated agents are all idle
 [[ ! -e "${TEST_DIR}/ran" ]] || fail "a name ran a command"
 named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
 # first: a member, second: the lead (the architect, as Codex), reviewer: a Codex member

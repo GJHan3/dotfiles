@@ -16,13 +16,17 @@ const own = process.env.TMUX_PANE;
 const REFRESH_MS = 1000;
 const MACHINES_MS = 10000; // how often to read the chosen machines, which rarely change
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
-const states = { ready: ["good", "●", "dim", "空闲"], working: ["question", "◐", "question", "工作中"], busy: ["wait", "○", "wait", "待处理"] };
+const states = { ready: ["good", "●", "dim", "idle"], working: ["question", "◐", "question", "work"], busy: ["wait", "○", "wait", "wait"] };
 
 Object.assign(color, {
   on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
   onButton: "1;38;2;27;29;43;48;2;79;214;190", warnButton: "1;38;2;27;29;43;48;2;255;199;119", offButton: "38;2;160;170;210;48;2;59;66;97",
   claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
   question: "38;2;134;225;252", reply: "38;2;195;232;141", notice: "38;2;130;139;184", user: "38;2;192;153;255",
+  // Depth comes from the layers behind the text, from the darkest up: the floor of the pane, bars
+  // for headings and the window you are in, cards (see markdown.mjs), and warm rows that need you.
+  // A shadow is a dark half block under a card.
+  floor: "48;2;26;27;38", bar: "48;2;36;40;64", here: "48;2;34;48;66", alert: "48;2;58;49;40", shadow: "38;2;12;13;21",
 });
 const typeNames = { question: "提问", reply: "回复", notice: "通知", user: "用户" };
 
@@ -55,7 +59,7 @@ const parse = (text, fallback) => {
 const withoutSession = (label) => label.match(/^(?:([^/:]+)\/)?(?:[^:]*:)?(.*)$/).slice(1).filter(Boolean).join(":");
 const kindOf = (label) => label.match(/(?:^|:)(claude|codex|agy)(?:-\d+)?$/)?.[1] ?? "text";
 // What an agent is in its team, after its name.
-const titles = ({ lead, architect, leader }) => [lead && " ★", architect && " 🏛 架构", leader && " ♛ 领导"].filter(Boolean).join("");
+const titles = ({ lead, architect, leader }) => [lead && " ★", architect && " 🏛", leader && " ♛ Leader"].filter(Boolean).join("");
 // "session:name" with a quiet session and the color of the agent.
 const colored = (label, kind = kindOf(label)) => {
   const at = label.indexOf(":") + 1;
@@ -64,7 +68,7 @@ const colored = (label, kind = kindOf(label)) => {
 
 const ago = (since) => {
   const minutes = Math.floor((Date.now() - since) / 60000);
-  return minutes < 1 ? "刚刚" : minutes < 60 ? `${minutes} 分钟` : `${Math.floor(minutes / 60)} 小时`;
+  return minutes < 1 ? "now" : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`;
 };
 
 let agents = [];
@@ -78,6 +82,7 @@ let remote = {}; // what the daemon knows about the allowed ones
 let deciding; // id of the proposal for a team that is shown instead
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
+let messagesOpen = false; // whether the recent messages are shown; a click on their title toggles it
 let opened; // the message that is shown in full
 let scrolled = 0; // lines of that message, or of the machines, above the pane
 let copied = ""; // what the copy button says after a click
@@ -157,7 +162,7 @@ function explain(text, width) {
   return text ? wrap(text, width) : [];
 }
 
-const heading = (title, count, right = []) => ({ parts: [["title", `◆ ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], right: right.length ? [["text", " "], ...right] : [], fill: "─" });
+const heading = (title, count, right = []) => ({ base: "bar", parts: [["title", ` ◆ ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], right: right.length ? [["text", " "], ...right, ["text", " "]] : [] });
 const back = { parts: [["button", " ← 返回 "]] };
 
 // A frame around rows; a click anywhere on it does "act", unless the row has its own.
@@ -165,6 +170,7 @@ const frame = (rows, style, base, act) => [
   { base, act, parts: [[style, "╭"]], right: [[style, "╮"]], fill: "─", fillStyle: style },
   ...rows.map(({ parts = [], right = [], ...row }) => ({ base, act, ...row, parts: [[style, "│ "], ...parts], right: [...right, [style, " │"]] })),
   { base, act, parts: [[style, "╰"]], right: [[style, "╯"]], fill: "─", fillStyle: style },
+  { parts: [["text", " "]], right: [["text", " "]], fill: "▀", fillStyle: "shadow" }, // the card stands on the floor
 ];
 
 function machineCard({ name, on }, width) {
@@ -226,7 +232,7 @@ async function loadOpenTeams() {
 const PLAN_MARKS = { todo: ["dim", "○"], doing: ["question", "◐"], done: ["good", "✓"], blocked: ["bad", "⚠"] };
 const STALE_MS = 30 * 60000;
 const plans = () => parse(read("plans.json"), {});
-const updatedAgo = (time) => (ago(time) === "刚刚" ? "刚刚更新" : `${ago(time)}前更新`);
+const updatedAgo = (time) => (ago(time) === "now" ? "just now" : `${ago(time)} ago`);
 const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
 
 // The rows below a team in the list: its progress and what happens now. A click shows the plan.
@@ -239,7 +245,7 @@ function planRows(id, indent, width) {
   const blocked = steps.some(({ status }) => status === "blocked");
   const stale = done < steps.length && Date.now() - updated > STALE_MS;
   const current = steps.find(({ status }) => status === "blocked") ?? steps.find(({ status }) => status === "doing");
-  const rows = [{ act, parts: [["rule", indent], ["text", "📋 "], [blocked ? "bad" : "good", progressBar(done, steps.length)], ["text", ` ${done}/${steps.length}`]], right: [blocked ? ["bad", " ⚠ 受阻 "] : stale ? ["wait", " 久未更新 "] : ["dim", ` ${updatedAgo(updated)} `]] }];
+  const rows = [{ act, parts: [["rule", indent], ["text", "📋 "], [blocked ? "bad" : "good", progressBar(done, steps.length)], ["text", ` ${done}/${steps.length}`]], right: [blocked ? ["bad", " ⚠ blocked "] : stale ? ["wait", " stale "] : ["dim", ` ${updatedAgo(updated)} `]] }];
   const text = current ? `${PLAN_MARKS[current.status][1]} ${clean(current.step)}` : done === steps.length ? "✓ 全部完成" : clean(plan.now);
   if (text) rows.push({ act, parts: [["rule", indent], [current ? PLAN_MARKS[current.status][0] : "dim", `   ${wrap(text, width - indent.length - 4)[0] ?? ""}`]] });
   return rows;
@@ -702,7 +708,7 @@ function loadHistory() {
   }
 }
 
-const statusOf = (entry) => ({ delivered: ["good", "✓", "已送达"], queued: ["wait", "…", "排队中"], expired: ["bad", "✗", "已过期"] })[entry.status] ?? ["bad", "✗", "失败"];
+const statusOf = (entry) => ({ delivered: ["good", "✓", "sent"], queued: ["wait", "…", "queued"], expired: ["bad", "✗", "expired"] })[entry.status] ?? ["bad", "✗", "failed"];
 
 // Copy the message as it was sent, without the line breaks of this narrow pane. tmux passes it
 // on to the clipboard of the terminal, also over SSH.
@@ -769,13 +775,13 @@ function build(height, width) {
       const members = list.filter((agent) => agent.session === group);
       const current = local && group === session;
       const door = doors?.get(group);
-      out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
+      out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " current " : ""]] });
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
           const { pane, state, kind, name, host, role, leader } = agent;
           const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
-          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", titles(agent)], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+          out.push({ base: state === "busy" ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", titles(agent)], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
           if (role || (leader && local)) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role || "✎ 写职责，例如听谁安排"]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];
@@ -787,9 +793,11 @@ function build(height, width) {
         const { team } = inside[0];
         const isTeam = Boolean(team) && inside.every((agent) => agent.team === team);
         const key = `${group} ${team}`;
-        const pause = local && isTeam && { right: [["dim", here ? " 当前窗口" : ""], ["link", " 暂停 "]], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
-        out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", isTeam ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]], ...pause });
+        const pause = local && isTeam && { right: [["dim", here ? " here" : ""], ["link", " 暂停 "]], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
+        out.push({ base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", isTeam ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " here " : ""]], ...pause });
         if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
+        // Nobody works and nobody waits for the user: say so, because then only the user can go on.
+        if (pause && inside.every((agent) => agent.state === "ready")) out.push({ parts: [["rule", `${indent}${last ? "  " : "│ "}`], ["wait", "💤 全队待命，等你派任务"]] });
         if (local && isTeam && teamIds.has(team)) out.push(...planRows(teamIds.get(team), `${indent}${last ? "  " : "│ "}`, width));
         rows(inside, `${indent}${last ? "  " : "│ "}`);
       });
@@ -808,7 +816,9 @@ function build(height, width) {
     ];
     out.push(...frame(rows, "wait", "card", () => showTeam(id)));
   }
-  section("Agent", agents.length);
+  const openSettings = () => ((configuring = true), (scrolled = 0));
+  section("Agent", agents.length, [["button", " ⚙ 设置 "]]);
+  out[out.length - 1].rightAct = openSettings;
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
   tree(agents, " ");
 
@@ -830,7 +840,7 @@ function build(height, width) {
     const { list, problem } = remote[host] ?? {};
     const there = parseAgents(list ?? "");
     const known = list !== undefined;
-    out.push({ parts: [["text", " 💻 "], ["bold", clean(host)]], right: [problem ? ["bad", " 不可用 "] : !known ? ["wait", " 连接中… "] : ["good", there.length ? " 已连接 " : " 没有 agent "]] });
+    out.push({ parts: [["text", " 💻 "], ["bold", clean(host)]], right: [problem ? ["bad", " off "] : !known ? ["wait", " … "] : ["good", there.length ? " on " : " 没有 agent "]] });
     if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) out.push({ parts: [["dim", `   ${text}`]] });
     else tree(there, "   ", doorsTo(host));
   }
@@ -844,20 +854,21 @@ function build(height, width) {
   }
 
   // Leave room for at least one message below the parts that stay in place.
-  if (history.size && out.length > height - 5) out.length = Math.max(height - 5, 0);
+  if (messagesOpen && history.size && out.length > height - 5) out.length = Math.max(height - 5, 0);
   const entries = [...history.values()].reverse();
   const page = Math.max(Math.floor((height - out.length - 1) / 4), 1);
   const last = Math.max(entries.length - page, 0);
   const start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
+  const failed = entries.slice(0, 20).filter(({ status }) => status === "failed" || status === "expired").length;
+  const right = [...(failed ? [["bad", ` ✗ ${failed} `]] : []), ["dim", messagesOpen ? " ▾ " : " ▸ "]];
+  section("最近消息", history.size, right, () => ((messagesOpen = !messagesOpen), (first = undefined)));
+  if (messagesOpen && start) out[out.length - 1].parts.push(["wait", `↑ ${start} 条更新的 `, () => (first = undefined)]);
+  if (limited) out.push(...[...wrap(`⚠ ${limited} 已到消息上限`, width - 2), "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
+  if (!messagesOpen) return out.slice(0, height);
   scroll = (step) => {
     const next = Math.min(Math.max(start + step, 0), last);
     first = next ? entries[next].id : undefined;
   };
-  const openSettings = () => ((configuring = true), (scrolled = 0));
-  section("最近消息", 0, [["button", " ⚙ 设置 "]], start ? () => (first = undefined) : undefined);
-  out[out.length - 1].rightAct = openSettings;
-  if (start) out[out.length - 1].parts.push(["wait", `↑ ${start} 条更新的 `]);
-  if (limited) out.push(...[...wrap(`⚠ ${limited} 已到消息上限`, width - 2), "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
   if (!history.size) out.push({ parts: [["dim", "  还没有消息"]] });
   for (const entry of entries.slice(start)) {
     if (out.length >= height) break;
@@ -898,7 +909,8 @@ function draw() {
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
   if (!proposal) deciding = browsing = picking = undefined;
   rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, columns - 1);
-  const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
+  const floor = `\x1b[${color.floor}m`; // also behind the last column and below the rows
+  const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
 }
