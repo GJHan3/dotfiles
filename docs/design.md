@@ -138,7 +138,9 @@ export async function readWorkspace(root): Workspace
 export function checkMirror(dir, url): { ok: boolean, note: string }
 
 // 团队工作区的位置：<state>/workspaces/<basename(root)>-<sha1(root) 前 8 位>/<slug>，
-// slug 规则同 createWorktree；目录已存在就加 -2、-3。只算路径，不建目录。
+// slug 规则同 createWorktree；目录已存在就加 -2、-3。用不带 recursive 的 mkdirSync 建出这个空目录来占位
+// （EEXIST 就试下一个），所以两个同名团队同时批准也不会拿到同一个目录。调用方在 settle 失败时用 rmdirSync 删掉
+// 这个自己刚建的空目录（只删空目录，不算“删除工作区”）。
 export function workspacePath(root, team): { path, branch }
 
 // 依次运行 init、复制 local_manifests、sync、start；输出追加到 log；
@@ -151,7 +153,7 @@ export async function syncWorkspace({ workspace, path, branch, mirror, log }, on
 
 // 任务文件，§4.4。
 export function writeJob(job), loadJob(id), removeJob(id)
-export function loadJobs(tmux): Job[]   // 侧边栏用；pid 已不在的 syncing/opening 当作 failed("同步进程已中断")
+export function loadJobs(tmux): Job[]   // 侧边栏用；pid 已不在的 syncing/opening 当作 failed("同步进程已中断")；pid 为 0 且 started 在 5 秒内的当作 syncing（正在启动）
 
 // 成员 shell 里的前缀，见 §6。
 export const BUILDROOT_ENV: string
@@ -172,13 +174,13 @@ repo init -u <url> -b <branch> -m <manifest> [-g <groups>] [--reference=<mirror>
 - `open`：现有顺序不变。repo 模式（`input.isolate && proposal 有 workspace && 新团队`）时：
   1. `checkMirror`（若给了 mirror）；`workspacePath` 算路径；
   2. `settle` 申请；
-  3. 生成 id，写任务文件（status=syncing, step=init）；
-  4. `spawn(process.execPath, [team.mjs, "build", id], { detached: true, stdio: "ignore", env: process.env }).unref()`，pid 写进任务；
+  3. 生成 id，写任务文件（status=syncing, step=init, pid=0）；
+  4. `spawn(process.execPath, [team.mjs, "build", id], { detached: true, stdio: "ignore", env: process.env }).unref()`，**立即**把 `child.pid` 写进任务（detached 的子进程是自己进程组的组长，pgid = child.pid）。任务里的 pid 永远只会是 0 或工作进程，绝不会是 open 自己的 pid；工作进程不再改写 pid，也不用等它；
   5. 告诉领导：已批准，正在同步 `<path>`（镜像 X / 没选镜像会更慢），同步完自动打开成员；用户可在侧边栏取消；然后返回。
   给已有 repo 团队加人：用保存的规格，不再同步，直接打开（和 git 隔离一样）。
 - `build <id>`（只由 open 启动，不进 agent-msg.sh 的允许列表）：`syncWorkspace`，进度写任务文件；成功后 status=opening，用 `useWorktrees` 的同一套映射（成员目录对应到团队工作区里的同一子目录，不存在就用工作区根）给每个成员设 `worktree = workspaceSpec(...)`，调用 open 里“settle 之后”的同一段代码打开成员、`saveTeams`、通知领导，删除任务文件。失败：status=failed、error=原因，通知领导“同步失败：原因，日志在 <log>，工作区留在 <path>，没有打开任何成员”。SIGTERM：杀掉自己的进程组后退出。
   → 研发把 open 里 settle 之后的部分抽成一个函数 `launch(proposal, members, there, made)` 两处共用，git 隔离的行为不能变。
-- `cancel <id>`（sidebar 调用，经 agent-msg.sh）：任务 syncing → `process.kill(-pid, "SIGTERM")`，最多等 3 秒，status=canceled，通知领导“用户取消了同步，工作区留在 <path>，可手动删除”；任务已是 failed/canceled → 删除任务文件；opening → 报错“正在打开成员，不能取消”。
+- `cancel <id>`（sidebar 调用，经 agent-msg.sh）：pid 为 0 → 报错“同步正在启动，请稍后再取消”；任务 syncing → `process.kill(-pid, "SIGTERM")`，最多等 3 秒，status=canceled，通知领导“用户取消了同步，工作区留在 <path>，可手动删除”；任务已是 failed/canceled → 删除任务文件；opening → 报错“正在打开成员，不能取消”。
 - `parseTree` 返回 `kind`；`ensureWorktree` 遇到 `kind === "repo"` 什么都不做（不自动 sync）。
 - `restore`：成员目录不在时回退到 `parseTree(...).root`（已是现状）。repo 规格的工作区不在时：领导的通知里加一句“团队的 repo 工作区 <path> 不在了，成员暂时回到你的目录；需要隔离就重新组队”，成员的恢复说明里加一句“工作区不在了，先不要改文件，等组长安排”。
 - `openAgent`：成员的 `worktree` 是 repo 规格时，把 `BUILDROOT_ENV` 放在启动命令最前面（`${BUILDROOT_ENV} ${start}; exec "$0" -i`）。恢复时同样生效。
