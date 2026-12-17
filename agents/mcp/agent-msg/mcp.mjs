@@ -46,6 +46,12 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
+    name: "list_experts",
+    description: "List the experts: agents that the user set up before for a field, with their own instructions, skills, MCP servers and model. Each line has the name, the type, and what it is for. Look here before you propose a team, and use an expert where one fits.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "propose_team",
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
@@ -67,9 +73,10 @@ const tools = [
               type: { type: "string", enum: ["claude", "codex", "agy"], description: "agy runs Gemini. A check by another type than the one that did the work finds more." },
               role: { type: "string", description: "One or two sentences: what it is responsible for, and which files it may change, if any. Two members must not change the same files." },
               dir: { type: "string", description: "Its working directory, absolute or relative to yours. Leave it out for the same one as yours. It must exist." },
+              expert: { type: "string", description: "Name of an expert from list_experts. It sets the type, and its role is the default." },
               lead: { type: "boolean", description: "True for the team lead: exactly one in a new team, none when you add members." },
             },
-            required: ["name", "type", "role"],
+            required: ["name"],
             additionalProperties: false,
           },
         },
@@ -100,6 +107,7 @@ async function call(name, args = {}) {
   const invalid = (text) => ({ content: [{ type: "text", text }], isError: true });
   if (args.from !== undefined && !/^%\d+$/.test(args.from)) return invalid("from must be a pane ID such as %8");
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
+  if (name === "list_experts") return run(["experts"]);
   if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members }));
   const command = { question: "ask", reply: "reply", notice: "tell" }[args.type];
   if (!command) return invalid("type must be question, reply, or notice");

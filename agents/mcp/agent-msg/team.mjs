@@ -10,10 +10,12 @@ import { homedir } from "node:os";
 import { basename, resolve as resolvePath } from "node:path";
 import { conversationExists, firstLine, loadArchive, panes, saveTeams, writeArchive } from "./archive.mjs";
 import { request, requestOrStart } from "./common.mjs";
+import { expert, expertOptions, experts } from "./experts.mjs";
 
-// How to start one with a first message ($1), and how to go on with a conversation ($2).
+// How to start one with a first message ($1), and how to go on with a conversation ($2). The
+// arguments from the fourth on set up an expert, see experts.mjs.
 const TYPES = {
-  claude: ['claude "$1"', 'claude --resume "$2" "$1"'],
+  claude: ['claude "${@:4}" "$1"', 'claude "${@:4}" --resume "$2" "$1"'],
   // It would ask to be updated first; it still updates itself later.
   codex: ['codex -c check_for_update_on_startup=false "$1"', 'codex -c check_for_update_on_startup=false resume "$2" "$1"'],
   agy: ['agy -i "$1"', 'agy --conversation "$2" -i "$1"'],
@@ -53,12 +55,14 @@ function checkMembers(members, base) {
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
   if (members.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members`);
   return members.map((member) => {
-    const type = member?.type === "gemini" ? "agy" : member?.type; // agy is the CLI for Gemini
-    const [name, role] = [cleanName(member?.name), oneLine(member?.role, 300)];
+    const known = member?.expert ? expert(String(member.expert)) : undefined;
+    if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
+    const type = known?.type ?? (member?.type === "gemini" ? "agy" : member?.type); // agy is the CLI for Gemini
+    const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
     if (!Object.hasOwn(TYPES, type)) throw new Error(`type must be one of: ${Object.keys(TYPES).join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), access: accessOf(type, member.access) };
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), access: accessOf(type, member.access), expert: member.expert };
   });
 }
 
@@ -129,16 +133,16 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
-  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", JSON.stringify({ trustedWorkspaces: [dir] })];
+  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", JSON.stringify({ trustedWorkspaces: [dir] }), ...(called ? expertOptions(called) : [])];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
-  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access }).filter(([, value]) => value);
+  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called }).filter(([, value]) => value);
   await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
   return pane;
 }
@@ -289,7 +293,12 @@ async function types() {
 }
 
 const [action, ...args] = process.argv.slice(2);
-const actions = { propose, open, refuse, role: changeRole, types, pause, restore, forget, save: () => saveTeams(server) };
+// For agents and the sidebar: name, type, what it is for, and its default access, one per line.
+async function listExperts() {
+  for (const { name, type, description, access } of experts()) console.log(`${name}\t${type}\t${description}\t${access}`);
+}
+
+const actions = { experts: listExperts, propose, open, refuse, role: changeRole, types, pause, restore, forget, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);

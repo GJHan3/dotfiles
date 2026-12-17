@@ -36,6 +36,7 @@ Usage:
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
   agent-msg propose                  Ask the user to open a team; reads JSON: goal, members (for agents)
+  agent-msg experts                  List the experts that a team can have
 
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
@@ -308,7 +309,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs archive.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -675,6 +676,7 @@ case ${1:-} in
   alive) same_server; exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
+  experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;

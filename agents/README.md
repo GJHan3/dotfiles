@@ -71,6 +71,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 后台程序分成五个文件：`daemon.mjs` 是入口，负责排队后输入到面板、提醒和命令行；`store.mjs` 保存队列、提问和历史；`ssh.mjs` 是 SSH 连接的两端；`remote.mjs` 负责和其他机器交接提问与回答、查看那边的 agent；`common.mjs` 放共用的路径、工具和消息文字。新增文件时，加进 `common.mjs` 的 `PROGRAM`（更新后自动重启）和 `agent-msg.sh` 的 `PROGRAM_FILES`（复制到其他机器），测试会检查。
 - 组队在 `team.mjs`：agent 用 `propose_team` 提出名单，存在 daemon 的 `proposals` 里；用户在侧边栏批准后才打开面板。`agent-msg team` 只接受来自侧边栏面板的操作，改动时保留这条限制。名字由 agent 提供，而 tmux 会展开面板名里的 `#(命令)`，所以必须经过 `cleanName`。
 - 团队存档在 `archive.mjs`：daemon 每分钟运行一次 `agent-msg save-teams`，写入 `teams.json`；恢复在 `team.mjs` 的 `restore`。Claude 的对话编号读 `~/.claude/sessions/<进程号>.json`；Codex 和 agy 没有这样的文件，按入职说明的第一行（`firstLine`）在对话记录里查找，改这一行会让旧团队找不到对话。
+- 专家在 `experts.mjs`：从 `agents/experts/` 和 `~/.config/agent-msg/experts/` 读取，打开时为 Claude 生成一个只在本次会话加载的插件（`--plugin-dir`，放在状态目录里，里面是技能和 `mcp.json` 的副本，因为 Claude 不跟随指向插件外的链接），再加上 `--append-system-prompt-file` 和 `--model`。面板的 `@agent_expert` 记着它，存档和恢复靠它。
 - 职责存在面板的 `@agent_role`，领导的面板存在 `@agent_lead`，团队名和组长存在 `@team_name`、`@team_lead`，不写进任何 agent 的配置，所以各种 agent 通用，重开也不会丢。
 - 名称只在团队内（没有团队的在会话内）唯一，编号由 `agents` 决定；`resolve` 先找自己的团队，再找会话，最后找 `会话:名称`、`团队:名称` 和团队名。
 - 谁听谁的写在 `team.mjs` 的 `briefing` 和 `mcp.mjs` 的工具说明里，两处要一致。

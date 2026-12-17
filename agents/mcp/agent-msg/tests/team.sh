@@ -242,7 +242,7 @@ for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$second")" != *来了
 expect "the team lead is told" "$(t capture-pane -p -J -S - -t "$second")" '来了新组员'
 
 # A second team of the same leader can have the same names. Gemini is allowed by default here.
-propose %0 "$(team 支付 "$(member 审查 claude 写三)" "$(member 甲 agy 写四)")" >/dev/null
+propose %0 "$(team 支付 "$(printf '{"name":"审查","expert":"代码审查"}')" "$(member 甲 agy 写四)")" >/dev/null
 click '查看并决定'
 # The default changes from automatic to full access, and applies to this proposal, too.
 wait_for '默认'
@@ -256,6 +256,11 @@ expect "same name in two teams" "$(msg ask --from %0 支付:审查 问一下)" "
 expect "name of two agents" "$(msg ask --from %0 甲 问一下)" 'matches several panes'
 member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 甲$//p')"
 expect "Claude with full access" "$(arguments_of "$other")" '--dangerously-skip-permissions'
+expect "an expert" "$(arguments_of "$other")" '--plugin-dir'
+expect "its instructions" "$(arguments_of "$other")" '代码审查/instructions.md'
+expect "its role" "$(msg list --all)" 'role: 审查其他成员的改动'
+expect "no such expert" "$(propose %0 '{"team":"x","goal":"g","members":[{"expert":"没有这个","lead":true}]}')" 'no expert called'
+expect "the experts" "$(msg experts)" "代码审查$(printf '\t')claude"
 expect "Gemini with full access" "$(arguments_of "$member_of_team")" '--dangerously-skip-permissions --settings {"trustedWorkspaces":['
 expect "the default is kept" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"access":"full"'
 expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问一下)" "(${other})"

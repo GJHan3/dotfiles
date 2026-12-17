@@ -53,7 +53,7 @@ button="$(t new-window -d -P -F '#{pane_id}' -t 工作: 'exec cat')"
 t set-option -p -t "$button" @agent_msg_sidebar 1
 printf '{"team":"贪吃蛇","goal":"做游戏","members":[{"name":"架构","type":"claude","role":"设计","lead":true},{"name":"开发","type":"codex","role":"写代码"},{"name":"测试","type":"claude","role":"写测试"}]}' |
   msg propose --from %0 >/dev/null
-printf '{"team":"贪吃蛇","members":[{"name":"架构","type":"claude","role":"设计","lead":true,"dir":"%s"},{"name":"开发","type":"codex","role":"写代码","dir":"%s","access":"auto"},{"name":"测试","type":"claude","role":"写测试","dir":"%s"}]}' \
+printf '{"team":"贪吃蛇","members":[{"name":"架构","type":"claude","role":"设计","lead":true,"dir":"%s"},{"name":"开发","type":"codex","role":"写代码","dir":"%s","access":"auto"},{"name":"测试","expert":"代码审查","role":"写测试","dir":"%s"}]}' \
   "${TEST_DIR}/项目" "${TEST_DIR}/项目" "${TEST_DIR}/项目" | msg team --from "$button" open 1
 wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
@@ -105,6 +105,7 @@ expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)"
 new="$(arguments_of "$(pane_named 贪吃蛇:测试)")"
 [[ "$new" != *--resume* ]] || fail "a conversation that does not exist was resumed: $new"
 expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测试」'
+expect "still the expert" "$new" '代码审查/instructions.md'
 expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '#{pane_current_path}')" '项目'
 expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
 

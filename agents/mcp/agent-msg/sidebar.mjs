@@ -305,6 +305,8 @@ function setDefaultAccess(access) {
   renameSync(`${settingsFile}.tmp`, settingsFile);
 }
 let browsing; // { member, dir, note } while the user picks the directory of a member
+let picking; // { member, back } while the user picks an expert for a member
+let expertList = []; // { name, type, description }, see experts.mjs
 let teamStatus = ""; // what happens after the decision, or why it failed
 
 // Let the user edit a text in a box on a row of this pane; null when nothing changed.
@@ -335,7 +337,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, access }) => ({ name, type, role, dir, lead, access: accessFor(type, access) })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, access, expert }) => ({ name, type, role, dir, lead, access: accessFor(type, access), expert })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -345,6 +347,18 @@ function showTeam(id) {
   deciding = id;
   scrolled = 0;
   teamStatus = "";
+  run(script, ["experts"]).then((list) => {
+    expertList = (list ?? "").split("\n").flatMap((line) => {
+      const [name, type, description, access] = line.split("\t");
+      return name && type ? [{ name: clean(name), type, description: clean(description), access: access in LEVELS ? access : "" }] : [];
+    });
+    // An expert that the lead proposed starts with its own access, until the user changes it.
+    for (const member of drafts.get(id)?.members ?? []) {
+      const known = expertList.find(({ name }) => name === member.expert);
+      if (known?.access && !member.accessChosen) member.access = known.access;
+    }
+    draw();
+  });
   run(script, ["team", "types"]).then((list) => {
     const found = clean(list).split(" ").filter((type) => type in typeLabels);
     if (found.length) installed = found;
@@ -424,6 +438,38 @@ async function changeText(member, field, row) {
 }
 
 // makeLead: undefined when the team has its lead already
+// Choose an expert for a member, or none. Its type, role and access come with it, as far as the
+// user has not changed them.
+function pickExpert(member, chosen) {
+  const before = expertList.find(({ name }) => name === member.expert);
+  if (chosen) {
+    if (!member.role || member.role === before?.role) member.role = chosen.role ?? "";
+    if (/^成员\d+$/.test(member.name) || member.name === before?.name) member.name = chosen.name;
+    Object.assign(member, { expert: chosen.name, type: chosen.type, ...(chosen.access ? { access: chosen.access } : {}) });
+  } else delete member.expert;
+  scrolled = picking.back;
+  picking = undefined;
+}
+
+function buildExperts(height, width) {
+  const { member } = picking;
+  const top = [{ ...back, act: () => pickExpert(member, expertList.find(({ name }) => name === member.expert)) }, {}, heading(`${member.name} 用哪个专家`, expertList.length)];
+  const list = [
+    { parts: [["text", "  不用专家"]], right: [["dim", member.expert ? "" : " ✓ "]], act: () => pickExpert(member) },
+    {},
+    ...expertList.flatMap((item) => [
+      { parts: [["text", "  🎓 "], [item.type, item.name]], right: [["dim", item.name === member.expert ? " ✓ " : ` ${item.type} `]], act: () => pickExpert(member, item) },
+      ...wrap(item.description, width - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: () => pickExpert(member, item) })),
+    ]),
+    ...(expertList.length ? [] : [{ parts: [["dim", "  还没有专家，见 agents/experts/README.md"]] }]),
+  ];
+  const room = Math.max(height - top.length, 1);
+  const last = Math.max(list.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  return [...top, ...list.slice(scrolled, scrolled + room)].slice(0, height);
+}
+
 function memberCard(member, width, makeLead, remove) {
   const { name, type, role, on, dir, lead } = member;
   const access = accessFor(type, member.access);
@@ -431,12 +477,18 @@ function memberCard(member, width, makeLead, remove) {
   const [style, , , text] = LEVELS[access];
 
   const change = (field) => (row) => changeText(member, field, row);
-  const nextType = () => (member.type = installed[(installed.indexOf(type) + 1) % installed.length]);
+  const nextType = () => {
+    member.type = installed[(installed.indexOf(type) + 1) % installed.length];
+    delete member.expert; // an expert has its type
+  };
   const rows = [
     { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
-    { parts: choices(access, (level) => (member.access = level)) },
+    ...(expertList.length || member.expert
+      ? [{ parts: [[member.expert ? "wait" : "dim", member.expert ? `🎓 ${clean(member.expert)}` : "🎓 不用专家"]], right: [["offButton", member.expert ? " 更换 " : " 选专家 "]], act: () => (picking = { member, back: scrolled }), rightAct: () => (picking = { member, back: scrolled }) }]
+      : []),
+    { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
     { parts: [[style, text]] },
     {},
     { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
@@ -698,8 +750,8 @@ function draw() {
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
-  if (!proposal) deciding = browsing = undefined;
-  rows = browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
+  if (!proposal) deciding = browsing = picking = undefined;
+  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
