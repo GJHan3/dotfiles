@@ -12,7 +12,8 @@ fi
 TEST_DIR="$(mktemp -d /tmp/agent-team.XXXXXX)"
 unset TMUX TMUX_PANE
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
-export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config"
+export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" CODEX_HOME="${TEST_DIR}/codex"
+mkdir -p "${CODEX_HOME}/sessions" && touch "${CODEX_HOME}/state.sqlite" # what a real one has
 t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
 screen() { tmux -u -S "${TEST_DIR}/screen" "$@"; } # a terminal for the tmux under test
 cleanup() {
@@ -40,7 +41,7 @@ t -f "${REPO_DIR}/tmux/.tmux.conf" new-session -d -s work -x 200 -y 50 -c "${TES
   "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'"
 t set-environment -g HOME "${TEST_DIR}/home"
 t set-option -g default-shell /bin/bash
-for name in AGENT_MSG_STATE_DIR XDG_CONFIG_HOME; do t set-environment -g "$name" "${!name}"; done
+for name in AGENT_MSG_STATE_DIR XDG_CONFIG_HOME CODEX_HOME; do t set-environment -g "$name" "${!name}"; done
 screen -f /dev/null new-session -d -s screen -x 200 -y 50 "unset TMUX; exec tmux -u -S '${TEST_DIR}/socket' attach -t work"
 sleep 1
 
@@ -261,6 +262,33 @@ expect "its instructions" "$(arguments_of "$other")" '代码审查/instructions.
 expect "its role" "$(msg list --all)" 'role: 审查其他成员的改动'
 expect "no such expert" "$(propose %0 '{"team":"x","goal":"g","members":[{"expert":"没有这个","lead":true}]}')" 'no expert called'
 expect "the experts" "$(msg experts)" "代码审查$(printf '\t')claude"
+
+# Experts for Codex and agy, only on this machine.
+experts="${XDG_CONFIG_HOME}/agent-msg/experts"
+mkdir -p "${experts}/库专家/skills/查询" "${experts}/写手"
+printf '{"type":"codex","description":"数据库","role":"查数据"}' >"${experts}/库专家/expert.json"
+printf '只用只读查询。' >"${experts}/库专家/instructions.md"
+printf -- '---\nname: 查询\ndescription: x\n---\n' >"${experts}/库专家/skills/查询/SKILL.md"
+printf '{"mcpServers":{"db":{"command":"dbtool","env":{"DB_TOKEN":"${DB_TOKEN}"}}}}' >"${experts}/库专家/mcp.json"
+printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" # not for agy
+[[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
+propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家","lead":true}]}' >/dev/null
+click '查看并决定'
+click '打开 1 个'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n 's/ 资料:库专家$//p')"
+expect "a Codex expert" "$(arguments_of "$database")" '--profile agent-msg-expert'
+# It has a Codex directory of its own: links to the real one, and the skills of the expert.
+home="$(ls -d "${AGENT_MSG_STATE_DIR}"/codex/*)"
+expect "its directory" "$(ps -ww -o args= -p "$(t display-message -p -t "$database" '#{pane_pid}')")" 'CODEX_HOME="$3"'
+profile="$(cat "${home}/agent-msg-expert.config.toml")"
+expect "its instructions" "$profile" '只用只读查询'
+expect "its MCP" "$profile" 'env_vars = ["DB_TOKEN"]'
+[[ "$profile" != *'${DB_TOKEN}'* ]] || fail "a secret would be in the profile"
+[[ -L "${home}/skills/查询" && -L "${home}/sessions" && -L "${home}/state.sqlite-wal" ]] || fail "the Codex directory is not made of links: $(ls -la "$home")"
+expect "the real directory" "$(readlink "${home}/sessions")" "${CODEX_HOME}/sessions"
+
 expect "Gemini with full access" "$(arguments_of "$member_of_team")" '--dangerously-skip-permissions --settings {"trustedWorkspaces":['
 expect "the default is kept" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"access":"full"'
 expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问一下)" "(${other})"

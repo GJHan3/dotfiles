@@ -17,7 +17,7 @@ import { expert, expertOptions, experts } from "./experts.mjs";
 const TYPES = {
   claude: ['claude "${@:4}" "$1"', 'claude "${@:4}" --resume "$2" "$1"'],
   // It would ask to be updated first; it still updates itself later.
-  codex: ['codex -c check_for_update_on_startup=false "$1"', 'codex -c check_for_update_on_startup=false resume "$2" "$1"'],
+  codex: ['codex -c check_for_update_on_startup=false "${@:4}" "$1"', 'codex -c check_for_update_on_startup=false "${@:4}" resume "$2" "$1"'],
   agy: ['agy -i "$1"', 'agy --conversation "$2" -i "$1"'],
 };
 // What the user allows a member in the sidebar: "ask" as usual, "auto" where the agent decides
@@ -138,9 +138,11 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
+  const setup = called ? expertOptions(called) : { args: [] };
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
-  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", JSON.stringify({ trustedWorkspaces: [dir] }), ...(called ? expertOptions(called) : [])];
+  if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
+  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
   const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called }).filter(([, value]) => value);
   await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
