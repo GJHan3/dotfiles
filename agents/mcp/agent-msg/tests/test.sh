@@ -466,6 +466,23 @@ expect "mcp reply" "$mcp" 'needs reply_to'
 expect "mcp without the name" "$mcp" 'user_said is required'
 expect "mcp similar name" "$mcp" "the user said 'codex9'"
 
+# An agent that ignores Enter once gets it again; one that keeps the text is reported.
+stuck="$(tmux split-window -d -P -F '#{pane_id}' -t one: "$(run_agent codex)")"
+tmux set-option -p -t "$stuck" @pane_name 卡住
+wait_for "$stuck" '›'
+msg tell --from %0 卡住 STUCK-ONCE >/dev/null
+wait_for "$stuck" '<<GOT'
+msg tell --from %0 卡住 STUCK >/dev/null
+for _ in $(seq 75); do [[ "$(msg log)" != *'stayed in the input box'* ]] || break; sleep 0.2; done
+expect "a message that stayed" "$(msg log)" 'stayed in the input box of one:卡住'
+tmux kill-pane -t "$stuck"
+# Codex shows only the end of a long text in its box, with the cursor at the first line shown.
+printf '%s' 'process.stdout.write("\x1b[2J\x1b[H› - 第二段的开头\r\n  第三段\r\n  最后一行\r\n────\r\n  ? for shortcuts\x1b[1;3H"); setInterval(() => {}, 1000);' >"${TEST_DIR}/full.mjs"
+full="$(tmux split-window -d -P -F '#{pane_id}' -t one: "DYLD_LIBRARY_PATH=${NODE_LIB} exec ${TEST_DIR}/codex ${TEST_DIR}/full.mjs")"
+sleep 1
+expect "a full box is not empty" "$(msg list --from %0 | grep "^  ${full} ")" 'busy'
+tmux kill-pane -t "$full"
+
 pid="$(cat "${AGENT_MSG_STATE_DIR}/daemon.pid")"
 tmux kill-server
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done

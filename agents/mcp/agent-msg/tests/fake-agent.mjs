@@ -1,9 +1,11 @@
 // Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
 // Submitting "work" shows the line of a working agent until the next message.
 // Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
+// A text with STUCK-ONCE ignores the first Enter, and one with STUCK all of them.
 let box = "";
 let dialog = false;
 let pasting = false;
+let ignored = false;
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdout.write("\x1b[?2004h› ");
@@ -19,6 +21,8 @@ function key(char) {
     if (char !== "\r" && char !== "2") return;
     process.stdout.write(`\r\n${char === "2" ? "DISMISSED" : "APPROVED BY MISTAKE"}\r\n› `);
     dialog = false;
+  } else if (char === "\r" && !pasting && (box.includes("STUCK-ONCE") ? !ignored && (ignored = true) : box.includes("STUCK"))) {
+    // like an agent that does not take the text now
   } else if (char === "\r" && !pasting) {
     process.stdout.write("\x1b[J");
     dialog = box === "dialog";

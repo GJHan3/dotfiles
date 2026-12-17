@@ -169,6 +169,16 @@ read_screen() {
 is_ready() { read_screen "$1" && screen_ready; }
 screen_ready() {
   [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" == 2 ]] || return 1
+  # A text of several lines can fill the box of Codex, which then shows its end only, with the
+  # cursor at the first line it shows. Text below the cursor, before the line that closes the
+  # box, means the box is not empty; only the lines that tell how to interrupt may be there.
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      *────*) break ;;
+      *[![:space:]]*) [[ "$line" == *'esc to interrupt'* || "$line" == *'esc to cancel'* ]] || return 1 ;;
+    esac
+  done <<<"${BELOW#$'\n'}"
   case "$BOX" in
     '❯ '[0-9].* | '› '[0-9].* | '> '[0-9].*) return 1 ;;
     '❯'* | '›'* | '>'*) return 0 ;;
@@ -668,7 +678,10 @@ deliver() {
     sleep 0.2
     is_ready "$target" || break
   done
-  ((i < 20)) || die "the text was not accepted by $target; check that pane"
+  if ((i == 20)); then
+    notice "a message may be left in the input box of $(label "$target"); check that pane"
+    die "the text was not accepted by $target; the user was told to check that pane"
+  fi
   if [[ "$text" == '[agent-msg '* ]]; then
     tmux capture-pane -p -t "$target" | grep -qE 'agent-msg|Pasted|pasted' ||
       die "the text was not accepted by $target; check that pane"
@@ -679,9 +692,31 @@ deliver() {
       die "the text is not in the input box of $target, so it was not sent; check that pane"
   fi
   tmux send-keys -t "$target" Enter
+  # Some agents ignore Enter at times, and the text stays in the box. Try once more, and else
+  # tell the user rather than leave it there unnoticed.
+  if ! left_box "$target" "$text"; then
+    tmux send-keys -t "$target" Enter
+    if ! left_box "$target" "$text"; then
+      notice "a message stayed in the input box of $(label "$target"); check that pane"
+      die "the message stayed in the input box of $(label "$target"), so it was not sent; the user was told to check that pane"
+    fi
+  fi
   # The target may be in a session the user is not looking at.
   [[ "$(show "$sender" '#{session_id}' 2>/dev/null)" == "$(show "$target" '#{session_id}')" ]] ||
     notice "$(label "$sender") → $(label "$target")"
+}
+
+# Whether a text left the input box after Enter, within 3 seconds: the box is empty, or the
+# end of the text is no longer where the cursor is. A long text is shown as "[Pasted ...]".
+left_box() {
+  local end=${2##*$'\n'} i
+  end=${end: -6}
+  for ((i = 0; i < 15; i++)); do
+    read_screen "$1" || return 0
+    screen_ready || [[ "$BOX" != *"$end"* && "$BOX" != *'[Pasted'* ]] && return 0
+    sleep 0.2
+  done
+  return 1
 }
 
 same_server() {
