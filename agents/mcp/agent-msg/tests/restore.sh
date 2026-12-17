@@ -10,7 +10,7 @@ unset TMUX TMUX_PANE CODEX_HOME
 NODE="$(node -p process.execPath)"
 NODE_LIB="$(dirname "$(dirname "$NODE")")/lib" # Homebrew's node needs its library
 mkdir -p "${TEST_DIR}/home" "${TEST_DIR}/state" "${TEST_DIR}/config" "${TEST_DIR}/bin" "${TEST_DIR}/项目"
-export HOME="${TEST_DIR}/home" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_CHECK=2
+export HOME="${TEST_DIR}/home" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_CHECK=2 AGENT_MSG_SELF_CHECK=0
 t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
 cleanup() {
   t kill-server 2>/dev/null || true

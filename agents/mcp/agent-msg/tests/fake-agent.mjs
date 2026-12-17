@@ -2,6 +2,7 @@
 // Submitting "work" shows the line of a working agent until the next message.
 // Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
 // A text with STUCK-ONCE ignores the first Enter, and one with STUCK all of them.
+// With FAKE_DEAF set, it shows nothing that is typed.
 let box = "";
 let dialog = false;
 let pasting = false;
@@ -17,6 +18,7 @@ process.stdin.on("data", (data) => {
   }
 });
 function key(char) {
+  if (process.env.FAKE_DEAF) return; // like an agent whose input box is judged wrongly
   if (dialog) {
     if (char !== "\r" && char !== "2") return;
     process.stdout.write(`\r\n${char === "2" ? "DISMISSED" : "APPROVED BY MISTAKE"}\r\n› `);

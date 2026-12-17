@@ -21,6 +21,7 @@ const REMIND_MS = Number(process.env.AGENT_MSG_REMIND || 600) * 1000; // tell th
 const KEEP_QUESTIONS_MS = 24 * 3600 * 1000;
 const TICK_MS = 1000;
 const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
+const SELF_CHECK_MS = 10 * 60 * 1000;
 const VISIT_MS = 10000; // how long a lookup waits for the machines behind ssh panes; only connecting takes long
 
 // Types messages into the panes, in order for each target, and reminds the user of questions
@@ -238,7 +239,13 @@ async function runDaemon() {
     tick();
     remind();
   }, TICK_MS);
+  let checked = Date.now();
   setInterval(async () => {
+    // A new version of an agent may look different, see "self-check" in agent-msg.sh.
+    if (state.servers.length && Date.now() - checked > SELF_CHECK_MS && process.env.AGENT_MSG_SELF_CHECK !== "0") {
+      checked = Date.now();
+      runScript({ tmux: state.servers[0] }, ["self-check"]);
+    }
     for (const tmux of [...state.servers]) {
       if ((await runScript({ tmux }, ["alive"])).code !== 0) {
         state.servers = state.servers.filter((other) => other !== tmux);

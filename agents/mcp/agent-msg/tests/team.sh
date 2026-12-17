@@ -12,7 +12,7 @@ fi
 TEST_DIR="$(mktemp -d /tmp/agent-team.XXXXXX)"
 unset TMUX TMUX_PANE
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
-export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" CODEX_HOME="${TEST_DIR}/codex"
+export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" CODEX_HOME="${TEST_DIR}/codex" AGENT_MSG_SELF_CHECK=0
 mkdir -p "${CODEX_HOME}/sessions" && touch "${CODEX_HOME}/state.sqlite" # what a real one has
 t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
 screen() { tmux -u -S "${TEST_DIR}/screen" "$@"; } # a terminal for the tmux under test

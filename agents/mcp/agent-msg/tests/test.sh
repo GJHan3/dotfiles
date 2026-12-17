@@ -5,7 +5,7 @@ set -euo pipefail
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR="$(mktemp -d /tmp/agent-msg.XXXXXX)" # short, because socket paths are limited
 unset TMUX TMUX_PANE
-export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=120 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2
+export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=120 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2 AGENT_MSG_SELF_CHECK=0
 export XDG_CONFIG_HOME="${TEST_DIR}/config" # not the machines that the user allowed
 cleanup() {
   tmux kill-server 2>/dev/null || true
@@ -46,6 +46,23 @@ for sample in "${PROGRAM_DIR}"/tests/screens/*.txt; do
   want=${want##*.}
   [[ "$("${PROGRAM_DIR}/agent-msg.sh" judge <"$sample")" == "$want" ]] || fail "screen ${name}: not judged ${want}"
 done
+
+# A new version of an agent is checked once: an empty box is ready, also in a low pane, and
+# typed text is busy. This Codex shows nothing that is typed, so its screen is kept.
+mkdir -p "${TEST_DIR}/check-bin"
+for agent in claude codex; do
+  deaf=''
+  [[ "$agent" == claude ]] || deaf='FAKE_DEAF=1 '
+  printf '#!/bin/sh
+[ "$1" = --version ] && { echo "1.0 (fake)"; exit; }
+exec env %sDYLD_LIBRARY_PATH=%s node %s/tests/fake-agent.mjs
+' "$deaf" "$(dirname "$(dirname "$(node -p process.execPath)")")/lib" "$PROGRAM_DIR" >"${TEST_DIR}/check-bin/${agent}"
+  chmod +x "${TEST_DIR}/check-bin/${agent}"
+done
+PATH="${TEST_DIR}/check-bin:${PATH}" AGENT_MSG_STATE_DIR="${TEST_DIR}/check" "${PROGRAM_DIR}/agent-msg.sh" self-check --wait
+expect "versions are checked once" "$(cat "${TEST_DIR}/check/checked")" $'claude 1.0 (fake)\ncodex 1.0 (fake)'
+expect "a wrong judgment keeps the screen" "$(ls "${TEST_DIR}/check/screens")" 'codex-1.0__fake_-typed.busy.txt'
+[[ "$(ls "${TEST_DIR}/check/screens")" != *claude* ]] || fail "a screen judged right was kept"
 
 # Copies, because macOS names a process after the target of a symlink.
 for agent in claude codex agy; do cp "$(node -p process.execPath)" "${TEST_DIR}/${agent}"; done
