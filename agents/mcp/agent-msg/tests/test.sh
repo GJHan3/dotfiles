@@ -64,6 +64,18 @@ expect "versions are checked once" "$(cat "${TEST_DIR}/check/checked")" $'claude
 expect "a wrong judgment keeps the screen" "$(ls "${TEST_DIR}/check/screens")" 'codex-1.0__fake_-typed.busy.txt'
 [[ "$(ls "${TEST_DIR}/check/screens")" != *claude* ]] || fail "a screen judged right was kept"
 
+# One that asks the user something first is not judged, and is tried again later.
+sed -i.bak 's/FAKE_DEAF=1/FAKE_ASKS=1/' "${TEST_DIR}/check-bin/codex"
+asks() { PATH="${TEST_DIR}/check-bin:${PATH}" AGENT_MSG_STATE_DIR="${TEST_DIR}/asks" "${PROGRAM_DIR}/agent-msg.sh" self-check --wait; }
+asks
+[[ "$(cat "${TEST_DIR}/asks/checked")" == 'claude 1.0 (fake)' ]] || fail "an agent that asks something was taken for checked"
+[[ -z "$(ls "${TEST_DIR}/asks/screens")" ]] || fail "a question of an agent was taken for a wrong judgment"
+expect "an agent that asks is remembered" "$(cat "${TEST_DIR}/asks/waiting-codex")" '1.0 (fake)'
+sed -i.bak 's/FAKE_ASKS=1//' "${TEST_DIR}/check-bin/codex"
+asks
+expect "checked after the user answered" "$(cat "${TEST_DIR}/asks/checked")" 'codex 1.0 (fake)'
+[[ ! -e "${TEST_DIR}/asks/waiting-codex" ]] || fail "an answered question is still remembered"
+
 # Copies, because macOS names a process after the target of a symlink.
 for agent in claude codex agy; do cp "$(node -p process.execPath)" "${TEST_DIR}/${agent}"; done
 NODE_LIB="$(dirname "$(dirname "$(node -p process.execPath)")")/lib" # Homebrew's node needs its library

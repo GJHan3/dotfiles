@@ -3,6 +3,7 @@
 // Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
 // A text with STUCK-ONCE ignores the first Enter, and one with STUCK all of them.
 // With FAKE_DEAF set, it shows nothing that is typed.
+// With FAKE_ASKS set, it asks something a moment after it shows its input box, as Codex does.
 let box = "";
 let dialog = false;
 let pasting = false;
@@ -10,6 +11,7 @@ let ignored = false;
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdout.write("\x1b[?2004h› ");
+if (process.env.FAKE_ASKS) setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
 process.stdin.on("data", (data) => {
   for (const part of data.split(/(\x1b\[20[01]~)/)) {
     if (part === "\x1b[200~") pasting = true;

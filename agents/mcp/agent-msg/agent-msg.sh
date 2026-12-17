@@ -211,45 +211,64 @@ judge_screen() {
 # it is judged ready, also in a low pane, and busy with text typed. A wrong judgment is shown
 # to the user, with its screen kept in the state directory for tests/screens/. The daemon
 # starts this now and then; it runs in the background and does nothing for known versions.
+# An agent may first ask something, such as whether to trust a folder or new hooks. Only the
+# user may answer that, so they are told once, and the version is tried again once a day.
 self_check() {
-  local dir=${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agent-msg} agent version place
+  local dir=${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agent-msg} agent version place waiting result
   mkdir -p "${dir}/screens" && mkdir "${dir}/self-check.lock" 2>/dev/null || return 0
   place=$(git -C "$PROGRAM_DIR" rev-parse --show-toplevel 2>/dev/null) || place=$HOME # a folder it trusts
   for agent in claude codex; do
     command -v "$agent" >/dev/null || continue
     version=$("$agent" --version 2>/dev/null | head -n 1)
     [[ -n "$version" ]] && ! grep -qxF "${agent} ${version}" "${dir}/checked" 2>/dev/null || continue
-    check_agent "$agent" "$place" "${dir}/screens/${agent}-${version//[^A-Za-z0-9.]/_}" ||
-      notice "${agent} ${version} is not judged right; see ${dir}/screens"
+    waiting="${dir}/waiting-${agent}"
+    [[ -n "${1:-}" || "$(cat "$waiting" 2>/dev/null)" != "$version" || -z "$(find "$waiting" -mtime -1)" ]] || continue
+    result=0
+    check_agent "$agent" "$place" "${dir}/screens/${agent}-${version//[^A-Za-z0-9.]/_}" || result=$?
+    if ((result == 2)); then
+      [[ -z "${1:-}" && "$(cat "$waiting" 2>/dev/null)" == "$version" ]] ||
+        notice "${agent} asks you something when it starts; open it in ${place} and answer"
+      echo "$version" >"$waiting"
+      continue
+    fi
+    rm -f "$waiting"
+    ((result == 0)) || notice "${agent} ${version} is not judged right; see ${dir}/screens"
     echo "${agent} ${version}" >>"${dir}/checked" # once, also when it failed
   done
   rmdir "${dir}/self-check.lock"
 }
 
-# check_agent <agent> <folder> <file prefix>: whether its screens are judged right.
+# Whether the screen shows a menu with numbered choices, one of them selected.
+screen_asks() { grep -qE '^ *(❯|›|>) [0-9]+\. ' <<<"${ABOVE}"$'\n'"${BOX}${BELOW}"; }
+
+# check_agent <agent> <folder> <file prefix>: whether its screens are judged right. Returns 2
+# when it asks the user something, so that they cannot be judged.
 check_agent() {
   local server="agent-msg-check-$$" start=$1 result=0
   [[ "$1" != codex ]] || start="codex -c check_for_update_on_startup=false"
   on_check() { tmux -L "$server" "$@"; }
-  judged() { # judged <state> <name>: wait up to $3 seconds for it; keep the screen if not
+  judged() { # judged <state> <name>: wait up to $3 seconds for it; set result and keep the screen if not
     local i
     for ((i = 0; i < ${3:-3} * 2; i++)); do
       parse_screen < <(on_check display-message -p -t check: "$SCREEN_FORMAT" \; capture-pane -p -t check:)
+      if screen_asks; then result=2; return 1; fi
       judge_screen
       [[ "$STATE" != "$1" ]] || return 0
       sleep 0.5
     done
     { on_check display-message -p -t check: "$SCREEN_FORMAT"; on_check capture-pane -p -t check:; } >"${4}-${2}.${1}.txt"
+    result=1
     return 1
   }
   on_check -f /dev/null new-session -d -s check -x 120 -y 30 -c "$2" "$start" || return 1
   if judged ready idle 60 "$3"; then
+    sleep 5 # Codex shows its input box first, and asks about hooks a few seconds later
     on_check resize-window -t check: -y 18
-    judged ready low 3 "$3" || result=1
-    on_check send-keys -t check: -l 'agent-msg check'
-    judged busy typed 3 "$3" || result=1
-  else
-    result=1
+    judged ready low 3 "$3"
+    if ((result != 2)); then
+      on_check send-keys -t check: -l 'agent-msg check'
+      judged busy typed 3 "$3"
+    fi
   fi
   on_check kill-server
   return "$result"
@@ -828,7 +847,7 @@ case ${1:-} in
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
   plan-check) plan_check; exit 0 ;;
   judge) parse_screen; judge_screen; echo "$STATE"; exit ;;
-  self-check) if [[ "${2:-}" == --wait ]]; then self_check; else (self_check </dev/null >/dev/null 2>&1 &); fi; exit 0 ;; # a screen as tests/screens/ keeps it, on stdin
+  self-check) if [[ "${2:-}" == --wait ]]; then self_check now; else (self_check </dev/null >/dev/null 2>&1 &); fi; exit 0 ;; # a screen as tests/screens/ keeps it, on stdin
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
