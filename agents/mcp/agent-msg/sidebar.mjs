@@ -54,6 +54,8 @@ const parse = (text, fallback) => {
 // "machine/session:name" -> "machine:name", and "session:name" -> "name".
 const withoutSession = (label) => label.match(/^(?:([^/:]+)\/)?(?:[^:]*:)?(.*)$/).slice(1).filter(Boolean).join(":");
 const kindOf = (label) => label.match(/(?:^|:)(claude|codex|agy)(?:-\d+)?$/)?.[1] ?? "text";
+// What an agent is in its team, after its name.
+const titles = ({ lead, architect, leader }) => [lead && " ★", architect && " 🏛 架构", leader && " ♛ 领导"].filter(Boolean).join("");
 // "session:name" with a quiet session and the color of the agent.
 const colored = (label, kind = kindOf(label)) => {
   const at = label.indexOf(":") + 1;
@@ -99,6 +101,7 @@ function parseAgents(list) {
     const team = text.match(/^ {8}team: (.*?)( \(lead\))?$/);
     if (team && found.length) Object.assign(found.at(-1), { team: clean(team[1]), lead: Boolean(team[2]) });
     if (text.startsWith("        leader of: ") && found.length) found.at(-1).leader = true;
+    if (text === "        architect of the team" && found.length) found.at(-1).architect = true;
     if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
   }
   return found;
@@ -322,7 +325,7 @@ function closedTeamRows(team, width) {
   const busy = revived.startsWith("正在");
   const rows = [
     { parts: [["bold", clean(name)]], right: [["dim", ` ${team.paused ? "暂停于 " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`]] },
-    ...members.map(({ name, lead, type, conversation }) => ({ parts: [[type, clean(name)], ["wait", lead ? " ★ 组长" : ""]], right: [["dim", conversation ? "" : " 重新开始"]] })),
+    ...members.map(({ name, lead, architect, type, conversation }) => ({ parts: [[type, clean(name)], ["wait", titles({ lead, architect })]], right: [["dim", conversation ? "" : " 重新开始"]] })),
     ...wrap(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", width - 6).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
     ...(busy ? [] : [{ parts: [["offButton", forgetting ? " 确认删除？ " : " 删除 "]], act: () => forgetTeam(team), right: [["onButton", "   恢复   "]], rightAct: () => revive(team) }]),
   ];
@@ -333,7 +336,7 @@ function closedTeamRows(team, width) {
 
 const editor = [join(dirname(script), "../../../tmux/rename-inline.sh"), join(homedir(), ".config/tmux/rename-inline.sh")].find(existsSync);
 const typeLabels = { claude: "claude", codex: "codex", agy: "gemini·agy" };
-let installed = Object.keys(typeLabels); // what the user's shell can start
+let installed = ["claude", "codex"]; // what the user's shell can start, of the types that members can have
 const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
 // How much new members may do without asking, as this user chose on this machine. Agents
 // propose a team, but never this. Keep in step with ACCESS in team.mjs.
@@ -404,7 +407,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, access, expert }) => ({ name, type, role, dir, lead, access: accessFor(type, access), expert })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, architect, access, expert }) => ({ name, type, role, dir, lead, architect, access: accessFor(type, access), expert })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -537,8 +540,8 @@ function buildExperts(height, width) {
   return [...top, ...list.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
-function memberCard(member, width, makeLead, remove) {
-  const { name, type, role, on, dir, lead } = member;
+function memberCard(member, width, makeLead, remove, makeArchitect) {
+  const { name, type, role, on, dir, lead, architect } = member;
   const access = accessFor(type, member.access);
   const levels = levelsOf(type);
   const [style, , , text] = LEVELS[access];
@@ -549,7 +552,7 @@ function memberCard(member, width, makeLead, remove) {
     delete member.expert; // an expert has its type
   };
   const rows = [
-    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", lead ? " ★ 组长" : ""]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
+    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", titles({ lead, architect })]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
     ...(expertList.length || member.expert
@@ -558,7 +561,7 @@ function memberCard(member, width, makeLead, remove) {
     { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
     { parts: [[style, text]] },
     {},
-    { parts: [["offButton", " 改名字 "]], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设为组长 "]], act: change("name"), rightAct: makeLead },
+    { parts: [["offButton", " 改名字 "], ...(makeArchitect ? [["text", " "], architect ? ["wait", " 🏛 架构 "] : ["offButton", " 🏛 设架构 ", makeArchitect]] : [])], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设组长 "]], act: change("name"), rightAct: makeLead },
   ];
   const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
   return [{ ...first, right: [["bad", " ✕ "], ...first.right], rightAct: remove }, ...rest];
@@ -572,6 +575,16 @@ function buildTeam(proposal, height, width) {
   const chosen = members.filter(({ on }) => on);
   const needsLead = members.some(({ lead }) => lead) || !there.length;
   const makeLead = (member) => needsLead && (() => members.forEach((other) => (other.lead = other === member)));
+  // The architect of a new team; the lead goes with it, unless the user chose another one.
+  const makeArchitect = (member) =>
+    !there.length &&
+    (() => {
+      const follow = !members.some(({ lead, architect }) => lead && !architect);
+      for (const other of members) {
+        other.architect = other === member;
+        if (follow) other.lead = other === member;
+      }
+    });
   const busy = teamStatus.startsWith("正在");
   const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(there.length ? "团队加人申请" : "组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
   const body = [
@@ -590,14 +603,15 @@ function buildTeam(proposal, height, width) {
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
-    ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1))),
+    ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1), makeArchitect(member) || undefined)),
     ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
+  const noArchitect = !there.length && chosen.length && !chosen.some(({ architect }) => architect);
   const noLead = needsLead && chosen.length && !chosen.some(({ lead }) => lead);
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : noLead ? "还没有组长，点成员的“☆ 设为组长”" : "";
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : noArchitect ? "还没有架构，点成员的“🏛 设架构”" : noLead ? "还没有组长，点成员的“☆ 设组长”" : "";
   const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
   const status = teamStatus || missing || "点名字选择或取消，点 ✕ 删除。每个成员都会消耗额度";
   const bottom = [
@@ -756,10 +770,10 @@ function build(height, width) {
       out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " 当前会话 " : ""]] });
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
-          const { pane, state, kind, name, host, role, lead, leader } = agent;
+          const { pane, state, kind, name, host, role, leader } = agent;
           const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
-          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", lead ? " ★ 组长" : leader ? " ♛ 领导" : ""], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
+          out.push({ pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", titles(agent)], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
           if (role || (leader && local)) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role || "✎ 写职责，例如听谁安排"]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];

@@ -51,9 +51,9 @@ sleep 1
 # The sidebar is only allowed to do this, so a pane stands in for it.
 button="$(t new-window -d -P -F '#{pane_id}' -t 工作: 'exec cat')"
 t set-option -p -t "$button" @agent_msg_sidebar 1
-printf '{"team":"贪吃蛇","goal":"做游戏","members":[{"name":"架构","type":"claude","role":"设计","lead":true},{"name":"开发","type":"codex","role":"写代码"},{"name":"测试","type":"claude","role":"写测试"}]}' |
+printf '{"team":"贪吃蛇","goal":"做游戏","members":[{"name":"架构","type":"claude","role":"设计","architect":true},{"name":"开发","type":"codex","role":"写代码"},{"name":"测试","type":"claude","role":"写测试"}]}' |
   msg propose --from %0 >/dev/null
-printf '{"team":"贪吃蛇","members":[{"name":"架构","type":"claude","role":"设计","lead":true,"dir":"%s"},{"name":"开发","type":"codex","role":"写代码","dir":"%s","access":"auto"},{"name":"测试","expert":"代码审查","role":"写测试","dir":"%s"}]}' \
+printf '{"team":"贪吃蛇","members":[{"name":"架构","type":"claude","role":"设计","architect":true,"lead":true,"dir":"%s"},{"name":"开发","type":"codex","role":"写代码","dir":"%s","access":"auto"},{"name":"测试","expert":"代码审查","role":"写测试","dir":"%s"}]}' \
   "${TEST_DIR}/项目" "${TEST_DIR}/项目" "${TEST_DIR}/项目" | msg team --from "$button" open 1
 wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
@@ -128,6 +128,7 @@ sleep 1
 expect "the lead goes on after a pause" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "resume ${lead}"
 expect "the reason" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" '团队之前被用户暂停了'
 expect "the plan stays" "$(msg list --all)" 'plan: 1/2 steps done; blocked: 写蛇'
+expect "the architect stays" "$(t display-message -p -t "$(pane_named 贪吃蛇:架构)" '#{@team_architect}')" 1
 
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
 msg team --from "$button" forget "$id"

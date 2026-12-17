@@ -31,6 +31,9 @@ const ACCESS = {
   codex: { auto: "--approve-for-me", full: "--dangerously-bypass-approvals-and-sandbox" }, // auto stays in its sandbox
   agy: { auto: '--mode auto --settings "$3"', full: '--dangerously-skip-permissions --settings "$3"' },
 };
+// Gemini (agy) can lead teams, and is in TYPES and ACCESS for teams that were saved before,
+// but new members are only these.
+const MEMBER_TYPES = ["claude", "codex"];
 export const accessOf = (type, access) => (ACCESS[type]?.[access] ? access : "ask");
 const MAX_MEMBERS = 4; // of a team with its lead, and
 const MAX_TEAMS = 3; // of a leader, because each agent uses the quota of the user
@@ -60,22 +63,23 @@ function checkMembers(members, base) {
     const known = member?.expert ? expert(String(member.expert)) : undefined;
     if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
     const type = known?.type ?? (member?.type === "gemini" ? "agy" : member?.type); // agy is the CLI for Gemini
-    const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
-    if (!Object.hasOwn(TYPES, type)) throw new Error(`type must be one of: ${Object.keys(TYPES).join(", ")}`);
+    const [name, role] = [cleanName(member?.name || known?.name || (member?.architect ? "架构" : "")), oneLine(member?.role || known?.role, 300)];
+    if (type === "agy") throw new Error("Gemini (agy) can lead a team, but cannot be a member; choose claude or codex");
+    if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), access: accessOf(type, member.access), expert: member.expert };
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: Boolean(member.architect), access: accessOf(type, member.access), expert: member.expert };
   });
 }
 
-// All members of teams: { pane, leader, team, name, lead }.
+// All members of teams: { pane, leader, team, name, lead, architect }.
 async function everybody() {
-  const list = await tmux("list-panes", "-a", "-F", "#{pane_id}\t#{@agent_lead}\t#{@team_name}\t#{@team_lead}\t#{@pane_name}");
+  const list = await tmux("list-panes", "-a", "-F", "#{pane_id}\t#{@agent_lead}\t#{@team_name}\t#{@team_lead}\t#{@pane_name}\t#{@team_architect}");
   return list
     .split("\n")
     .map((text) => text.split("\t"))
     .filter(([, leader, team]) => leader && team)
-    .map(([pane, leader, team, lead, name]) => ({ pane, leader, team, name, lead: lead === "1" }));
+    .map(([pane, leader, team, lead, name, architect]) => ({ pane, leader, team, name, lead: lead === "1", architect: architect === "1" }));
 }
 
 // The members that a team of this leader has already, after checking that the new ones fit.
@@ -86,6 +90,11 @@ async function checkTeam(leader, team, wanted) {
   if (there.length + wanted.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members, and 「${team}」 has ${there.length} already`);
   const teams = new Set(own.map((member) => member.team)).add(team);
   if (teams.size > MAX_TEAMS) throw new Error(`a leader has at most ${MAX_TEAMS} teams; the user can close one first`);
+  // A new team has one architect, who is also its lead unless another member only coordinates.
+  const architects = [...there, ...wanted].filter(({ architect }) => architect).length;
+  if (!there.length && architects !== 1) throw new Error(architects ? "a team has only one architect" : "a new team needs an architect: architect=true for the member who designs it");
+  if (there.length && wanted.some(({ architect }) => architect)) throw new Error(`「${team}」 has its architect already`);
+  if (!there.length && !wanted.some(({ lead }) => lead)) wanted.find(({ architect }) => architect).lead = true;
   const leads = [...there, ...wanted].filter(({ lead }) => lead).length;
   if (leads !== 1) throw new Error(leads ? "a team has only one lead" : "one member must be the team lead: lead=true");
   return there;
@@ -103,16 +112,20 @@ async function propose(leader, from) {
 
 // What a member reads first. The user has seen the goal and all the roles.
 function briefing(member, { goal, dir: project, from }, team, all) {
-  const { name, role, dir, lead } = member;
+  const { name, role, dir, lead, architect } = member;
   const others = all.filter((other) => other !== member);
   const head = others.find((other) => other.lead);
-  const list = others.map((other) => `- ${other.name}${other.lead ? "（组长）" : ""}${other.role ? `：${other.role}` : ""}`).join("\n");
+  const list = others.map((other) => `- ${other.name}${[other.lead && "组长", other.architect && "架构"].filter(Boolean).map((title) => `（${title}）`).join("")}${other.role ? `：${other.role}` : ""}`).join("\n");
+  const designer = others.find((other) => other.architect);
   return [
     `${firstLine(team, lead, name)}，由用户在 AI中心里批准打开。`,
     `你的工作目录：${dir}`,
     dir !== project && `领导的目录：${project}`,
     goal && `团队目标：${goal}`,
     `你的职责：${role}`,
+    architect
+      ? `你是团队的架构：负责整体设计、模块和接口的划分、技术选型，其他人按你的设计做。${lead ? "你同时是组长。" : "设计好后交给组长，由组长派活；有人偏离设计时告诉组长。"}`
+      : designer && `架构是${designer.name}：整体设计、接口和技术选型听它的，有疑问先问它。`,
     list && `${lead ? "你的组员" : "团队其他人"}：\n${list}`,
     ...(lead
       ? [
@@ -161,7 +174,7 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
   const session = await show(leader, "#{session_id}");
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
-    const options = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_id": id };
+    const options = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id };
     const pane = await openAgent(member, text(member), place, options);
     beside ??= pane;
     opened(member, pane);
@@ -204,7 +217,7 @@ async function open(id) {
     throw error;
   }
   await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
-  const list = opened.map(({ name, pane, type, role, dir, lead }) => `- ${name}${lead ? "（组长）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n");
+  const list = opened.map(({ name, pane, type, role, dir, lead, architect }) => `- ${name}${lead ? "（组长）" : ""}${architect ? "（架构）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
   await tell(
@@ -326,8 +339,8 @@ async function changeRole(pane, to) {
 // The agents that the user's shell can start.
 async function types() {
   const shell = await tmux("show-options", "-gv", "default-shell");
-  const found = await run(shell, ["-ic", `command -v ${Object.keys(TYPES).join(" ")}; true`]).catch(() => "");
-  console.log(Object.keys(TYPES).filter((type) => new RegExp(`(^|[/\\s])${type}(=|$)`, "m").test(found)).join(" "));
+  const found = await run(shell, ["-ic", `command -v ${MEMBER_TYPES.join(" ")}; true`]).catch(() => "");
+  console.log(MEMBER_TYPES.filter((type) => new RegExp(`(^|[/\\s])${type}(=|$)`, "m").test(found)).join(" "));
 }
 
 const [action, ...args] = process.argv.slice(2);

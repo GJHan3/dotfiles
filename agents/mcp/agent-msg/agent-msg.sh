@@ -804,6 +804,7 @@ case ${1:-} in
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
       team=$(show "$pane" '#{?#{@team_name},#{@team_name}#{?#{@team_lead}, (lead),},}')
       [[ -z "$team" ]] || printf '        team: %s\n' "$team"
+      [[ "$(show "$pane" '#{@team_architect}')" != 1 ]] || printf '        architect of the team\n'
       [[ "$team" != *' (lead)' ]] || plan_of "$(show "$pane" '#{@team_id}')"
       grep "^${pane}"$'\t' <<<"$teams" | while IFS=$'\t' read -r _ id team; do
         printf '        leader of: %s\n' "$team"

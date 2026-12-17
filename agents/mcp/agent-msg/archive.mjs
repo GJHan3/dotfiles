@@ -99,7 +99,7 @@ function findConversation({ type, pid }, processes, briefing) {
 // --- saving ---
 
 const typeOf = (command) => (/^codex/.test(command) ? "codex" : /^(agy|antigravity)$/.test(command) ? "agy" : /^(claude|\d+\.\d+\.\d+)$/.test(command) ? "claude" : "");
-const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert"];
+const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert", "@team_architect"];
 
 // All panes with what the teams need to know: pane, pid, dir, type, session, and the options.
 export async function panes() {
@@ -158,7 +158,7 @@ export async function saveTeams(server, goals = {}) {
         members: group.map((pane) => {
           const known = before?.members.find((member) => member.pane === pane.pane && member.server === server);
           const lead = pane.team_lead === "1";
-          return { ...describe(pane, known, firstLine(team, lead, pane.pane_name)), lead };
+          return { ...describe(pane, known, firstLine(team, lead, pane.pane_name)), lead, architect: pane.team_architect === "1" };
         }),
       });
     }

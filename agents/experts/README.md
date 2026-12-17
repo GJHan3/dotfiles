@@ -64,7 +64,7 @@
 
 | 字段 | 含义 |
 |---|---|
-| `type` | `claude`（默认）或 `codex`，两者能加载的内容不同，见下表。Gemini（agy）不能为单次运行加载说明和 MCP，所以不支持 |
+| `type` | `claude`（默认）或 `codex`，两者能加载的内容不同，见下表。Gemini（agy）不能当团队成员，所以没有 Gemini 专家 |
 | `description` | 一句话介绍，领导组队时靠它挑人 |
 | `role` | 默认职责，组队时可以改 |
 | `model` | 模型，例如 `opus`、`sonnet` |

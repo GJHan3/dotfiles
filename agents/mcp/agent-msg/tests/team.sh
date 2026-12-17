@@ -112,25 +112,28 @@ propose() { printf '%s' "$2" | msg propose --from "$1"; }
 member() { printf '{"name":"%s","type":"%s","role":"%s"}' "$@"; }
 # team <name> <member>...: the first one is the lead; more <name> <member>...: without a lead.
 more() { local name=$1 IFS=,; shift; printf '{"team":"%s","goal":"加上登录功能","members":[%s]}' "$name" "$*"; }
-team() { local name=$1 first=$2; shift 2; more "$name" "${first%\}},\"lead\":true}" "$@"; }
+team() { local name=$1 first=$2; shift 2; more "$name" "${first%\}},\"architect\":true}" "$@"; }
 
 # What an agent must not do.
 one="$(member 开发 claude 写代码)"
 expect "too many" "$(propose %0 "$(team 登录 "$one" "$one" "$one" "$one" "$one")")" 'at most 4 members'
 expect "unknown type" "$(propose %0 "$(team 登录 "$(member x 'rm -rf' y)")")" 'type must be one of'
+expect "Gemini as a member" "$(propose %0 "$(team 登录 "$(member x agy y)")")" 'cannot be a member'
+expect "Gemini by its name" "$(propose %0 "$(team 登录 "$(member x gemini y)")")" 'cannot be a member'
 expect "no role" "$(propose %0 "$(team 登录 "$(member x claude '')")")" 'needs a name and a role'
 expect "no directory" "$(propose %0 '{"goal":"x","members":[{"name":"x","type":"claude","role":"y","dir":"没有"}]}')" 'no such directory'
-expect "no lead" "$(propose %0 "$(more 登录 "$one")")" 'must be the team lead'
+expect "no architect" "$(propose %0 "$(more 登录 "$one")")" 'needs an architect'
+expect "two architects" "$(propose %0 "$(team 登录 "$one" "${one%\}},\"architect\":true}")")" 'only one architect'
+expect "two leads" "$(propose %0 "$(team 登录 "${one%\}},\"lead\":true}" "${one%\}},\"lead\":true}")")" 'only one lead'
 expect "no team name" "$(propose %0 "$(team '' "$one")")" 'team is required'
 expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open 1)" 'only the user can do this'
 [[ "$(t list-panes -a -F x | grep -c x)" == 1 ]] || fail "something was opened without the user"
 
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
-expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')" "$(member 测试 gemini 补测试)")")" 'Nothing is open yet'
+expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')" "$(member 测试 claude 补测试)")")" 'Nothing is open yet'
 click '查看并决定'
 wait_for '组队申请'
 wait_for '3 / 3 人'
-wait_for 'gemini·agy'
 click ' 测试 '
 wait_for '2 / 3 人'
 # A role is changed in a box that closes with a click elsewhere.
@@ -171,8 +174,13 @@ wait_for '有风险时才问'
 choose_after 'codex ⇄' '🔓 完全'
 wait_for '什么都不问'
 # Another lead and another name for the team.
-click '☆ 设为组长'
-wait_for '审查 ★ 组长'
+wait_for '🏛 架构 '
+click '☆ 设组长'
+wait_for '审查 ★'
+wait_for '🏛 架构'
+# The architect can change, too; the lead stays.
+click '🏛 设架构'
+wait_for '审查 ★ 🏛 架构'
 click '改团队名'
 wait_box "登录"
 screen send-keys -t screen -l 组
@@ -187,9 +195,10 @@ done
 expect "role" "$list" 'role: 写登录接口和页面'
 expect "role" "$list" 'role: 检查改动，不修改文件'
 expect "team lead" "$list" 'team: 登录组 (lead)'
+expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
-wait_for '审查 ★ 组长'
+wait_for '审查 ★'
 [[ ! -e "${TEST_DIR}/ran" ]] || fail "a name ran a command"
 IFS=' ' read -r first second <<<"$(t list-panes -t 登录组 -F '#{pane_id}' | tr '\n' ' ')"
 expect "changed directory" "$(t display-message -p -t "$first" '#{pane_current_path}')" '项目 1/接口#(touch ran)'
@@ -273,8 +282,8 @@ expect "a full team" "$(propose %0 "$(more 登录组 "$one")")" 'has 4 already'
 for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$second")" != *来了新组员* ]] || break; sleep 0.2; done
 expect "the team lead is told" "$(t capture-pane -p -J -S - -t "$second")" '来了新组员'
 
-# A second team of the same leader can have the same names. Gemini is allowed by default here.
-propose %0 "$(team 支付 "$(printf '{"name":"审查","expert":"代码审查"}')" "$(member 甲 agy 写四)")" >/dev/null
+# A second team of the same leader can have the same names.
+propose %0 "$(team 支付 "$(printf '{"name":"审查","expert":"代码审查"}')" "$(member 甲 codex 写四)")" >/dev/null
 click '查看并决定'
 # The default changes from automatic to full access, and applies to this proposal, too.
 wait_for '默认'
@@ -305,7 +314,7 @@ printf -- '---\nname: 查询\ndescription: x\n---\n' >"${experts}/库专家/skil
 printf '{"mcpServers":{"db":{"command":"dbtool","env":{"DB_TOKEN":"${DB_TOKEN}"}}}}' >"${experts}/库专家/mcp.json"
 printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" # not for agy
 [[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
-propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家","lead":true}]}' >/dev/null
+propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家","architect":true}]}' >/dev/null
 click '查看并决定'
 click '打开 1 个'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
@@ -322,7 +331,7 @@ expect "its MCP" "$profile" 'env_vars = ["DB_TOKEN"]'
 [[ -L "${home}/skills/查询" && -L "${home}/sessions" && -L "${home}/state.sqlite-wal" ]] || fail "the Codex directory is not made of links: $(ls -la "$home")"
 expect "the real directory" "$(readlink "${home}/sessions")" "${CODEX_HOME}/sessions"
 
-expect "Gemini with full access" "$(arguments_of "$member_of_team")" '--dangerously-skip-permissions --settings {"trustedWorkspaces":['
+expect "Codex with full access" "$(arguments_of "$member_of_team")" '--dangerously-bypass-approvals-and-sandbox'
 expect "the default is kept" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"access":"full"'
 expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问一下)" "(${other})"
 # Within a team, which includes its leader, messages are not limited by default.
@@ -342,4 +351,8 @@ expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
 wait_for '已到上限'
 click '清零'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
+# Gemini can lead a team.
+gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
+sleep 1
+expect "Gemini as the leader" "$(propose "$gemini" "$(team 文档 "$(member 写手 claude 写文档)")")" 'Nothing is open yet'
 echo "agent-msg team tests passed"
