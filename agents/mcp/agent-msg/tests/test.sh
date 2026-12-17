@@ -220,8 +220,8 @@ msg stop >/dev/null
 export AGENT_MSG_EXPIRE=120
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
-for _ in 1 2 3 4 5 6 7 8 9 10; do last="$(msg send --from %0 claude x)"; done
-expect "limit" "$last" 'limit of 10 messages'
+for _ in $(seq 30); do last="$(msg send --from %0 claude x)"; done
+expect "limit" "$last" 'limit of 30 messages'
 
 # The status bar starts it again after a crash, but not after "stop".
 daemon_is() {

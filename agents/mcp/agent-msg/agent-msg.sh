@@ -5,8 +5,13 @@
 # daemon.mjs queues the messages and calls "deliver" here to type them.
 set -uo pipefail
 
-MAX_MESSAGES=10   # per pair of panes
-WINDOW_SECONDS=1800
+# Messages per pair of agents in a window of time, so that agents cannot talk forever. Within
+# a team, which includes its leader, there is no limit by default. The user can change these in
+# the sidebar, which writes them to SETTINGS_FILE.
+MAX_MESSAGES=30
+MAX_TEAM_MESSAGES=0 # 0: no limit
+WINDOW_MINUTES=30
+SETTINGS_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/agent-msg/team.json"
 SIDEBAR_WIDTH=36
 HOSTS_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/agent-msg/hosts" # SSH names, one per line
 # Agents may start this with a short PATH.
@@ -477,20 +482,42 @@ notice() {
   done
 }
 
-# Count messages between two panes, so that agents cannot talk forever.
+# A number from the settings, such as "teamMessages", or the default in "$2".
+setting() {
+  local value
+  value=$(sed -n "s/.*\"$1\" *: *\([0-9][0-9]*\).*/\1/p" "$SETTINGS_FILE" 2>/dev/null | head -n 1)
+  echo "${value:-$2}"
+}
+
+# Whether two panes are in the same team, or one opened the team of the other.
+same_team() {
+  local a b
+  [[ "$2" == %* ]] || return 1
+  a=$(show "$1" $'#{@team_id}\t#{@agent_lead}' 2>/dev/null) || return 1
+  b=$(show "$2" $'#{@team_id}\t#{@agent_lead}' 2>/dev/null) || return 1
+  [[ -n "${a%%$'\t'*}" && "${a%%$'\t'*}" == "${b%%$'\t'*}" ]] || [[ "${a#*$'\t'}" == "$2" || "${b#*$'\t'}" == "$1" ]]
+}
+
+# Count messages between two panes, so that agents cannot talk forever. "$3": the other
+# one as it was written.
 count_message() {
-  local a=${1#%} b=${2#%} key now start marks
+  local a=${1#%} b=${2#%} key now start marks limit window
+  if same_team "$1" "$2"; then limit=$(setting teamMessages "$MAX_TEAM_MESSAGES"); else limit=$(setting messages "$MAX_MESSAGES"); fi
+  ((limit > 0)) || return 0
+  window=$(($(setting minutes "$WINDOW_MINUTES") * 60))
   [[ "$b" == *[!0-9]* ]] || ((a < b)) || { key=$a; a=$b; b=$key; } # b may be another machine
   key="@agent_msg_${a}_${b}"
   now=$(date +%s)
   read -r start marks <<<"$(tmux show-options -gqv "$key")"
-  if [[ -z "${start:-}" ]] || ((now - start > WINDOW_SECONDS)); then tmux set-option -g "$key" "$now "; fi
+  if [[ -z "${start:-}" ]] || ((now - start > window)); then tmux set-option -g "$key" "$now "; fi
   # One mark per message: appending is atomic, so parallel senders are all counted.
   tmux set-option -ga "$key" x
   read -r start marks <<<"$(tmux show-options -gqv "$key")"
   COUNT=${#marks}
-  ((COUNT <= MAX_MESSAGES)) ||
-    die "limit of ${MAX_MESSAGES} messages reached with this agent. Stop here and tell the user; only the user may run: agent-msg reset"
+  ((COUNT <= limit)) && return 0
+  # The sidebar shows this until the user clears the counts.
+  tmux set-option -g @agent_msg_limited "$(label "$1") ↔ $([[ "$2" == %* ]] && label "$2" || echo "$3")"
+  die "limit of ${limit} messages in $((window / 60)) minutes reached with this agent. Stop here and tell the user; only the user may clear it, in the sidebar or with: agent-msg reset"
 }
 
 # Name and address of a pane as the agent in "$2" would write them: the address names the
@@ -558,7 +585,7 @@ send() {
   # Text from a pane without an agent was typed by the user, so it gets no header.
   if [[ -n "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]]; then
     other=${host:-$target}
-    count_message "$SELF" "${other//[!A-Za-z0-9%-]/_}"
+    count_message "$SELF" "${other//[!A-Za-z0-9%-]/_}" "$other"
   else
     [[ -z "$host" ]] || die "ask from an agent's pane, because the answer is typed into it"
     raw=1

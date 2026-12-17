@@ -293,21 +293,34 @@ const choices = (chosen, choose, gap = " ") =>
   ]);
 const levelsOf = () => ["ask", "auto", "full"];
 const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
+const settings = () => parse(read2(settingsFile), {});
+function saveSettings(change) {
+  mkdirSync(dirname(settingsFile), { recursive: true });
+  const { free, ...before } = settings();
+  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...before, ...change }));
+  renameSync(`${settingsFile}.tmp`, settingsFile);
+}
 const defaultAccess = () => {
-  const { access, free } = parse(read2(settingsFile), {});
+  const { access, free } = settings();
   return access in LEVELS ? access : free ? "full" : "auto";
 };
 const accessFor = (type, access = defaultAccess()) => (levelsOf(type).includes(access) ? access : "auto");
-function setDefaultAccess(access) {
-  mkdirSync(dirname(settingsFile), { recursive: true });
-  const { free, ...settings } = parse(read2(settingsFile), {});
-  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...settings, access }));
-  renameSync(`${settingsFile}.tmp`, settingsFile);
-}
+const setDefaultAccess = (access) => saveSettings({ access });
+// How many messages two agents may send each other, and in how many minutes; 0 is no limit.
+// agent-msg.sh reads them, and has the same defaults.
+const LIMITS = { minutes: 30, teamMessages: 0, messages: 30 };
+const limits = () => {
+  const saved = settings().limits ?? {};
+  return Object.fromEntries(Object.entries(LIMITS).map(([key, value]) => [key, Number.isInteger(saved[key]) && saved[key] >= 0 ? saved[key] : value]));
+};
 let browsing; // { member, dir, note } while the user picks the directory of a member
 let picking; // { member, back } while the user picks an expert for a member
 let expertList = []; // { name, type, description }, see experts.mjs
 let teamStatus = ""; // what happens after the decision, or why it failed
+let configuring = false; // show the settings instead
+let settingStatus = ""; // what happened to the last change
+let counted = 0; // pairs of agents whose messages are counted now
+let limited = ""; // the two agents that reached the limit, until the user clears the counts
 
 // Let the user edit a text in a box on a row of this pane; null when nothing changed.
 async function edit(text, row) {
@@ -546,6 +559,55 @@ function buildTeam(proposal, height, width) {
   if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
   return [...top, ...body.slice(scrolled, scrolled + room), {}, ...bottom].slice(0, height);
 }
+async function changeLimit(key, row) {
+  const text = await edit(String(limits()[key]), row);
+  if (text === null) return;
+  const number = Number(text.trim());
+  if (!/^\d+$/.test(text.trim()) || (key === "minutes" && number < 1)) settingStatus = key === "minutes" ? "计数时长要填 1 以上的整数" : "要填整数，0 表示不限制";
+  else {
+    saveSettings({ limits: { ...limits(), [key]: number } });
+    settingStatus = "已保存，下一条消息起生效";
+  }
+  draw();
+}
+
+async function clearCounts() {
+  settingStatus = (await run(script, ["reset"])) === null ? "清零失败" : "已清零";
+  [counted, limited] = [0, ""];
+}
+
+function buildSettings(height, width) {
+  const { minutes, teamMessages, messages } = limits();
+  const most = (count) => (count ? `${count} 条 ` : "不限制 ");
+  const limit = (title, value, key) => ({ parts: [["text", `  ${title}`]], right: [["bold", value], ["offButton", " 改 "]], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) });
+  const [style, , , text] = LEVELS[defaultAccess()];
+  const list = [
+    { ...back, act: () => ((configuring = false), (settingStatus = "")) },
+    {},
+    heading("设置", 0),
+    {},
+    { parts: [["bold", "  消息上限"]] },
+    ...wrap("两个 agent 之间，一段时间内最多互发几条消息。Team：同一团队，含领导；Other：其余", width - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
+    {},
+    limit("计数时长", `${minutes} 分钟 `, "minutes"),
+    limit("Team", most(teamMessages), "teamMessages"),
+    limit("Other", most(messages), "messages"),
+    { parts: [["dim", "  填 0 表示不限制"]] },
+    {},
+    { parts: [["text", "  正在计数 "], ["bold", String(counted)], ["text", " 对"]], right: [["offButton", " 清零 "]], rightAct: clearCounts },
+    ...(limited ? [...wrap(`⚠ ${limited} 已到上限`, width - 2), "清零后才能继续"].map((line) => ({ parts: [["bad", `  ${line}`]] })) : []),
+    ...(settingStatus ? wrap(settingStatus, width - 2).map((line) => ({ parts: [[/失败|要填/.test(settingStatus) ? "bad" : "good", `  ${line}`]] })) : []),
+    {},
+    { parts: [["bold", "  组队默认权限"]] },
+    { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
+    { parts: [[style, `  ${text}`]] },
+  ];
+  const last = Math.max(list.length - height, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  return list.slice(scrolled, scrolled + height);
+}
+
 const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server);
 
 // The last entry of each message, which has its final status, oldest first. Scrolling draws
@@ -720,7 +782,11 @@ function build(height, width) {
     const next = Math.min(Math.max(start + step, 0), last);
     first = next ? entries[next].id : undefined;
   };
-  section("最近消息", 0, start ? [["wait", `↑ ${start} 条更新的 `]] : [], start ? () => (first = undefined) : undefined);
+  const openSettings = () => ((configuring = true), (scrolled = 0));
+  section("最近消息", 0, [["button", " ⚙ 设置 "]], start ? () => (first = undefined) : undefined);
+  out[out.length - 1].rightAct = openSettings;
+  if (start) out[out.length - 1].parts.push(["wait", `↑ ${start} 条更新的 `]);
+  if (limited) out.push(...[...wrap(`⚠ ${limited} 已到消息上限`, width - 2), "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
   if (!history.size) out.push({ parts: [["dim", "  还没有消息"]] });
   for (const entry of entries.slice(start)) {
     if (out.length >= height) break;
@@ -743,6 +809,15 @@ function build(height, width) {
   return out.slice(0, height);
 }
 
+// The pairs that agent-msg.sh counts, as "@agent_msg_<pane>_<pane> <start> <marks>".
+async function loadCounts() {
+  const options = await run("tmux", ["show-options", "-g"]);
+  if (options === null) return;
+  const lines = options.split("\n");
+  counted = lines.filter((text) => /^@agent_msg_\d+_\S+ \S/.test(text)).length;
+  limited = clean((await run("tmux", ["show-options", "-gqv", "@agent_msg_limited"])) ?? "").trim();
+}
+
 let shown = "";
 function draw() {
   const { columns = 36, rows: height = 24 } = process.stdout;
@@ -751,7 +826,7 @@ function draw() {
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
   if (!proposal) deciding = browsing = picking = undefined;
-  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : build)(height, columns - 1);
+  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
@@ -795,6 +870,7 @@ async function refresh() {
     if (list !== null) agents = parseAgents(list);
     await loadVisits();
     await loadOpenTeams();
+    await loadCounts();
     agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
     draw();
   }

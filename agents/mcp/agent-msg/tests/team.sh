@@ -292,4 +292,21 @@ expect "the real directory" "$(readlink "${home}/sessions")" "${CODEX_HOME}/sess
 expect "Gemini with full access" "$(arguments_of "$member_of_team")" '--dangerously-skip-permissions --settings {"trustedWorkspaces":['
 expect "the default is kept" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"access":"full"'
 expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问一下)" "(${other})"
+# Within a team, which includes its leader, messages are not limited by default.
+for _ in $(seq 12); do last="$(msg tell --from %0 支付:审查 x)"; done
+expect "no limit in a team" "$last" 'sent to'
+# Between other agents they are; the user changes the limit and clears the counts in the sidebar.
+click '⚙ 设置'
+click '30 条'
+wait_box '30'
+screen send-keys -t screen C-u
+screen send-keys -t screen -l 2
+screen send-keys -t screen Enter
+for _ in $(seq 50); do ! grep -q '"messages":2' "${XDG_CONFIG_HOME}/agent-msg/team.json" 2>/dev/null || break; sleep 0.1; done
+expect "the new limit" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"messages":2'
+for _ in 1 2 3; do last="$(msg tell --from "$member_of_team" 资料 x)"; done
+expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
+wait_for '已到上限'
+click '清零'
+expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
 echo "agent-msg team tests passed"
