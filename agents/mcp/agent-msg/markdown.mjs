@@ -12,6 +12,23 @@ export const color = {
   bold: "1;38;2;255;255;255", code: "38;2;255;199;119", link: "4;38;2;130;170;255", mark: "38;2;134;225;252",
 };
 
+// NO_COLOR (https://no-color.org): only bold, underline and reverse stay.
+export const plain = Boolean(process.env.NO_COLOR);
+// Take the colors out of the color object, also out of those that a program added to it.
+export function plainColors() {
+  for (const [name, value] of Object.entries(color)) {
+    const codes = value.split(";");
+    const kept = [];
+    for (let i = 0; i < codes.length; i++) {
+      if ((codes[i] === "38" || codes[i] === "48") && codes[i + 1] === "2") i += 4;
+      else if ((codes[i] === "38" || codes[i] === "48") && codes[i + 1] === "5") i += 2;
+      else if (codes[i]) kept.push(codes[i]);
+    }
+    color[name] = kept.join(";");
+  }
+}
+if (plain) plainColors();
+
 // Checked against tmux 3.8.
 const wide = /[\u2329\u232a\u2630-\u2637\u268a-\u268fᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹯＀-｠￠-￦\u{20000}-\u{3fffd}\ufe0f]|\p{Emoji_Presentation}|\p{Emoji_Modifier_Base}|\p{RI}{2}/u;
 const segmenter = new Intl.Segmenter();
@@ -71,6 +88,12 @@ function wrapParts(parts, width, hang = 0) {
     used += size;
   }
   return out;
+}
+
+// A text as lines that fit, by the rules of wrapParts; "hang" spaces start the second line and later ones.
+export function wrapText(text, width, hang = 0) {
+  width = Math.max(width, 1);
+  return wrapParts([["text", String(text ?? "")]], width, Math.min(hang, width - 1)).map((row) => row.map(([, part]) => part).join("").trimEnd());
 }
 
 function inline(text, style = "text") {
@@ -137,7 +160,12 @@ export function line({ parts = [], right = [], fill = " ", fillStyle = "rule", b
   const shown = fit(parts.filter(([, text]) => text), room);
   const all = [...shown, [fillStyle, fill.repeat(Math.max(room - widthOf(shown), 0))], ...right];
   const ground = color[base ?? "floor"];
-  return all.map(([style, text]) => `\x1b[${ground ? `${ground};` : ""}${color[style]}m${text}\x1b[0m`).join("");
+  return all
+    .map(([style, text]) => {
+      const codes = [ground, color[style]].filter(Boolean).join(";");
+      return `${codes ? `\x1b[${codes}m` : ""}${text}\x1b[0m`;
+    })
+    .join("");
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
