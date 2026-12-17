@@ -415,10 +415,10 @@ async function changeRole({ pane, role }, row) {
   if (changed) await withInput(["team", "role", pane], changed);
 }
 
-async function settle(id, action, { team, members } = { members: [] }) {
+async function settle(id, action, { team, members, isolate } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -580,10 +580,25 @@ function memberCard(member, width, remove) {
   return [{ ...first, right: [...(remove ? [["bad", " ✕ "]] : []), ...first.right], rightAct: remove }, ...rest];
 }
 
+// In a git repository the team can work in a work tree of its own, on a branch of its own.
+function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) {
+  if (worktree) return wrap(`🌿 独立工作区 ${clean(worktree.split("‖")[2])}`, width - 2).map((text) => ({ parts: [["on", `  ${text}`]] }));
+  if (!repo || there.length) return [];
+  const toggle = () => (draft.isolate = !draft.isolate);
+  const note = draft.isolate
+    ? `团队在独立的工作区里，分支 team/${clean(draft.team)}，从当前提交开始；不会动你的目录。${dirty ? "你有没提交的改动，不会带过去。" : ""}`
+    : `团队和领导共用这个目录。${shared ? "别的团队也在这个仓库里，建议隔离。" : ""}`;
+  return [
+    { parts: [["dim", "  🌿 "], [draft.isolate ? "on" : "text", "git 隔离"]], right: [[draft.isolate ? "onButton" : "offButton", draft.isolate ? " ✓ 已隔离 " : " 隔离 "], ["text", " "]], act: toggle, rightAct: toggle },
+    ...wrap(note, width - 4).map((text) => ({ parts: [["dim", `    ${text}`]], act: toggle })),
+  ];
+}
+
 function buildTeam(proposal, height, width) {
   const { there = [], dir } = proposal; // there: names of those who are in the team already
   if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true, access: defaultAccess() })) });
   const draft = drafts.get(proposal.id);
+  draft.isolate ??= Boolean(proposal.isolate ?? proposal.shared); // suggested when another team works in the same repository
   const { team, members } = draft;
   const chosen = members.filter(({ on }) => on);
   // The lead is the team lead that only coordinates, if there is one, and else the architect.
@@ -610,6 +625,7 @@ function buildTeam(proposal, height, width) {
       }, "")],
     },
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
+    ...isolation(proposal, draft, width),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
     ...members.flatMap((member) => memberCard(member, width, member.architect ? undefined : () => members.splice(members.indexOf(member), 1))),

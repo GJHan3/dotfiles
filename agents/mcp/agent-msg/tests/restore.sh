@@ -136,4 +136,43 @@ t kill-session -t 工作
 sleep 1
 [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *"$id"* ]] || fail "the team is still in the archive"
 [[ "$(cat "${AGENT_MSG_STATE_DIR}/plans.json")" != *"$id"* ]] || fail "the plan of a deleted team is kept"
+# A team in a git repository can have a work tree and a branch of its own. The directory of the
+# leader stays as it is, and the work tree comes back after it was cleaned away and the team opened again.
+repo="${TEST_DIR}/仓库"
+git init -q "$repo"
+mkdir -p "${repo}/子目录" && echo a >"${repo}/子目录/a"
+git -C "$repo" add -A
+git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m first
+echo dirty >"${repo}/没提交"
+before_repo="$(git -C "$repo" status --porcelain)"
+proposal="$(printf '{"team":"隔离组","goal":"改仓库","members":[{"name":"开发","type":"claude","role":"写代码"}]}' | msg propose --from %0 | grep -o '#[0-9]*' | head -n 1 | tr -d '#')"
+[[ -n "$proposal" ]] || fail "no proposal"
+printf '{"team":"隔离组","isolate":true,"members":[{"name":"架构","expert":"架构","type":"claude","role":"设计","dir":"%s"},{"name":"开发","type":"claude","role":"写代码","dir":"%s/子目录"}]}' "$repo" "$repo" >"${TEST_DIR}/open.json"
+opened="$(msg team --from "$button" open "$proposal" <"${TEST_DIR}/open.json")"
+[[ -z "$opened" ]] || fail "the team did not open: $opened"
+wait_list 'team: 隔离组 (lead)'
+sleep 1
+developer="$(pane_named 隔离组:开发)"
+place="$(t display-message -p -t "$developer" '#{pane_current_path}')"
+expect "a work tree of its own" "$place" "worktrees/"
+expect "the folder inside the repository" "$place" "/隔离组/子目录"
+[[ "$place" != "${repo}"* ]] || fail "the member works in the directory of the leader: $place"
+expect "a branch of its own" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
+expect "the work tree is listed" "$(git -C "$repo" worktree list)" '隔离组'
+expect "the members are told" "$(arguments_of "$developer")" '独立的 git 工作区里工作，分支是 team/隔离组'
+[[ "$(git -C "$repo" status --porcelain)" == "$before_repo" ]] || fail "the repository of the leader was changed"
+[[ ! -e "$(dirname "$place")/没提交" && ! -e "${place}/没提交" ]] || fail "an uncommitted file came along"
+tree="$(git -C "$repo" worktree list --porcelain | sed -n 's/^worktree //p' | grep 隔离组)"
+expect "same work tree for the architect" "$(t display-message -p -t "$(pane_named 隔离组:架构)" '#{pane_current_path}')" "/隔离组"
+
+sleep 3 # the daemon saves meanwhile
+msg team --from "$button" pause "$developer"
+rm -rf "$tree" # cleaned away while the team was closed
+id="$(node -p 'JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")).find((team) => team.team === "隔离组").id')"
+msg team --from "$button" restore "$id" 200 50 >/dev/null
+wait_list 'team: 隔离组 (lead)'
+sleep 1
+[[ -f "${tree}/子目录/a" ]] || fail "the work tree was not made again"
+expect "the member is back in it" "$(t display-message -p -t "$(pane_named 隔离组:开发)" '#{pane_current_path}')" '/隔离组/子目录'
+
 echo "agent-msg restore tests passed"

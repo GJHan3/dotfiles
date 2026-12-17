@@ -99,7 +99,7 @@ function findConversation({ type, pid }, processes, briefing) {
 // --- saving ---
 
 const typeOf = (command) => (/^codex/.test(command) ? "codex" : /^(agy|antigravity)$/.test(command) ? "agy" : /^(claude|\d+\.\d+\.\d+)$/.test(command) ? "claude" : "");
-const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert", "@team_architect"];
+const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert", "@team_architect", "@team_worktree"];
 
 // All panes with what the teams need to know: pane, pid, dir, type, session, and the options.
 export async function panes() {
@@ -140,7 +140,7 @@ export async function saveTeams(server, goals = {}) {
         // The search is slow, so a conversation that was found stays with its pane.
         const { conversation, dir } = same && known.conversation && pane.type !== "claude" ? known : pane.agent_conversation && pane.type !== "claude" ? { conversation: pane.agent_conversation } : findConversation(pane, processes, briefing);
         // Claude needs a moment after it was resumed until it tells the conversation itself.
-        return { access: pane.agent_access || "ask", expert: pane.agent_expert || undefined, name: pane.pane_name, type: pane.type || (same && known.type) || "claude", role: pane.agent_role, dir: dir || pane.dir, conversation: conversation ?? ((same && known.conversation) || pane.agent_conversation || undefined), pane: pane.pane, server };
+        return { access: pane.agent_access || "ask", expert: pane.agent_expert || undefined, name: pane.pane_name, type: pane.type || (same && known.type) || "claude", role: pane.agent_role, worktree: pane.team_worktree || undefined, dir: dir || pane.dir, conversation: conversation ?? ((same && known.conversation) || pane.agent_conversation || undefined), pane: pane.pane, server };
       };
       const head = all.find(({ pane }) => pane === agent_lead);
       let leader = before?.leader;

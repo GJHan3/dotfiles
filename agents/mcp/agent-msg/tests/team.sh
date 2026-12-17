@@ -374,6 +374,42 @@ expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
 wait_for '已到上限'
 click '清零'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
+# In a git repository the user can give a team a work tree and a branch of its own, with one click.
+repo="${TEST_DIR}/仓库"
+git init -q "$repo"
+echo a >"${repo}/a"
+git -C "$repo" add -A
+git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m first
+leader2="$(t new-window -P -F '#{pane_id}' -t work: -c "$repo" "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
+sleep 1
+propose "$leader2" "$(team 隔离组 "$(member 开发 claude 写代码)")" >/dev/null
+click '查看并决定'
+wait_for 'git 隔离'
+[[ "$(view)" != *'已隔离'* ]] || fail "isolated without being asked, with nobody else in the repository"
+click 'git 隔离'
+wait_for '已隔离'
+click '打开 2 个'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 隔离组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "the work tree of the team" "$(t display-message -p -t "$(named 隔离组:开发)" '#{pane_current_path}')" '/隔离组'
+expect "its branch" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
+[[ "$(t display-message -p -t "$leader2" '#{pane_current_path}')" == *仓库 ]] || fail "the leader was moved"
+# A team in a work tree of its own does not get in the way, so the next one starts in the directory of
+# the leader. Once a team works there, isolating is suggested to the next.
+propose "$leader2" "$(team 第二组 "$(member 写手 claude 写文档)")" >/dev/null
+click '查看并决定'
+wait_for 'git 隔离'
+[[ "$(view)" != *'已隔离'* ]] || fail "isolated although the other team is in a work tree of its own"
+click '打开 2 个'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 第二组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "the directory of the leader" "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" '仓库'
+[[ "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" != *worktrees* ]] || fail "not asked to isolate, but in a work tree"
+propose "$leader2" "$(team 第三组 "$(member 甲 claude 写文档)")" >/dev/null
+click '查看并决定'
+wait_for 'git 隔离'
+wait_for '已隔离'
+click '拒绝'
 # Gemini can lead a team.
 gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
 sleep 1
