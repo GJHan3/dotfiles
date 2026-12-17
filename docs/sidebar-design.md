@@ -221,7 +221,8 @@ const button = (kind, label, { icon = "", act } = {}) => …
 - **可恢复的团队**（`closedTeamRows`）：收起 `👥 名字 👑+N`，右侧 `🔁 Resume`；展开见第 6 节。
 - **暂停确认**（`pauseRows`）：dangerCard 底或 wait 框，`Cancel` / `! Pause`。
 - **等待回复 / 排队中 / 最近消息**：卡片首行 `状态 emoji #id 类型 emoji 类型名`，如 `✅ #5 💬 回复`；等待回复和排队卡片首行 `❓ #4 路由`；失败数 `❌ N`。
-- **全文页**（`buildMessage`）：`🔙 Back`、`📎 Copy`、`✅ Copied` / `❌ Copy failed`；首行状态用消息状态 emoji。
+- **全文页**（`buildMessage`）：`🔙 Back`、`📎 Copy`、`✅ Copied` / `❌ Copy failed`；首行左边 `💬 回复 #5`（类型 emoji + 中文类型名），右侧状态 `✅ sent` / `⏳ queued` / `⌛ expired` / `❌ failed`（emoji + 英文词）。
+- **计划页**的“目标/当前”标签、“团队加人申请”“组队申请”等区块标题保留中文；页面标题前加 📨。
 
 ### 4.9 NO_COLOR
 
