@@ -34,6 +34,15 @@ Claude、Codex、agy 共用的内容。新增后运行对应命令，再重启 a
 2. 在 `mcp.tsv` 加一行，格式见文件开头；自己写的程序放在 `mcp/<名称>/<名称>.sh`，并设为可执行。
 3. 运行 `./bootstrap.sh --only agent-mcp`。
 
+### 专家
+
+组队时可选用的成员，详细格式和示例见 [experts/README.md](experts/README.md)。
+
+1. 问清用户：哪个领域、用 Claude 还是 Codex、要哪些技能和 MCP、是否私密。私密的放 `~/.config/agent-msg/experts/<名称>/`，否则放仓库的 `experts/<名称>/`。
+2. 写 `expert.json`（至少有 `description`）和 `instructions.md`；技能放 `skills/<技能名>/SKILL.md`；MCP 写 `mcp.json`。别人的技能和 MCP 同样要先读一遍、确认来源可信。
+3. 密钥只写成 `${变量名}`，告诉用户自己加到 `~/.zsh.secrets`，不要替用户写入。
+4. 运行 `agent-msg experts` 确认列出了它；放在仓库里的，再跑 `./agents/mcp/agent-msg/tests/team.sh`。
+
 ### 完成后
 
 1. 确认 `~/.agents/skills/<名称>` 和 `~/.claude/skills/<名称>` 都存在；MCP 用 `claude mcp list`、`codex mcp list`、`agy mcp list` 检查。

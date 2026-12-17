@@ -12,6 +12,54 @@
 └ mcp.json          只给它用的 MCP，格式 {"mcpServers": {...}}
 ```
 
+## 添加一个专家
+
+以“数据库”专家为例，只给自己用，所以放在本机：
+
+1. 新建文件夹，名字就是专家的名字：
+
+   ```sh
+   mkdir -p ~/.config/agent-msg/experts/数据库/skills
+   ```
+
+2. 写 `expert.json`，至少写一句介绍，领导靠它挑人：
+
+   ```json
+   {
+     "type": "claude",
+     "description": "设计表结构、写和优化 SQL，只用只读账号查数据",
+     "role": "负责数据库相关的设计和查询，改表结构前先说明影响",
+     "model": "opus",
+     "access": "auto"
+   }
+   ```
+
+3. 写 `instructions.md`：它的工作方法和注意事项，像给新同事的交接说明。
+
+4. 需要技能就放进 `skills/`，每个技能一个文件夹，里面是 `SKILL.md`，开头写 `name` 和 `description`。已有的技能可以直接复制过来，例如从 `~/.agents/skills/`。
+
+5. 需要 MCP 就写 `mcp.json`，格式和 Claude 的 `.mcp.json` 一样；密钥写成 `${变量名}`：
+
+   ```json
+   {
+     "mcpServers": {
+       "postgres": {
+         "command": "npx",
+         "args": ["-y", "@modelcontextprotocol/server-postgres"],
+         "env": { "DATABASE_URL": "${DATABASE_URL}" }
+       }
+     }
+   }
+   ```
+
+   然后把 `export DATABASE_URL=...` 写进 `~/.zsh.secrets`，并重新打开终端。
+
+6. 检查：运行 `agent-msg experts`，应该列出“数据库”。然后让领导组队，或在申请页点 `选专家` 选它。
+
+改了专家的文件，下次打开这个专家时生效，不用重启任何东西。想放进仓库给所有电脑用，就把文件夹放在 `agents/experts/` 下并提交，但不要放密钥和公司内部资料。
+
+## 文件说明
+
 `expert.json` 的字段都可以省略：
 
 | 字段 | 含义 |
