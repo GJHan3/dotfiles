@@ -82,7 +82,7 @@ agent ─ mcp.mjs（每个 agent 一份）─ agent-msg.sh ─ daemon.mjs（每�
 - 团队计划存在状态目录的 `plans.json`，按团队 id 保存：只有组长（`@team_lead=1`）能写，检查在 `agent-msg.sh` 的 `plan`；AI中心和 `agent-msg list` 只读。团队内的消息在组长面板上记 `@plan_due`，保存计划时清除；Claude 组长由 `team.mjs` 用 `--settings` 加上调用 `agent-msg plan-check` 的 `Stop` 钩子，其他组长在 `send` 里提醒。不要用 `bypass_hook_trust` 之类跳过 Codex 的钩子审核。
 - 团队存档在 `archive.mjs`：daemon 每分钟运行一次 `agent-msg save-teams`，写入 `teams.json`；恢复在 `team.mjs` 的 `restore`。Claude 的对话编号读 `~/.claude/sessions/<进程号>.json`；Codex 和 agy 没有这样的文件，按入职说明的第一行（`firstLine`）在对话记录里查找，改这一行会让旧团队找不到对话。
 - 专家在 `experts.mjs`：从 `agents/experts/` 和 `~/.config/agent-msg/experts/` 读取，打开时为 Claude 生成一个只在本次会话加载的插件（`--plugin-dir`，放在状态目录里，里面是技能和 `mcp.json` 的副本，因为 Claude 不跟随指向插件外的链接），再加上 `--append-system-prompt-file` 和 `--model`。Codex 专家靠 `CODEX_HOME`：`codexHome` 在状态目录里为它建一个目录，除 `skills/` 外全是指向真实 `~/.codex` 的软链接，SQLite 的 `-wal`、`-shm`、`-journal` 也事先建好链接，让日志写回真实位置；被 Codex 换成真实文件的条目移到 `diverged/` 再重新链接。说明和 MCP 写在这个目录的 `agent-msg-expert.config.toml`，用 `--profile` 选用。agy 不支持专家：它不能为单次运行加载说明和 MCP。
-- 职责存在面板的 `@agent_role`，领导的面板存在 `@agent_lead`，团队名、组长和架构存在 `@team_name`、`@team_lead`、`@team_architect`（新团队必须有一个架构，没另标组长时架构就是组长，检查在 `team.mjs` 的 `checkTeam`），不写进任何 agent 的配置，所以各种 agent 通用，重开也不会丢。
+- 职责存在面板的 `@agent_role`，领导的面板存在 `@agent_lead`，团队名、组长和架构存在 `@team_name`、`@team_lead`、`@team_architect`（架构和专门的组长是内置专家 `agents/experts/架构`、`agents/experts/组长`，由 `team.mjs` 的 `propose` 加进新团队；`checkTeam` 保证组长只能是专门的组长或架构），不写进任何 agent 的配置，所以各种 agent 通用，重开也不会丢。
 - 名称只在团队内（没有团队的在会话内）唯一，编号由 `agents` 决定；`resolve` 先找自己的团队，再找会话，最后找 `会话:名称`、`团队:名称` 和团队名。
 - 谁听谁的写在 `team.mjs` 的 `briefing` 和 `mcp.mjs` 的工具说明里，两处要一致。
 - `sidebar.mjs` 是侧边栏，读取 `daemon.mjs` 保存的文件、`agent-msg list` 和 `agent-msg hosts` 的输出，会改的只有选择哪些机器和组队；改这两处的格式时要一起改。

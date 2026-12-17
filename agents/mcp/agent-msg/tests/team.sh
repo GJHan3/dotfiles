@@ -37,12 +37,12 @@ for agent in claude codex agy; do
   cp "$NODE" "${TEST_DIR}/bin/${agent}"
   printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${TEST_DIR}/home/.bashrc"
 done
-t -f "${REPO_DIR}/tmux/.tmux.conf" new-session -d -s work -x 200 -y 50 -c "${TEST_DIR}/项目 1" \
+t -f "${REPO_DIR}/tmux/.tmux.conf" new-session -d -s work -x 200 -y 90 -c "${TEST_DIR}/项目 1" \
   "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'"
 t set-environment -g HOME "${TEST_DIR}/home"
 t set-option -g default-shell /bin/bash
 for name in AGENT_MSG_STATE_DIR XDG_CONFIG_HOME CODEX_HOME; do t set-environment -g "$name" "${!name}"; done
-screen -f /dev/null new-session -d -s screen -x 200 -y 50 "unset TMUX; exec tmux -u -S '${TEST_DIR}/socket' attach -t work"
+screen -f /dev/null new-session -d -s screen -x 200 -y 90 "unset TMUX; exec tmux -u -S '${TEST_DIR}/socket' attach -t work"
 sleep 1
 
 # Without TMUX, the program would use the real tmux of the user.
@@ -110,9 +110,9 @@ wait_box() {
 }
 propose() { printf '%s' "$2" | msg propose --from "$1"; }
 member() { printf '{"name":"%s","type":"%s","role":"%s"}' "$@"; }
-# team <name> <member>...: the first one is the lead; more <name> <member>...: without a lead.
+# team <name> <member>...: agent-msg adds the architect to a new team; more: for one that is open.
 more() { local name=$1 IFS=,; shift; printf '{"team":"%s","goal":"加上登录功能","members":[%s]}' "$name" "$*"; }
-team() { local name=$1 first=$2; shift 2; more "$name" "${first%\}},\"architect\":true}" "$@"; }
+team() { more "$@"; }
 
 # What an agent must not do.
 one="$(member 开发 claude 写代码)"
@@ -122,20 +122,27 @@ expect "Gemini as a member" "$(propose %0 "$(team 登录 "$(member x agy y)")")"
 expect "Gemini by its name" "$(propose %0 "$(team 登录 "$(member x gemini y)")")" 'cannot be a member'
 expect "no role" "$(propose %0 "$(team 登录 "$(member x claude '')")")" 'needs a name and a role'
 expect "no directory" "$(propose %0 '{"goal":"x","members":[{"name":"x","type":"claude","role":"y","dir":"没有"}]}')" 'no such directory'
-expect "no architect" "$(propose %0 "$(more 登录 "$one")")" 'needs an architect'
-expect "two architects" "$(propose %0 "$(team 登录 "$one" "${one%\}},\"architect\":true}")")" 'only one architect'
-expect "two leads" "$(propose %0 "$(team 登录 "${one%\}},\"lead\":true}" "${one%\}},\"lead\":true}")")" 'only one lead'
+expect "an architect from the leader" "$(propose %0 "$(team 登录 '{"expert":"架构"}')")" 'adds the 架构 to a new team itself'
+expect "a team lead from the leader" "$(propose %0 "$(team 登录 "$(member 组长 claude 协调)")")" 'adds the 架构 to a new team itself'
 expect "no team name" "$(propose %0 "$(team '' "$one")")" 'team is required'
 expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open 1)" 'only the user can do this'
 [[ "$(t list-panes -a -F x | grep -c x)" == 1 ]] || fail "something was opened without the user"
 
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
-expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')" "$(member 测试 claude 补测试)")")" 'Nothing is open yet'
+expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')")")" 'Nothing is open yet'
 click '查看并决定'
 wait_for '组队申请'
 wait_for '3 / 3 人'
-click ' 测试 '
+# The architect comes first and leads; it cannot be left out.
+wait_for '架构 ★ 🏛 架构'
+wait_for '团队自带，不能删除'
+click '✓ 架构'
+sleep 0.5
+expect "the architect stays" "$(view)" '3 / 3 人'
+click '✓ 审查'
 wait_for '2 / 3 人'
+click '审查 '
+wait_for '3 / 3 人'
 # A role is changed in a box that closes with a click elsewhere.
 click '写登录接口'
 wait_box "写登录接口"
@@ -146,12 +153,23 @@ screen send-keys -t screen -l $'\e[<0;20;40m'
 wait_for '写登录接口和页面'
 # A member can be removed; the last card has the lowest button.
 click '＋ 加一个成员'
-wait_for '3 / 4 人'
+wait_for '4 / 4 人'
 wait_for '还没有职责'
 place="$(view | awk '/✕ ╮/ { line = NR } END { print line }')"
 screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
 screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
-wait_for '2 / 3 人'
+wait_for '3 / 3 人'
+# A team lead that only coordinates can be added; it leads then, and the architect leads again
+# when it is removed.
+click '＋ 加专门的组长'
+wait_for '4 / 4 人'
+wait_for '组长 ★'
+[[ "$(view)" != *'架构 ★'* ]] || fail "two leads"
+place="$(view | awk '/✕ ╮/ { line = NR } /组长 ★/ { print line; exit }')"
+screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
+screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
+wait_for '3 / 3 人'
+wait_for '架构 ★ 🏛 架构'
 # The directory is picked in a list, or typed. This one would run a command if tmux expanded it.
 click '📂 '
 wait_for '的工作目录'
@@ -173,23 +191,18 @@ wait_for '有风险时才问'
 [[ "$(view)" != *'什么都不问'* ]] || fail "a lead gave a member full access"
 choose_after 'codex ⇄' '🔓 完全'
 wait_for '什么都不问'
-# Another lead and another name for the team.
-wait_for '🏛 架构 '
-click '☆ 设组长'
-wait_for '审查 ★'
-wait_for '🏛 架构'
-# The architect can change, too; the lead stays.
-click '🏛 设架构'
-wait_for '审查 ★ 🏛 架构'
+# The architect may run as Codex, and the team gets another name.
+click 'claude ⇄'
+wait_for '架构 ★ 🏛 架构'
 click '改团队名'
 wait_box "登录"
 screen send-keys -t screen -l 组
 screen send-keys -t screen Enter
 wait_for '团队 登录组'
-click '打开 2 个'
+click '打开 3 个'
 for _ in $(seq 100); do
   list="$(msg list --all)"
-  [[ "$(grep -c 'role: ' <<<"$list")" != 2 ]] || break
+  [[ "$(grep -c 'role: ' <<<"$list")" != 3 ]] || break
   sleep 0.2
 done
 expect "role" "$list" 'role: 写登录接口和页面'
@@ -198,20 +211,27 @@ expect "team lead" "$list" 'team: 登录组 (lead)'
 expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
-wait_for '审查 ★'
+wait_for '架构 ★ 🏛 架构'
 [[ ! -e "${TEST_DIR}/ran" ]] || fail "a name ran a command"
-IFS=' ' read -r first second <<<"$(t list-panes -t 登录组 -F '#{pane_id}' | tr '\n' ' ')"
-expect "changed directory" "$(t display-message -p -t "$first" '#{pane_current_path}')" '项目 1/接口#(touch ran)'
-expect "directory" "$(t display-message -p -t "$second" '#{pane_current_path}')|" '项目 1|'
+named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
+# first: a member, second: the lead (the architect, as Codex), reviewer: a Codex member
+first="$(t list-panes -t 登录组 -F '#{pane_id} #{@pane_name}' | awk '$2 ~ /^开发/ { print $1 }')"
+second="$(named 登录组:架构)"
+reviewer="$(named 登录组:审查)"
+expect "changed directory" "$(t display-message -p -t "$second" '#{pane_current_path}')" '项目 1/接口#(touch ran)'
+expect "directory" "$(t display-message -p -t "$first" '#{pane_current_path}')|" '项目 1|'
 [[ -z "$(find "$TEST_DIR" "$HOME/ran" -name ran 2>/dev/null)" ]] || fail "a directory ran a command"
 expect "the lead gets the list" "$(t capture-pane -p -J -S - -t %0)" '写登录接口和页面'
-expect "briefing" "$(t display-message -p -t "$second" '#{@pane_name} #{@agent_lead}')" '审查 %0'
+expect "briefing" "$(t display-message -p -t "$reviewer" '#{@pane_name} #{@agent_lead}')" '审查 %0'
 arguments_of() { ps -ww -o args= -p "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
-expect "Codex with full access" "$(arguments_of "$second")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
+expect "Codex with full access" "$(arguments_of "$reviewer")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
 [[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
-expect "the choice is kept" "$(t display-message -p -t "$second" '#{@agent_access}')" full
+expect "the choice is kept" "$(t display-message -p -t "$reviewer" '#{@agent_access}')" full
 expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
-[[ "$(arguments_of "$second")" != *approve-for-me* ]] || fail "Codex got two levels"
+[[ "$(arguments_of "$reviewer")" != *approve-for-me* ]] || fail "Codex got two levels"
+expect "the architect as Codex" "$(arguments_of "$second")" '--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert'
+expect "the architect knows its job" "$(arguments_of "$second")" '你是团队的架构'
+expect "the members know the architect" "$(arguments_of "$first")" '架构是架构'
 
 # The team lead keeps the plan of its team, which the user and the leader see.
 wait_for '组长还没写计划'
@@ -245,11 +265,12 @@ click '← 返回'
 wait_for '👥 1:登录组'
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
-expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:审查 (${second})"
+expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:架构 (${second})"
 expect "words of the user" "$(AGENT_MSG_USER_SAID='登录组的审查' msg ask --from %0 登录组:审查 看一下)" 'sent to 登录组:审查'
 expect "another agent than the user said" "$(AGENT_MSG_USER_SAID='登录组的开发' msg ask --from %0 登录组:审查 看一下)" 'NOT SENT'
-expect "proposal of a member" "$(propose "$second" "$(team 登录 "$one")")" 'only the leader that opened it'
-expect "size of the team" "$(propose %0 "$(more 登录组 "$one" "$one" "$one")")" 'has 2 already'
+expect "proposal of a member" "$(propose "$reviewer" "$(team 登录 "$one")")" 'only the leader that opened it'
+expect "size of the team" "$(propose %0 "$(more 登录组 "$one" "$one" "$one")")" 'has 3 already'
+expect "a team lead for an open team" "$(propose %0 "{\"team\":\"登录组\",\"goal\":\"x\",\"lead\":true,\"members\":[${one}]}")" 'can only come with a new team'
 
 # Refusing opens nothing, and the lead is told.
 propose %0 "$(team 支付 "$one")" >/dev/null
@@ -257,7 +278,7 @@ click '查看并决定'
 click '拒绝'
 for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t %0)" != *用户没有批准组队* ]] || break; sleep 0.2; done
 expect "refusal" "$(t capture-pane -p -J -S - -t %0)" '用户没有批准组队'
-[[ "$(t list-panes -t 登录组 -F x | grep -c x)" == 2 ]] || fail "a refused member was opened"
+[[ "$(t list-panes -t 登录组 -F x | grep -c x)" == 3 ]] || fail "a refused member was opened"
 
 # The role of an open member can be changed, too.
 click '检查改动，不'
@@ -267,14 +288,14 @@ screen send-keys -t screen -l 只看安全问题
 screen send-keys -t screen Enter
 for _ in $(seq 50); do [[ "$(msg list --all)" != *'role: 只看安全问题'* ]] || break; sleep 0.2; done
 expect "changed role" "$(msg list --all)" 'role: 只看安全问题'
-for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$second")" != *用户修改了你的职责* ]] || break; sleep 0.2; done
-expect "the member is told" "$(t capture-pane -p -J -S - -t "$second")" '用户修改了你的职责'
+for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$reviewer")" != *用户修改了你的职责* ]] || break; sleep 0.2; done
+expect "the member is told" "$(t capture-pane -p -J -S - -t "$reviewer")" '用户修改了你的职责'
 
 # New members join the window of their team, and get a number when it has the name already.
-propose %0 "$(more 登录组 "$(member 甲 claude 写一)" "$(member 审查 claude 写二)")" >/dev/null
+propose %0 "$(more 登录组 "$(member 审查 claude 写二)")" >/dev/null
 click '查看并决定'
 wait_for '团队加人申请'
-click '打开 2 个'
+click '打开 1 个'
 for _ in $(seq 100); do [[ "$(t list-panes -t 登录组 -F x | grep -c x)" != 4 ]] || break; sleep 0.2; done
 sleep 1
 expect "names of new members" "$(t list-panes -t 登录组 -F '<#{@pane_name}>')" '<审查-2>'
@@ -289,16 +310,17 @@ click '查看并决定'
 wait_for '默认'
 choose_after '组队申请' '🔓 完全'
 for _ in $(seq 50); do ! grep -q '"full"' "${XDG_CONFIG_HOME}/agent-msg/team.json" 2>/dev/null || break; sleep 0.1; done
-click '打开 2 个'
+click '打开 3 个'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 支付 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 other="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 审查$//p')"
 expect "same name in two teams" "$(msg ask --from %0 支付:审查 问一下)" "sent to 支付:审查 (${other})"
-expect "name of two agents" "$(msg ask --from %0 甲 问一下)" 'matches several panes'
+expect "name of two agents" "$(msg ask --from %0 审查 问一下)" 'matches several panes'
 member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 甲$//p')"
 expect "Claude with full access" "$(arguments_of "$other")" '--dangerously-skip-permissions'
 expect "an expert" "$(arguments_of "$other")" '--plugin-dir'
-expect "a Claude lead has the hook" "$(arguments_of "$other")" "plan-check"
+expect "a Claude lead has the hook" "$(arguments_of "$(named 支付:架构)")" "plan-check"
+[[ "$(arguments_of "$other")" != *plan-check* ]] || fail "a member that does not lead got the hook"
 [[ "$(arguments_of "$first")" != *plan-check* ]] || fail "a member got the hook of the lead"
 expect "its instructions" "$(arguments_of "$other")" '代码审查/instructions.md'
 expect "its role" "$(msg list --all)" 'role: 审查其他成员的改动'
@@ -314,15 +336,15 @@ printf -- '---\nname: 查询\ndescription: x\n---\n' >"${experts}/库专家/skil
 printf '{"mcpServers":{"db":{"command":"dbtool","env":{"DB_TOKEN":"${DB_TOKEN}"}}}}' >"${experts}/库专家/mcp.json"
 printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" # not for agy
 [[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
-propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家","architect":true}]}' >/dev/null
+propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家"}]}' >/dev/null
 click '查看并决定'
-click '打开 1 个'
+click '打开 2 个'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n 's/ 资料:库专家$//p')"
 expect "a Codex expert" "$(arguments_of "$database")" '--profile agent-msg-expert'
 # It has a Codex directory of its own: links to the real one, and the skills of the expert.
-home="$(ls -d "${AGENT_MSG_STATE_DIR}"/codex/*)"
+home="$(dirname "$(grep -l 只用只读查询 "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml)")"
 expect "its directory" "$(ps -ww -o args= -p "$(t display-message -p -t "$database" '#{pane_pid}')")" 'CODEX_HOME="$3"'
 profile="$(cat "${home}/agent-msg-expert.config.toml")"
 expect "its instructions" "$profile" '只用只读查询'

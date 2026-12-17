@@ -133,12 +133,14 @@ function codexServers(dir) {
 // What Claude needs to start as the expert. The plugin is made again each time, so that changes
 // to the folder count. It holds copies, because Claude does not follow links out of a plugin.
 // What an agent needs to start as the expert: { args, home }, where home is the CODEX_HOME of
-// a Codex expert.
-export function expertOptions(name) {
+// a Codex expert. "type" may differ from the one of the expert, as for the architect; its model
+// is then left out, because it names one of the other kind.
+export function expertOptions(name, type) {
   const found = expert(name);
   if (!found) return { args: [] };
   const id = createHash("sha256").update(found.dir).digest("hex").slice(0, 12);
-  if (found.type === "codex") {
+  if (type && type !== found.type) found.model = "";
+  if ((type ?? found.type) === "codex") {
     const home = codexHome(file(`codex/${id}`), join(found.dir, "skills"));
     const profile = "agent-msg-expert";
     const text = [`developer_instructions = ${JSON.stringify(expertText(name))}`, ...(found.model ? [`model = ${JSON.stringify(found.model)}`] : []), "", ...codexServers(found.dir)].join("\n");

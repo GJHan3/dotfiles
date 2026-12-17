@@ -86,13 +86,14 @@ const tools = [
     name: "propose_team",
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
-      "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose teams of 2 or 3, at most 4 with the lead. A new team needs exactly one architect, who designs it: the parts, the interfaces, and the technical choices. The architect is also the team lead, unless another member does nothing but coordinate; only then mark that one as lead. Use one team for each independent project or part, at most 3. Look at the project first, so that the roles fit it. " +
+      "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose 1 to 3 members, as a team has at most 4 with the architect. agent-msg adds an architect (架构) to every new team: it designs the work, the interfaces, and who changes which files, and it is also the team lead. For a large team, set lead=true to add a dedicated team lead (组长) that only coordinates; it then leads instead. List only the members who do the work; the architect and the lead count toward the limit. Use one team for each independent project or part, at most 3. Look at the project first, so that the roles fit it. " +
       "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it.",
     inputSchema: {
       type: "object",
       properties: {
         goal: { type: "string", description: "What the team should achieve, in one or two sentences in the language of the user. The user and all members read it." },
         team: { type: "string", description: "Short name of the team, in the language of the user, such as 贪吃蛇. Others find the team by it." },
+        lead: { type: "boolean", description: "True to add a dedicated team lead (组长) to a new team, which only coordinates. Leave it out and the architect leads." },
         members: {
           type: "array",
           minItems: 1,
@@ -105,8 +106,6 @@ const tools = [
               role: { type: "string", description: "One or two sentences: what it is responsible for, and which files it may change, if any. Two members must not change the same files." },
               dir: { type: "string", description: "Its working directory, absolute or relative to yours. Leave it out for the same one as yours. It must exist." },
               expert: { type: "string", description: "Name of an expert from list_experts. It sets the type, and its role is the default." },
-              architect: { type: "boolean", description: "True for the architect: exactly one in a new team, none when you add members. Its name may be left out: 架构." },
-              lead: { type: "boolean", description: "Only for a member whose only job is to coordinate; leave it out everywhere and the architect leads. None when you add members." },
             },
             additionalProperties: false,
           },
@@ -140,7 +139,7 @@ async function call(name, args = {}) {
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
-  if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members }));
+  if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members, lead: args.lead === true }));
   const command = { question: "ask", reply: "reply", notice: "tell" }[args.type];
   if (!command) return invalid("type must be question, reply, or notice");
   if (typeof args.message !== "string" || !args.message.trim()) return invalid("message is required");

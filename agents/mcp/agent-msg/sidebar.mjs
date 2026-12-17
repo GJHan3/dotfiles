@@ -372,7 +372,12 @@ const limits = () => {
 };
 let browsing; // { member, dir, note } while the user picks the directory of a member
 let picking; // { member, back } while the user picks an expert for a member
-let expertList = []; // { name, type, description }, see experts.mjs
+let expertList = []; // { name, type, description, access, role }, see experts.mjs
+// The roles that come with agent-msg, see team.mjs: every new team has the architect, and may
+// have a team lead that only coordinates. They are not chosen like other experts.
+const ARCHITECT = "架构";
+const COORDINATOR = "组长";
+const BUILT_IN = [ARCHITECT, COORDINATOR];
 let teamStatus = ""; // what happens after the decision, or why it failed
 let configuring = false; // show the settings instead
 let settingStatus = ""; // what happened to the last change
@@ -407,7 +412,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, lead, architect, access, expert }) => ({ name, type, role, dir, lead, architect, access: accessFor(type, access), expert })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -419,8 +424,8 @@ function showTeam(id) {
   teamStatus = "";
   run(script, ["experts"]).then((list) => {
     expertList = (list ?? "").split("\n").flatMap((line) => {
-      const [name, type, description, access] = line.split("\t");
-      return name && type ? [{ name: clean(name), type, description: clean(description), access: access in LEVELS ? access : "" }] : [];
+      const [name, type, description, access, role] = line.split("\t");
+      return name && type ? [{ name: clean(name), type, description: clean(description), access: access in LEVELS ? access : "", role: clean(role ?? "") }] : [];
     });
     // An expert that the lead proposed starts with its own access, until the user changes it.
     for (const member of drafts.get(id)?.members ?? []) {
@@ -507,7 +512,6 @@ async function changeText(member, field, row) {
   draw();
 }
 
-// makeLead: undefined when the team has its lead already
 // Choose an expert for a member, or none. Its type, role and access come with it, as far as the
 // user has not changed them.
 function pickExpert(member, chosen) {
@@ -527,7 +531,7 @@ function buildExperts(height, width) {
   const list = [
     { parts: [["text", "  不用专家"]], right: [["dim", member.expert ? "" : " ✓ "]], act: () => pickExpert(member) },
     {},
-    ...expertList.flatMap((item) => [
+    ...expertList.filter(({ name }) => !BUILT_IN.includes(name)).flatMap((item) => [
       { parts: [["text", "  🎓 "], [item.type, item.name]], right: [["dim", item.name === member.expert ? " ✓ " : ` ${item.type} `]], act: () => pickExpert(member, item) },
       ...wrap(item.description, width - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: () => pickExpert(member, item) })),
     ]),
@@ -540,8 +544,10 @@ function buildExperts(height, width) {
   return [...top, ...list.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
-function memberCard(member, width, makeLead, remove, makeArchitect) {
-  const { name, type, role, on, dir, lead, architect } = member;
+// remove: undefined for the architect, which every new team has.
+function memberCard(member, width, remove) {
+  const { name, type, role, on, dir, lead, architect, coordinator } = member;
+  const builtIn = architect || coordinator;
   const access = accessFor(type, member.access);
   const levels = levelsOf(type);
   const [style, , , text] = LEVELS[access];
@@ -549,22 +555,23 @@ function memberCard(member, width, makeLead, remove, makeArchitect) {
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => {
     member.type = installed[(installed.indexOf(type) + 1) % installed.length];
-    delete member.expert; // an expert has its type
+    if (!builtIn) delete member.expert; // an expert has its type, but the built-in roles run as either
   };
   const rows = [
-    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", titles({ lead, architect })]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: () => (member.on = !on), rightAct: nextType },
+    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", titles({ lead, architect })]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: builtIn ? undefined : () => (member.on = !on), rightAct: nextType },
     ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
     ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
-    ...(expertList.length || member.expert
+    ...(!builtIn && (expertList.length || member.expert)
       ? [{ parts: [[member.expert ? "wait" : "dim", member.expert ? `🎓 ${clean(member.expert)}` : "🎓 不用专家"]], right: [["offButton", member.expert ? " 更换 " : " 选专家 "]], act: () => (picking = { member, back: scrolled }), rightAct: () => (picking = { member, back: scrolled }) }]
       : []),
     { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
     { parts: [[style, text]] },
     {},
-    { parts: [["offButton", " 改名字 "], ...(makeArchitect ? [["text", " "], architect ? ["wait", " 🏛 架构 "] : ["offButton", " 🏛 设架构 ", makeArchitect]] : [])], right: !makeLead ? [] : lead ? [["wait", " ★ 组长 "]] : [["offButton", " ☆ 设组长 "]], act: change("name"), rightAct: makeLead },
+    { parts: [["offButton", " 改名字 "]], act: change("name") },
   ];
+  if (builtIn) rows.splice(1, 0, { parts: [["dim", architect ? "团队自带，不能删除" : "删除后由架构兼任组长"]] });
   const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
-  return [{ ...first, right: [["bad", " ✕ "], ...first.right], rightAct: remove }, ...rest];
+  return [{ ...first, right: [...(remove ? [["bad", " ✕ "]] : []), ...first.right], rightAct: remove }, ...rest];
 }
 
 function buildTeam(proposal, height, width) {
@@ -573,18 +580,14 @@ function buildTeam(proposal, height, width) {
   const draft = drafts.get(proposal.id);
   const { team, members } = draft;
   const chosen = members.filter(({ on }) => on);
-  const needsLead = members.some(({ lead }) => lead) || !there.length;
-  const makeLead = (member) => needsLead && (() => members.forEach((other) => (other.lead = other === member)));
-  // The architect of a new team; the lead goes with it, unless the user chose another one.
-  const makeArchitect = (member) =>
-    !there.length &&
-    (() => {
-      const follow = !members.some(({ lead, architect }) => lead && !architect);
-      for (const other of members) {
-        other.architect = other === member;
-        if (follow) other.lead = other === member;
-      }
-    });
+  // The lead is the team lead that only coordinates, if there is one, and else the architect.
+  const coordinator = members.find((member) => member.coordinator);
+  for (const member of members) member.lead = !there.length && member === (coordinator ?? members.find(({ architect }) => architect));
+  const builtIn = expertList.find(({ name }) => name === COORDINATOR);
+  const addCoordinator = () => {
+    const at = members.findIndex(({ architect }) => architect) + 1;
+    members.splice(at, 0, { name: COORDINATOR, expert: COORDINATOR, coordinator: true, type: installed.includes(builtIn.type) ? builtIn.type : installed[0], role: builtIn.role, dir, on: true, access: builtIn.access || defaultAccess() });
+  };
   const busy = teamStatus.startsWith("正在");
   const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(there.length ? "团队加人申请" : "组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
   const body = [
@@ -603,15 +606,14 @@ function buildTeam(proposal, height, width) {
     ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
     ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
-    ...members.flatMap((member) => memberCard(member, width, makeLead(member) || undefined, () => members.splice(members.indexOf(member), 1), makeArchitect(member) || undefined)),
+    ...members.flatMap((member) => memberCard(member, width, member.architect ? undefined : () => members.splice(members.indexOf(member), 1))),
+    ...(!there.length && !coordinator && builtIn && members.length < 4 ? [{ parts: [["button", " ＋ 加专门的组长 "]], act: addCoordinator }] : []),
     ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() }) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
-  const noArchitect = !there.length && chosen.length && !chosen.some(({ architect }) => architect);
-  const noLead = needsLead && chosen.length && !chosen.some(({ lead }) => lead);
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : noArchitect ? "还没有架构，点成员的“🏛 设架构”" : noLead ? "还没有组长，点成员的“☆ 设组长”" : "";
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : "";
   const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
   const status = teamStatus || missing || "点名字选择或取消，点 ✕ 删除。每个成员都会消耗额度";
   const bottom = [

@@ -56,19 +56,27 @@ function checkDirectory(text, base) {
   return dir;
 }
 
+// Two roles come with agent-msg, as experts: the architect, which every new team has, and the
+// team lead that only coordinates, which a leader may ask for. Without one, the architect leads.
+const ARCHITECT = "架构";
+const COORDINATOR = "组长";
+const BUILT_IN = [ARCHITECT, COORDINATOR];
+
 function checkMembers(members, base) {
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
   if (members.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members`);
   return members.map((member) => {
     const known = member?.expert ? expert(String(member.expert)) : undefined;
     if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
-    const type = known?.type ?? (member?.type === "gemini" ? "agy" : member?.type); // agy is the CLI for Gemini
-    const [name, role] = [cleanName(member?.name || known?.name || (member?.architect ? "架构" : "")), oneLine(member?.role || known?.role, 300)];
+    const asked = member?.type === "gemini" ? "agy" : member?.type; // agy is the CLI for Gemini
+    // The architect and the team lead may run as either type; other experts have their own.
+    const type = (BUILT_IN.includes(known?.name) && asked) || known?.type || asked;
+    const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
     if (type === "agy") throw new Error("Gemini (agy) can lead a team, but cannot be a member; choose claude or codex");
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: Boolean(member.architect), access: accessOf(type, member.access), expert: member.expert };
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT, coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
   });
 }
 
@@ -90,21 +98,33 @@ async function checkTeam(leader, team, wanted) {
   if (there.length + wanted.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members, and 「${team}」 has ${there.length} already`);
   const teams = new Set(own.map((member) => member.team)).add(team);
   if (teams.size > MAX_TEAMS) throw new Error(`a leader has at most ${MAX_TEAMS} teams; the user can close one first`);
-  // A new team has one architect, who is also its lead unless another member only coordinates.
-  const architects = [...there, ...wanted].filter(({ architect }) => architect).length;
-  if (!there.length && architects !== 1) throw new Error(architects ? "a team has only one architect" : "a new team needs an architect: architect=true for the member who designs it");
-  if (there.length && wanted.some(({ architect }) => architect)) throw new Error(`「${team}」 has its architect already`);
-  if (!there.length && !wanted.some(({ lead }) => lead)) wanted.find(({ architect }) => architect).lead = true;
-  const leads = [...there, ...wanted].filter(({ lead }) => lead).length;
-  if (leads !== 1) throw new Error(leads ? "a team has only one lead" : "one member must be the team lead: lead=true");
+  if (there.length) {
+    if (wanted.some(({ architect, coordinator, lead }) => architect || coordinator || lead)) throw new Error(`「${team}」 has its architect and its lead already; add only members who do the work`);
+    return there;
+  }
+  // A new team: one architect, at most one team lead who only coordinates, and else the
+  // architect leads. Nobody else can lead.
+  const architects = wanted.filter(({ architect }) => architect);
+  const coordinators = wanted.filter(({ coordinator }) => coordinator);
+  if (architects.length !== 1) throw new Error(`a new team has exactly one ${ARCHITECT}`);
+  if (coordinators.length > 1) throw new Error(`a team has at most one ${COORDINATOR}`);
+  for (const member of wanted) member.lead = member === (coordinators[0] ?? architects[0]);
   return there;
 }
 
 async function propose(leader, from) {
-  const { goal, team: called, members } = JSON.parse(readFileSync(0, "utf8"));
+  const { goal, team: called, members, lead } = JSON.parse(readFileSync(0, "utf8"));
   const dir = await show(leader, "#{pane_current_path}");
-  const wanted = checkMembers(members, dir).map(({ access, ...member }) => member); // the user decides that
   const team = cleanName(called);
+  if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
+  if (members.some((member) => BUILT_IN.includes(member?.expert) || BUILT_IN.includes(member?.name)))
+    throw new Error(`agent-msg adds the ${ARCHITECT} to a new team itself, and the ${COORDINATOR} when you set lead=true; list only the members who do the work`);
+  // Only agent-msg sets these.
+  const workers = members.map(({ lead: _lead, architect: _architect, ...member } = {}) => member);
+  const isNew = !(await everybody()).some((member) => member.leader === leader && member.team === team);
+  if (!isNew && lead) throw new Error(`「${team}」 is open already; a ${COORDINATOR} can only come with a new team`);
+  const roles = isNew ? [{ expert: ARCHITECT }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
+  const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => member); // the user decides that
   const there = await checkTeam(leader, team, wanted);
   const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted });
   console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.`);
@@ -154,7 +174,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
-  const setup = called ? expertOptions(called) : { args: [] };
+  const setup = called ? expertOptions(called, type) : { args: [] };
   // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
   // by agent-msg.sh when they send or get a message.
   if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
@@ -217,7 +237,7 @@ async function open(id) {
     throw error;
   }
   await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
-  const list = opened.map(({ name, pane, type, role, dir, lead, architect }) => `- ${name}${lead ? "（组长）" : ""}${architect ? "（架构）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n");
+  const list = opened.map(({ name, pane, type, role, dir, lead, architect }) => `- ${name}${architect ? "（架构）" : ""}${lead ? "（组长）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
   await tell(
@@ -346,7 +366,7 @@ async function types() {
 const [action, ...args] = process.argv.slice(2);
 // For agents and the sidebar: name, type, what it is for, and its default access, one per line.
 async function listExperts() {
-  for (const { name, type, description, access } of experts()) console.log(`${name}\t${type}\t${description}\t${access}`);
+  for (const { name, type, description, access, role } of experts()) console.log(`${name}\t${type}\t${description}\t${access}\t${role}`);
 }
 
 const actions = { experts: listExperts, propose, open, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
