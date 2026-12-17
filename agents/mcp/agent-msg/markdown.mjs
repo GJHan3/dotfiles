@@ -63,14 +63,15 @@ export function wrap(text, width) {
   return out;
 }
 
-// Split [color, text] parts into lines that fit. Words stay whole, and closing punctuation stays
-// with the character before it. "hang" is the indentation of the second line and later ones.
+// Split [color, text] parts into lines that fit. Words stay whole, closing punctuation stays
+// with the character before it, and opening punctuation with the one after it. "hang" is the indentation of the second line and later ones.
 function wrapParts(parts, width, hang = 0) {
   const units = [];
   let before = " ";
   for (const [style, text] of parts)
     for (const char of characters(text)) {
-      const joined = char !== " " && before !== " " && (/[，。、；：！？）》」』”’…]/.test(char) || !(wide.test(char) || wide.test(before)));
+      // Opening brackets and quotes go with what follows them.
+      const joined = char !== " " && before !== " " && (/[，。、；：！？）》」』”’…]/.test(char) || /[（「『“‘《([{]/.test(before) || !(wide.test(char) || wide.test(before)));
       if (joined && widthOf(units.at(-1)) + cells(char) <= width - hang) units.at(-1).push([style, char]);
       else units.push([[style, char]]);
       before = char;
