@@ -73,7 +73,7 @@ workspace = {
   root: "/abs/领导工作区根",          // realpath
   url: "ssh://gerrit/manifest",      // .repo/manifests.git 的 remote.origin.url
   branch: "main",                    // branch.default.merge 去掉 refs/heads/
-  manifest: "default.xml",           // .repo/manifest.xml 指向的文件
+  manifest: "boards/foo.xml",        // .repo/manifest.xml 指向的文件，相对 .repo/manifests 的路径（-m 的值）；旧版符号链接也要保留子目录
   groups: "default,-notdefault",     // manifest.groups，没有为 ""
   localManifests: ["a.xml"],         // .repo/local_manifests/*.xml 的文件名
   problem: "",                        // 读不出时的原因；非空则不能隔离，申请页显示它
@@ -142,7 +142,9 @@ export function checkMirror(dir, url): { ok: boolean, note: string }
 export function workspacePath(root, team): { path, branch }
 
 // 依次运行 init、复制 local_manifests、sync、start；输出追加到 log；
-// onProgress({ step, progress }) 最多每秒一次。任何一步失败 reject(Error(简短原因))。
+// onProgress({ step, progress }) 最多每秒一次（换步骤时立即报告一次，可以不受这一秒限制）。任何一步失败 reject(Error(简短原因))。
+// repo 不接终端时不输出进度，所以 init 之后允许跑一次 `repo list -p` 取项目列表，按已检出的项目数算进度；
+// 它的命令和出错信息也要写进 log，失败只是没有进度，不算同步失败。
 // repo 命令：PATH 上的 repo，否则 <root>/.repo/repo/repo；都没有 reject("没有 repo 命令…")。
 // 子进程 stdin 为 ignore，env 加 GIT_TERMINAL_PROMPT=0，cwd 为 path，不设超时。
 export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress): void
