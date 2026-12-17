@@ -870,7 +870,9 @@ function build(height, width) {
   }
 
   // Leave room for at least one message below the parts that stay in place.
-  if (messagesOpen && history.size && out.length > height - 5) out.length = Math.max(height - 5, 0);
+  // Folded, keep the title and the hint about the limit, so that no failure is hidden.
+  const reserve = messagesOpen ? (history.size ? 5 : 0) : 2 + (limited ? wrap(`⚠ ${limited} 已到消息上限`, width - 2).length + 1 : 0);
+  if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
   const entries = [...history.values()].reverse();
   const page = Math.max(Math.floor((height - out.length - 1) / 4), 1);
   const last = Math.max(entries.length - page, 0);
