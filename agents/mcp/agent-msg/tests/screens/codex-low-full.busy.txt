@@ -1,0 +1,21 @@
+2|18|1|0|demo|dotfiles
+
+  >_ OpenAI Codex (v0.177.3)
+     ~/dotfiles
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› line 21 of a long message                                                                                            ↑
+  line 22 of a long message
+  line 23 of a long message
+  line 24 of a long message
+  line 25 of a long message
+  line 26 of a long message
+  line 27 of a long message
+  line 28 of a long message
+  line 29 of a long message
+  line 30 of a long message
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -37,6 +37,16 @@ wait_for() {
   fail "'$2' did not appear on $1: $(screen "$1" | head -n 14)"
 }
 
+# Screens of real agents: <agent>-<case>.<state>.txt, the first line as SCREEN_FORMAT in
+# agent-msg.sh gives it. When an agent changes how it looks and is judged wrongly, add its screen
+# here; capture it with: tmux display -p -t <pane> '<SCREEN_FORMAT>'; tmux capture-pane -p -t <pane>
+for sample in "${PROGRAM_DIR}"/tests/screens/*.txt; do
+  name=${sample##*/}
+  want=${name%.txt}
+  want=${want##*.}
+  [[ "$("${PROGRAM_DIR}/agent-msg.sh" judge <"$sample")" == "$want" ]] || fail "screen ${name}: not judged ${want}"
+done
+
 # Copies, because macOS names a process after the target of a symlink.
 for agent in claude codex agy; do cp "$(node -p process.execPath)" "${TEST_DIR}/${agent}"; done
 NODE_LIB="$(dirname "$(dirname "$(node -p process.execPath)")")/lib" # Homebrew's node needs its library

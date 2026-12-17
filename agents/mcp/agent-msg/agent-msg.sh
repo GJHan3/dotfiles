@@ -150,18 +150,20 @@ session_id() {
     LC_ALL=C awk -v n="$1" '{ id = $1; sub(/^[^ ]+ /, ""); if ($0 == n) print id }'
 }
 
-# Read what a pane shows with one call to tmux: SESSION, the cursor, and the lines in
-# BOX (where the cursor is), ABOVE, and BELOW.
+# Read what a pane shows with one call to tmux: SESSION, TITLE, the cursor, and the lines in
+# BOX (where the cursor is), ABOVE, and BELOW. tests/screens/ keeps such screens of real agents.
+SCREEN_FORMAT='#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}|#{session_name}|#{pane_title}'
 read_screen() {
+  parse_screen < <(tmux display-message -p -t "$1" "$SCREEN_FORMAT" \; capture-pane -p -t "$1")
+}
+parse_screen() {
   local y line i=0
-  SESSION='' CURSOR_X='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
-  {
-    IFS='|' read -r CURSOR_X y CURSOR_ON IN_MODE SESSION
-    while IFS= read -r line; do
-      if ((i < y)); then ABOVE+=$'\n'$line; elif ((i == y)); then BOX=$line; else BELOW+=$'\n'$line; fi
-      i=$((i + 1))
-    done
-  } < <(tmux display-message -p -t "$1" '#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}|#{session_name}' \; capture-pane -p -t "$1")
+  SESSION='' TITLE='' CURSOR_X='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
+  IFS='|' read -r CURSOR_X y CURSOR_ON IN_MODE SESSION TITLE
+  while IFS= read -r line; do
+    if ((i < y)); then ABOVE+=$'\n'$line; elif ((i == y)); then BOX=$line; else BELOW+=$'\n'$line; fi
+    i=$((i + 1))
+  done
 }
 
 # Ready means an empty input box: the cursor sits right after the prompt character.
@@ -170,15 +172,14 @@ is_ready() { read_screen "$1" && screen_ready; }
 screen_ready() {
   [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" == 2 ]] || return 1
   # A text of several lines can fill the box of Codex, which then shows its end only, with the
-  # cursor at the first line it shows. Text below the cursor, before the line that closes the
-  # box, means the box is not empty; only the lines that tell how to interrupt may be there.
-  local line
-  while IFS= read -r line; do
-    case "$line" in
-      *────*) break ;;
-      *[![:space:]]*) [[ "$line" == *'esc to interrupt'* || "$line" == *'esc to cancel'* ]] || return 1 ;;
-    esac
-  done <<<"${BELOW#$'\n'}"
+  # cursor at the first line it shows; the text goes on in the line below. An empty box has a
+  # border there, or in a low pane an empty line and then the status lines of Codex.
+  local next=${BELOW#$'\n'}
+  next=${next%%$'\n'*}
+  case "$next" in
+    *────* | *'esc to interrupt'* | *'esc to cancel'*) ;;
+    *[![:space:]]*) return 1 ;;
+  esac
   case "$BOX" in
     '❯ '[0-9].* | '› '[0-9].* | '> '[0-9].*) return 1 ;;
     '❯'* | '›'* | '>'*) return 0 ;;
@@ -188,14 +189,18 @@ screen_ready() {
 
 # Working means that the agent is on a task. Most can take a message meanwhile, so this is
 # separate from being ready, and only for showing. All of them say how to interrupt them
-# below the input box; Codex starts with a line above it.
+# below the input box; Codex starts with a line above it, and its title with a spinner.
 screen_working() {
   case "$BELOW" in *'esc to interrupt'* | *$'\n''esc to cancel'*) return 0 ;; esac
+  case "$TITLE" in '⠋'* | '⠙'* | '⠹'* | '⠸'* | '⠼'* | '⠴'* | '⠦'* | '⠧'* | '⠇'* | '⠏'*) return 0 ;; esac # not [...]: Bash 3.2 compares bytes there
   [[ "$ABOVE" == *$'\n'[•◦]' Working ('*'esc to interrupt)'* ]]
 }
 
 screen_state() {
   read_screen "$1"
+  judge_screen
+}
+judge_screen() {
   STATE=busy
   ! screen_ready || STATE=ready
   ! screen_working || STATE=working
@@ -773,6 +778,7 @@ case ${1:-} in
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
   plan-check) plan_check; exit 0 ;;
+  judge) parse_screen; judge_screen; echo "$STATE"; exit ;; # a screen as tests/screens/ keeps it, on stdin
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;

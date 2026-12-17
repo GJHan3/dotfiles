@@ -1,0 +1,17 @@
+2|13|0|0|demo|✳ Sleep command test
+✻ Churned for 8s · done 11:19 PM
+
+───────────────────────────────────────────────────────────────────────────────
+  Teach auto mode about your environment?
+
+  Auto mode works better when it knows your environment. Takes about a minute.
+
+  ❯ 1. Yes
+    2. Not now
+    3. Don't show again
+
+  enter to confirm · esc to cancel
+───────────────────────────────────────────────────────────────────────────────
+❯ 
+───────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

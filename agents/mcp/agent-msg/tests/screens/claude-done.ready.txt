@@ -1,0 +1,31 @@
+2|27|1|0|demo|✳ Sleep 10 shell command
+
+ ▐▛███▛█   Claude Code v2.1.347
+▝▜██████▀  Opus 5.5 · Claude
+ ▝▝   ▝▝   ~/dotfiles
+
+
+❯ Run the shell command "sleep 10" once, then reply with just OK.
+
+  Ran 1 shell command
+
+⏺ OK
+
+✻ Sautéed for 12s · done 11:45 PM
+
+
+
+
+
+
+
+
+
+
+
+
+                  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.conf and reattach for focus tracking
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

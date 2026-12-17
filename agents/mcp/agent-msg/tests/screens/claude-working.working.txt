@@ -1,0 +1,31 @@
+2|27|1|0|demo|✳ Sleep 10 shell command
+
+ ▐▛███▛█   Claude Code v2.1.347
+▝▜██████▀  Opus 5.5 · Claude
+ ▝▝   ▝▝   ~/dotfiles
+
+
+❯ Run the shell command "sleep 10" once, then reply with just OK.
+
+⏺ Waiting 10 seconds
+  ⎿  $ sleep 10
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✳ Determining… (3s · ↓ 80 tokens)
+                                                                                                    ◐ medium · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt

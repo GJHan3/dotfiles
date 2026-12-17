@@ -1,0 +1,41 @@
+120|39|0|0|demo|[ ! ] Action Required | Run curl header check | dotfiles
+
+  >_ OpenAI Codex (v0.177.3)
+     ~/dotfiles
+
+
+› Run exactly this shell command with escalated permissions, outside the sandbox: curl -sI https://example.com . Do
+  nothing else.
+
+
+• I’ll run only the requested command outside the sandbox.
+
+    ▸ Running curl -sI https://example.com
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Allow curl -sI https://example.com to run outside the sandbox?
+
+  $ curl -sI https://example.com
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `curl -sI https://example.com` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

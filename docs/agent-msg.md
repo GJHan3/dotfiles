@@ -222,4 +222,4 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 3. `ssh` 是在本机 tmux 面板的 zsh 里直接运行的。重启过 tmux 或更新过 dotfiles 时，先在那个面板运行 `exec zsh`，再重新连接。
 4. 对方的 sshd 允许 `LC_*` 环境变量，Ubuntu 和 macOS 默认允许。
 
-**一直排队**：到对方面板看看是否停在确认框，或输入框里有没发出的内容。
+**一直排队**：到对方面板看看是否停在确认框，或输入框里有没发出的内容。如果对方明明空闲，可能是它改版后界面变了，agent-msg 认错了。把那个面板的屏幕存进 `agents/mcp/agent-msg/tests/screens/`（做法写在 `tests/test.sh` 里），再调整 `agent-msg.sh` 里的 `screen_ready`。

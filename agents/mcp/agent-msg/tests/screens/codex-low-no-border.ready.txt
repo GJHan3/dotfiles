@@ -1,0 +1,10 @@
+2|5|1|0|demo|示例任务 | 项目
+• 已就绪
+
+  Worked for 5s • 9:30 PM
+
+
+› Ask Codex to do anything
+
+  GPT-6.3-Astra medium · ~/项目 · 示例任务
+  ← for agents · ? for shortcuts                                        ⚠ 1 warning · f2 to view
