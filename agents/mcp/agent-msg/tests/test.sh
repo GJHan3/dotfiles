@@ -159,6 +159,36 @@ open_sidebar() {
   sidebar="$(tmux list-panes -t one: -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }')"
   [[ -n "$sidebar" ]] || fail "the sidebar did not open"
 }
+# The mouse: buttons 0 (click), 64 (wheel up) and 65 (wheel down).
+mouse() { # mouse <button> [row] [column]: press and release
+  local at="$1;${3:-5};${2:-9}"
+  tmux send-keys -t "$sidebar" -l $'\e[<'"${at}M"
+  [[ "$1" != 0 ]] || tmux send-keys -t "$sidebar" -l $'\e[<'"${at}m"
+}
+click() { # click <text> [column]: on the row that shows it; "at" is where the text starts
+  local row column="${2:-5}"
+  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
+  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
+  [[ "$column" != at ]] || column="$(tmux capture-pane -p -t "$sidebar" | sed -n "${row}p" | TEXT="$1" node -e '
+    const line = require("fs").readFileSync(0, "utf8");
+    const before = line.slice(0, line.indexOf(process.env.TEXT));
+    console.log([...before].reduce((sum, char) => sum + (/[\u2e80-\uffef]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1), 0) + 2);')"
+  mouse 0 "$row" "$column"
+}
+# "最近消息" is folded until it is clicked: no messages, and ▸ on its line.
+folded() {
+  local i
+  for ((i = 0; i < 50; i++)); do
+    ! tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '▸' || break
+    sleep 0.2
+  done
+  tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '▸' || fail "the messages are not folded: $(tmux capture-pane -p -t "$sidebar")"
+  [[ "$(tmux capture-pane -p -t "$sidebar")" != *'#5 回复'* ]] || fail "folded messages are shown"
+}
+unfold() {
+  click '最近消息'
+  wait_for "$sidebar" '▾'
+}
 open_sidebar
 wait_for "$sidebar" '● codex'
 wait_for "$sidebar" '📁 two'
@@ -166,34 +196,30 @@ wait_for "$sidebar" '└ 🪟 0:主窗口'
 wait_for "$sidebar" '└ 🪟 1:副窗口'
 tmux kill-pane -t "$extra"
 wait_for "$sidebar" '└ ● 审查 50% #S'
+folded
+unfold
 wait_for "$sidebar" '✓ #5 回复'
-# An update of the program restarts the sidebar in its pane.
+# An update of the program restarts the sidebar in its pane, with the messages folded again.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
 touch "${PROGRAM_DIR}/markdown.mjs"
 for _ in $(seq 50); do [[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid}')" == "$old_pid" ]] || break; sleep 0.2; done
 [[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid} #{@agent_msg_sidebar}')" != "$old_pid "* ]] || fail "the sidebar did not reload"
-wait_for "$sidebar" '✓ #5 回复'
-# The wheel shows older messages, and a click shows one in full.
-mouse() { # mouse <button> [row] [column]: press and release
-  local at="$1;${3:-5};${2:-9}"
-  tmux send-keys -t "$sidebar" -l $'\e[<'"${at}M"
-  [[ "$1" != 0 ]] || tmux send-keys -t "$sidebar" -l $'\e[<'"${at}m"
-}
-click() { # click <text> [column]: on the row that shows it
-  local row
-  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
-  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
-  mouse 0 "$row" "${2:-5}"
-}
+wait_for "$sidebar" '最近消息'
+folded
+# The wheel does not page folded messages; unfolded, it shows older ones, and a click shows one in full.
 tmux resize-window -t one: -y 24 # room for a few messages only
+for _ in 1 2 3 4 5 6 7; do mouse 65; done
+sleep 0.5
+unfold
 wait_for "$sidebar" '✓ #5 回复'
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'条更新的'* ]] || fail "the wheel paged folded messages"
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'#1 提问'* ]] || fail "the list is not longer than the pane"
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 wait_for "$sidebar" '#1 提问'
 wait_for "$sidebar" '条更新的'
 click '#1 提问'
 wait_for "$sidebar" '← 返回'
-wait_for "$sidebar" '✓ 已送达'
+wait_for "$sidebar" '✓ sent'
 wait_for "$sidebar" '第二行'
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'**'* ]] || fail "Markdown is shown as it is"
 mouse 0 1 30
@@ -201,7 +227,7 @@ wait_for "$sidebar" '已复制'
 expect "copy" "$(tmux show-buffer)" $'第一行 "引号" $HOME\n**第二行**'
 mouse 0
 wait_for "$sidebar" '条更新的'
-click '条更新的'
+click '条更新的' at
 wait_for "$sidebar" '✓ #5 回复'
 tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
@@ -257,6 +283,12 @@ expect "unanswered question" "$(msg status)" '3 question(s) waiting'
 grep -q '"reminded"' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "the user was not told about an unanswered question"
 msg stop >/dev/null
 export AGENT_MSG_EXPIRE=120
+# A message that did not arrive is shown on the line of the folded messages.
+open_sidebar
+wait_for "$sidebar" '最近消息'
+folded
+tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '✗ ' || fail "no ✗ for an expired message: $(tmux capture-pane -p -t "$sidebar")"
+msg sidebar one:
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
 for _ in $(seq 30); do last="$(msg send --from %0 claude x)"; done
