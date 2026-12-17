@@ -110,6 +110,7 @@ expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '
 expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
 
 # Pausing closes the members at once, keeps everything, and the leader stays.
+printf '{"now":"写蛇","steps":[{"step":"画地图","owner":"开发","status":"done"},{"step":"写蛇","owner":"开发","status":"blocked","why":"等设计"}]}' | msg plan --from "$(pane_named 贪吃蛇:架构)" >/dev/null
 question="$(msg ask --from "$restored" 贪吃蛇 没做完的事)"
 expect "a task" "$question" 'sent to 贪吃蛇:架构'
 expect "pausing as an agent" "$(msg team --from "$restored" pause "$(pane_named 贪吃蛇:架构)")" 'only the user can do this'
@@ -126,10 +127,12 @@ wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
 expect "the lead goes on after a pause" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "resume ${lead}"
 expect "the reason" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" '团队之前被用户暂停了'
+expect "the plan stays" "$(msg list --all)" 'plan: 1/2 steps done; blocked: 写蛇'
 
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
 msg team --from "$button" forget "$id"
 t kill-session -t 工作
 sleep 1
 [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *"$id"* ]] || fail "the team is still in the archive"
+[[ "$(cat "${AGENT_MSG_STATE_DIR}/plans.json")" != *"$id"* ]] || fail "the plan of a deleted team is kept"
 echo "agent-msg restore tests passed"

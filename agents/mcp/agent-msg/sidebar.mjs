@@ -205,13 +205,67 @@ function buildMachines(height, width) {
 // --- teams from before a restart ---
 
 let openTeams = new Set(); // the ids of the teams that are open
+let teamIds = new Map(); // name of an open team -> its id; names are unique in a tmux
+let planning = ""; // the id of the team whose plan is shown instead
 let reviving = ""; // the team whose card is open
 let revived = ""; // what happens to it, or why that failed
 let forgetting = false; // the delete button waits for a second click
 const closedTeams = () => parse(read("teams.json"), []).filter(({ id }) => !openTeams.has(id)).sort((a, b) => b.saved - a.saved);
 
 async function loadOpenTeams() {
-  openTeams = new Set((await run("tmux", ["list-panes", "-a", "-F", "#{@team_id}"]))?.split("\n"));
+  const lines = ((await run("tmux", ["list-panes", "-a", "-F", "#{@team_id}\t#{@team_name}"])) ?? "").split("\n").map((text) => text.split("\t"));
+  openTeams = new Set(lines.map(([id]) => id));
+  teamIds = new Map(lines.filter(([id, name]) => id && name).map(([id, name]) => [name, id]));
+}
+
+// --- plans of teams, see update_team_plan in mcp.mjs ---
+
+const PLAN_MARKS = { todo: ["dim", "○"], doing: ["question", "◐"], done: ["good", "✓"], blocked: ["bad", "⚠"] };
+const STALE_MS = 30 * 60000;
+const plans = () => parse(read("plans.json"), {});
+const updatedAgo = (time) => (ago(time) === "刚刚" ? "刚刚更新" : `${ago(time)}前更新`);
+const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
+
+// The rows below a team in the list: its progress and what happens now. A click shows the plan.
+function planRows(id, indent, width) {
+  const plan = plans()[id];
+  const act = () => ((planning = id), (scrolled = 0));
+  if (!plan) return [{ act, parts: [["rule", indent], ["dim", "📋 组长还没写计划"]] }];
+  const { steps, updated } = plan;
+  const done = steps.filter(({ status }) => status === "done").length;
+  const blocked = steps.some(({ status }) => status === "blocked");
+  const stale = done < steps.length && Date.now() - updated > STALE_MS;
+  const current = steps.find(({ status }) => status === "blocked") ?? steps.find(({ status }) => status === "doing");
+  const rows = [{ act, parts: [["rule", indent], ["text", "📋 "], [blocked ? "bad" : "good", progressBar(done, steps.length)], ["text", ` ${done}/${steps.length}`]], right: [blocked ? ["bad", " ⚠ 受阻 "] : stale ? ["wait", " 久未更新 "] : ["dim", ` ${updatedAgo(updated)} `]] }];
+  const text = current ? `${PLAN_MARKS[current.status][1]} ${clean(current.step)}` : done === steps.length ? "✓ 全部完成" : clean(plan.now);
+  if (text) rows.push({ act, parts: [["rule", indent], [current ? PLAN_MARKS[current.status][0] : "dim", `   ${wrap(text, width - indent.length - 4)[0] ?? ""}`]] });
+  return rows;
+}
+
+function buildPlan(height, width) {
+  const plan = plans()[planning];
+  const saved = parse(read("teams.json"), []).find(({ id }) => id === planning);
+  const name = plan?.team ?? saved?.team ?? "";
+  const top = [{ ...back, act: () => (planning = "") }, {}, heading(clean(name), 0, plan ? [["dim", `${updatedAgo(plan.updated)} `]] : [])];
+  const list = [];
+  const field = (title, text, style = "text") => wrap(clean(text), width - 7).forEach((line, index) => list.push({ parts: [["dim", index ? "       " : `  ${title} `], [style, line]] }));
+  if (saved?.goal) field("目标", saved.goal);
+  if (plan?.now) field("当前", plan.now);
+  list.push({});
+  if (!plan) list.push(...wrap("组长还没写计划。接到任务后它会写下步骤，每完成或卡住一步就更新", width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })));
+  for (const { step, owner, status, why } of plan?.steps ?? []) {
+    const [style, mark] = PLAN_MARKS[status] ?? ["dim", "·"];
+    const lines = wrap(clean(step), width - 6 - (owner ? widthOf([["text", clean(owner)]]) + 1 : 0));
+    lines.forEach((text, index) => list.push({ parts: [[style, index ? "    " : `  ${mark} `], [status === "done" ? "dim" : "text", text]], right: index ? [] : [["dim", owner ? ` ${clean(owner)} ` : " "]] }));
+    if (why) list.push(...wrap(clean(why), width - 6).map((text) => ({ parts: [["bad", `    ${text}`]] })));
+  }
+  if (plan && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
+  const room = Math.max(height - top.length, 1);
+  const last = Math.max(list.length - room, 0);
+  scrolled = Math.min(Math.max(scrolled, 0), last);
+  scroll = (step) => (scrolled += step * 3);
+  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  return [...top, ...list.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
 async function revive({ id }) {
@@ -720,6 +774,7 @@ function build(height, width) {
         const pause = local && isTeam && { right: [["dim", here ? " 当前窗口" : ""], ["link", " 暂停 "]], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
         out.push({ pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", isTeam ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " 当前窗口 " : ""]], ...pause });
         if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
+        if (local && isTeam && teamIds.has(team)) out.push(...planRows(teamIds.get(team), `${indent}${last ? "  " : "│ "}`, width));
         rows(inside, `${indent}${last ? "  " : "│ "}`);
       });
     }
@@ -826,7 +881,7 @@ function draw() {
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
   if (!proposal) deciding = browsing = picking = undefined;
-  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : build)(height, columns - 1);
+  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, columns - 1);
   const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}\x1b[K`).join("\r\n")}\x1b[J`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;

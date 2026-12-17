@@ -42,6 +42,7 @@ Usage:
   agent-msg reset                    Clear the message limits (for the user)
   agent-msg propose                  Ask the user to open a team; reads JSON: goal, members (for agents)
   agent-msg experts                  List the experts that a team can have
+  agent-msg plan                     Save the plan of your team; reads JSON: now, steps (for team leads)
 
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
@@ -498,6 +499,26 @@ same_team() {
   [[ -n "${a%%$'\t'*}" && "${a%%$'\t'*}" == "${b%%$'\t'*}" ]] || [[ "${a#*$'\t'}" == "$2" || "${b#*$'\t'}" == "$1" ]]
 }
 
+# A message within a team may change its plan: mark that on the team lead, if it takes part.
+# Saving the plan clears the mark, see team.mjs. "plan-check" reads it.
+plan_due() {
+  local pane
+  same_team "$1" "$2" || return 0
+  for pane in "$1" "$2"; do
+    [[ "$(show "$pane" '#{@team_lead}')" != 1 ]] || tmux set-option -p -t "$pane" @plan_due "$(date +%s)"
+  done
+}
+
+# The Stop hook of a team lead that runs Claude: it may not end its turn before the plan is
+# up to date. The hook gets JSON on stdin; it asks only once in a row.
+plan_check() {
+  local input pane=${TMUX_PANE:-}
+  input=$(cat)
+  [[ -n "$pane" && ! "$input" =~ \"stop_hook_active\":\ *true ]] || return 0
+  [[ "$(show "$pane" '#{@team_lead}' 2>/dev/null)" == 1 && -n "$(show "$pane" '#{@plan_due}' 2>/dev/null)" ]] || return 0
+  printf '{"decision":"block","reason":"%s"}\n' "结束这一轮前，先用 update_team_plan 更新团队计划：这一轮有派活、汇报或交结果，计划还没跟上。没有变化也保存一次，然后再结束。"
+}
+
 # Count messages between two panes, so that agents cannot talk forever. "$3": the other
 # one as it was written.
 count_message() {
@@ -590,6 +611,13 @@ send() {
     [[ -z "$host" ]] || die "ask from an agent's pane, because the answer is typed into it"
     raw=1
   fi
+  plan_due "$SELF" "$target"
+  # Agents other than Claude have no hook for that, so they are reminded here.
+  local lead_type
+  lead_type=$(show "$target" '#{?#{@team_lead},#{@agent_type},}' 2>/dev/null)
+  if [[ -n "$lead_type" && "$lead_type" != claude ]] && same_team "$SELF" "$target" && [[ "$(show "$target" '#{@agent_lead}')" != "$SELF" ]]; then
+    text+=$'\n\n（提醒组长：如果有步骤开始、完成或受阻，用 update_team_plan 更新团队计划。）'
+  fi
   if [[ -n "$host" || "$target" == remote:* ]]; then
     printf '%s' "$text" |
       AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
@@ -600,7 +628,12 @@ send() {
     AGENT_MSG_TMUX=$SERVER node "$DAEMON" submit "$type" "$question" "$raw" "$SELF" "$target" \
       "$(label "$SELF")" "$(label "$target")" \
       "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）" \
-      '' '' "$(ssh_host "$target")"
+      '' '' "$(ssh_host "$target")" || exit $?
+  local saved
+  saved=$(show "$SELF" '#{?#{@team_lead},#{?#{==:#{@agent_type},claude},hook,#{@plan_saved}},hook}')
+  if [[ "$saved" != hook ]] && (($(date +%s) - ${saved:-0} > 120)); then
+    echo "Reminder: you lead a team; keep its plan current with update_team_plan whenever a step starts, ends, or is blocked."
+  fi
 }
 
 # Exit unless a message can be typed into the pane now. The daemon calls this on its own
@@ -704,6 +737,7 @@ case ${1:-} in
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
+  plan-check) plan_check; exit 0 ;;
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
@@ -751,7 +785,10 @@ case ${1:-} in
     scope=${SELF_SESSION:-all}
     [[ "${2:-}" != --all ]] || scope=all
     last='' last_window=''
-    teams=$(tmux list-panes -a -F '#{@agent_lead} #{@team_name}' | sort -u)
+    teams=$(tmux list-panes -a -F $'#{@agent_lead}\t#{@team_id}\t#{@team_name}' | grep -v '^\t' | sort -u)
+    plans=''
+    [[ -z "$teams" ]] || plans=$(AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" plans 2>/dev/null)
+    plan_of() { awk -F '\t' -v id="$1" '$1 == id && id != "" { printf "          plan: %s\n", $2 }' <<<"$plans"; }
     agents "$scope" | while read -r pane kind name; do
       screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
@@ -767,7 +804,11 @@ case ${1:-} in
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
       team=$(show "$pane" '#{?#{@team_name},#{@team_name}#{?#{@team_lead}, (lead),},}')
       [[ -z "$team" ]] || printf '        team: %s\n' "$team"
-      grep "^$pane ." <<<"$teams" | while read -r _ team; do printf '        leader of: %s\n' "$team"; done
+      [[ "$team" != *' (lead)' ]] || plan_of "$(show "$pane" '#{@team_id}')"
+      grep "^${pane}"$'\t' <<<"$teams" | while IFS=$'\t' read -r _ id team; do
+        printf '        leader of: %s\n' "$team"
+        plan_of "$id"
+      done
     done
     [[ -n "$SELF" ]] || echo "Your own pane is unknown, so all sessions are listed."
     ;;
@@ -776,6 +817,10 @@ case ${1:-} in
   reply) shift; send reply "$@" ;;
   tell) shift; send notice "$@" ;;
   send) shift; send auto "$@" ;;
+  plan)
+    [[ "$(show "$SELF" '#{@team_lead}')" == 1 ]] || die "only a team lead keeps a plan, the one of its own team; tell your team lead what changed"
+    AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/team.mjs" plan "$SELF"
+    ;;
   propose)
     # Checked here, because an agent must not open others on its own or through a member.
     [[ -n "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only an agent can propose a team"

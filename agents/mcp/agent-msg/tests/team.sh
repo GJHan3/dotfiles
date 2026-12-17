@@ -204,6 +204,37 @@ expect "the choice is kept" "$(t display-message -p -t "$second" '#{@agent_acces
 expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
 [[ "$(arguments_of "$second")" != *approve-for-me* ]] || fail "Codex got two levels"
 
+# The team lead keeps the plan of its team, which the user and the leader see.
+wait_for '组长还没写计划'
+plan() { printf '%s' "$2" | msg plan --from "$1"; }
+steps='{"now":"开发在写接口","steps":[{"step":"看现有的用户模块","owner":"开发","status":"done"},{"step":"写登录接口","owner":"开发","status":"doing"},{"step":"审查全部改动","owner":"审查","status":"todo"}]}'
+expect "plan of a member" "$(plan "$first" "$steps")" 'only a team lead'
+expect "plan of the leader" "$(plan %0 "$steps")" 'only a team lead'
+expect "blocked without a reason" "$(plan "$second" '{"now":"x","steps":[{"step":"a","status":"blocked"}]}')" 'needs why'
+expect "a lead without a plan is reminded" "$(msg tell --from "$second" "$first" 开始写)" 'Reminder: you lead a team'
+expect "a plan" "$(plan "$second" "$steps")" 'saved: 1/3 steps done'
+[[ -z "$(t display-message -p -t "$second" '#{@plan_due}')" ]] || fail "saving the plan did not clear the mark"
+[[ "$(msg tell --from "$second" "$first" 继续)" != *Reminder* ]] || fail "a lead was reminded right after saving"
+# A report to the lead marks the plan as due. Codex has no hook here, so the message says it.
+msg tell --from "$first" "$second" 接口写好了 >/dev/null
+for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t "$second")" != *提醒组长* ]] || break; sleep 0.2; done
+expect "the lead is reminded" "$(t capture-pane -p -J -S - -t "$second")" '提醒组长'
+check() { printf '%s' "$2" | TMUX="$(t display-message -p '#{socket_path},#{pid},0')" TMUX_PANE="$1" "${PROGRAM_DIR}/agent-msg.sh" plan-check; }
+expect "the hook stops the lead" "$(check "$second" '{"hook_event_name":"Stop","stop_hook_active":false}')" '"decision":"block"'
+[[ -z "$(check "$second" '{"stop_hook_active": true}')" ]] || fail "the hook stopped the lead twice in a row"
+[[ -z "$(check "$first" '{}')" ]] || fail "the hook stopped a member"
+plan "$second" "$steps" >/dev/null
+[[ -z "$(check "$second" '{}')" ]] || fail "the hook stopped the lead after it saved the plan"
+list="$(msg list --all)"
+expect "the leader sees it" "$(grep -A2 'leader of: 登录组' <<<"$list")" 'plan: 1/3 steps done'
+expect "what happens now" "$list" 'now: 开发在写接口'
+wait_for '◐ 写登录接口'
+click '1/3'
+wait_for '看现有的用户模块'
+expect "the goal" "$(view)" '目标 加上登录功能'
+click '← 返回'
+wait_for '👥 1:登录组'
+
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
 expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:审查 (${second})"
 expect "words of the user" "$(AGENT_MSG_USER_SAID='登录组的审查' msg ask --from %0 登录组:审查 看一下)" 'sent to 登录组:审查'
@@ -258,6 +289,8 @@ expect "name of two agents" "$(msg ask --from %0 甲 问一下)" 'matches severa
 member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 甲$//p')"
 expect "Claude with full access" "$(arguments_of "$other")" '--dangerously-skip-permissions'
 expect "an expert" "$(arguments_of "$other")" '--plugin-dir'
+expect "a Claude lead has the hook" "$(arguments_of "$other")" "plan-check"
+[[ "$(arguments_of "$first")" != *plan-check* ]] || fail "a member got the hook of the lead"
 expect "its instructions" "$(arguments_of "$other")" '代码审查/instructions.md'
 expect "its role" "$(msg list --all)" 'role: 审查其他成员的改动'
 expect "no such expert" "$(propose %0 '{"team":"x","goal":"g","members":[{"expert":"没有这个","lead":true}]}')" 'no expert called'

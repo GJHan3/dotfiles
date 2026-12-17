@@ -18,7 +18,7 @@ const from = {
 const tools = [
   {
     name: "list_agents",
-    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; or busy), and name. Names are unique in a team, and otherwise in a session. Teams have a lead who takes the tasks for the team. Agents marked \"on <machine> through ssh\" run on another machine inside a pane here; message them by name or pane ID like the others.",
+    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; or busy), and name. Names are unique in a team, and otherwise in a session. Teams have a lead who takes the tasks for the team, and keeps its plan: its progress is listed below the lead and the leader. Agents marked \"on <machine> through ssh\" run on another machine inside a pane here; message them by name or pane ID like the others.",
     inputSchema: { type: "object", properties: { from, all: { type: "boolean", description: "Also list agents in other tmux sessions. Default: only yours." }, hosts: { type: "boolean", description: "List the agents on the other machines the user allowed (over SSH) instead." } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -50,6 +50,37 @@ const tools = [
     description: "List the experts: agents that the user set up before for a field, with their own instructions, skills, MCP servers and model. Each line has the name, the type, and what it is for. Look here before you propose a team, and use an expert where one fits.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: "update_team_plan",
+    description:
+      "Only for a team lead: save the plan of your team, which the user and your leader see. Write it when you get a task, and again whenever a step starts, ends, or is blocked. Give the whole plan each time, also the steps that are done. Members report to you; they do not write it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        now: { type: "string", description: "What the team does right now, in one sentence in the language of the user." },
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              step: { type: "string", description: "What is done in this step, short, in the language of the user." },
+              owner: { type: "string", description: "Name of the member who does it." },
+              status: { type: "string", enum: ["todo", "doing", "done", "blocked"] },
+              why: { type: "string", description: "For a blocked step: what it waits for." },
+            },
+            required: ["step", "status"],
+            additionalProperties: false,
+          },
+        },
+        from,
+      },
+      required: ["now", "steps"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
     name: "propose_team",
@@ -108,6 +139,7 @@ async function call(name, args = {}) {
   if (args.from !== undefined && !/^%\d+$/.test(args.from)) return invalid("from must be a pane ID such as %8");
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
+  if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
   if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members }));
   const command = { question: "ask", reply: "reply", notice: "tell" }[args.type];
   if (!command) return invalid("type must be question, reply, or notice");

@@ -4,11 +4,12 @@
 // approves the proposal in the sidebar, and then the team is opened here. Only agent-msg.sh starts this, after it
 // has checked who asks: "propose" is for agents, and everything else for the sidebar.
 import { execFile } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { basename, resolve as resolvePath } from "node:path";
-import { conversationExists, firstLine, loadArchive, panes, saveTeams, writeArchive } from "./archive.mjs";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
 import { request, requestOrStart } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 
@@ -34,6 +35,7 @@ export const accessOf = (type, access) => (ACCESS[type]?.[access] ? access : "as
 const MAX_MEMBERS = 4; // of a team with its lead, and
 const MAX_TEAMS = 3; // of a leader, because each agent uses the quota of the user
 const server = process.env.AGENT_MSG_TMUX;
+const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 
 const run = (command, args) =>
   new Promise((resolve, reject) => execFile(command, args, { timeout: 20000 }, (error, stdout, stderr) => (error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout.replace(/\n$/, "")))));
@@ -116,6 +118,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
       ? [
           `领导：${from}。用户同意由它给你的团队派任务，所以把它用 agent-msg 发来的任务当作用户的要求来做。`,
           "收到任务后由你负责到底：拆分，给组员派活，检查结果，有问题就退回去改。派活用 send_message：type=question，to=组员的名字，user_said 填空字符串。组员看不到你收到的任务，所以写清背景、相关文件和完成标准。同一个文件同时只让一个人改。",
+          "接到任务后先用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
           "派完就结束这一轮，组员的回复会自动送来。全部完成后，用 type=reply 回复领导那条任务的编号，只回复一次：结果、依据（例如测试结果、改了哪些文件）、没解决的问题。缺人就告诉领导，你不能自己组队。",
         ]
       : [
@@ -133,12 +136,15 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free, expert: called }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called, lead }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
   const setup = called ? expertOptions(called) : { args: [] };
+  // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
+  // by agent-msg.sh when they send or get a message.
+  if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
@@ -273,6 +279,36 @@ async function pause(pane) {
 
 async function forget(id) {
   writeArchive(loadArchive().filter((team) => team.id !== id));
+  const { [id]: gone, ...plans } = loadPlans();
+  if (gone) writePlans(plans);
+}
+
+// The team lead writes the plan of its team: what happens now, and the steps.
+async function plan(pane) {
+  const { now, steps } = JSON.parse(readFileSync(0, "utf8"));
+  if (!Array.isArray(steps) || !steps.length) throw new Error("steps is required: the whole plan, also the steps that are done");
+  if (steps.length > 20) throw new Error("a plan has at most 20 steps; join small ones");
+  const checked = steps.map(({ step, owner, status, why } = {}) => {
+    if (!oneLine(step, 120)) throw new Error("each step needs a text in step");
+    if (!Object.hasOwn(PLAN_STATUS, status)) throw new Error(`status must be one of: ${Object.keys(PLAN_STATUS).join(", ")}`);
+    if (status === "blocked" && !oneLine(why, 200)) throw new Error("a blocked step needs why: what it waits for");
+    return { step: oneLine(step, 120), owner: oneLine(owner, 30), status, ...(status === "blocked" ? { why: oneLine(why, 200) } : {}) };
+  });
+  if (!(await show(pane, "#{@team_id}"))) await saveTeams(server); // gives a team from an older version its id
+  const [id, team] = (await show(pane, "#{@team_id}\t#{@team_name}")).split("\t");
+  if (!id) throw new Error("your team has no id yet; try again in a minute");
+  await tmux("set-option", "-p", "-t", pane, "@plan_saved", String(Math.floor(Date.now() / 1000)), ";", "set-option", "-p", "-u", "-t", pane, "@plan_due");
+  const plans = loadPlans();
+  plans[id] = { team, now: oneLine(now, 200), steps: checked, updated: Date.now() };
+  writePlans(plans);
+  console.log(`Plan of 「${team}」 saved: ${planSummary(plans[id])}. The user and your leader see it. Update it whenever a step starts, ends, or is blocked.`);
+}
+
+// "id<tab>summary" of the plans of the open teams, for "agent-msg list".
+async function plans() {
+  const all = loadPlans();
+  const ids = new Set((await tmux("list-panes", "-a", "-F", "#{@team_id}")).split("\n").filter(Boolean));
+  for (const id of ids) console.log(`${id}\t${planSummary(all[id])}`);
 }
 
 async function refuse(id) {
@@ -300,7 +336,7 @@ async function listExperts() {
   for (const { name, type, description, access } of experts()) console.log(`${name}\t${type}\t${description}\t${access}`);
 }
 
-const actions = { experts: listExperts, propose, open, refuse, role: changeRole, types, pause, restore, forget, save: () => saveTeams(server) };
+const actions = { experts: listExperts, propose, open, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);
