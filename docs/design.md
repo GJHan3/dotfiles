@@ -146,7 +146,7 @@ export function workspacePath(root, team): { path, branch }
 // 依次运行 init、复制 local_manifests、sync、start；输出追加到 log；
 // onProgress({ step, progress }) 最多每秒一次（换步骤时立即报告一次，可以不受这一秒限制）。任何一步失败 reject(Error(简短原因))。
 // repo 不接终端时不输出进度，所以 init 之后允许跑一次 `repo list -p` 取项目列表，按已检出的项目数算进度；
-// 它的命令和出错信息也要写进 log，失败只是没有进度，不算同步失败。
+// 它的命令和出错信息也要写进 log，失败只是没有进度，不算同步失败。它是本地操作，可以有 60 秒超时；init/sync/start 不设超时。
 // repo 命令：PATH 上的 repo，否则 <root>/.repo/repo/repo；都没有 reject("没有 repo 命令…")。
 // 子进程 stdin 为 ignore，env 加 GIT_TERMINAL_PROMPT=0，cwd 为 path，不设超时。
 export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress): void
@@ -175,7 +175,7 @@ repo init -u <url> -b <branch> -m <manifest> [-g <groups>] [--reference=<mirror>
   1. `checkMirror`（若给了 mirror）；`workspacePath` 算路径；
   2. `settle` 申请；
   3. 生成 id，写任务文件（status=syncing, step=init, pid=0）；
-  4. `spawn(process.execPath, [team.mjs, "build", id], { detached: true, stdio: "ignore", env: process.env }).unref()`，**立即**把 `child.pid` 写进任务（detached 的子进程是自己进程组的组长，pgid = child.pid）。任务里的 pid 永远只会是 0 或工作进程，绝不会是 open 自己的 pid；工作进程不再改写 pid，也不用等它；
+  4. `spawn(process.execPath, [team.mjs, "build", id], { detached: true, stdio: "ignore", env: process.env }).unref()`，**立即**把 `child.pid` 写进任务（detached 的子进程是自己进程组的组长，pgid = child.pid）。任务里的 pid 永远只会是 0 或工作进程，绝不会是 open 自己的 pid；工作进程不用写 pid、open 也不用等它（工作进程写进度时带上的 process.pid 与 child.pid 相同，允许）；
   5. 告诉领导：已批准，正在同步 `<path>`（镜像 X / 没选镜像会更慢），同步完自动打开成员；用户可在侧边栏取消；然后返回。
   给已有 repo 团队加人：用保存的规格，不再同步，直接打开（和 git 隔离一样）。
 - `build <id>`（只由 open 启动，不进 agent-msg.sh 的允许列表）：`syncWorkspace`，进度写任务文件；成功后 status=opening，用 `useWorktrees` 的同一套映射（成员目录对应到团队工作区里的同一子目录，不存在就用工作区根）给**目录在领导工作区里的**成员设 `worktree = workspaceSpec(...)`（用户把某个成员的目录改到工作区外时，它照旧在那个目录里、不带 Buildroot 环境，与 git 隔离对仓库外成员的处理一致），调用 open 里“settle 之后”的同一段代码打开成员、`saveTeams`、通知领导，删除任务文件。失败：status=failed、error=原因，通知领导“同步失败：原因，日志在 <log>，工作区留在 <path>，没有打开任何成员”。SIGTERM：杀掉自己的进程组后退出。
