@@ -10,8 +10,9 @@ import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFi
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson } from "./common.mjs";
+import { candidates, extractRound, repeatLines } from "./ops.mjs";
 
-export const CATEGORIES = ["stuck", "prompt", "rerun", "rework", "manual", "slow", "rule", "other"];
+export const CATEGORIES = ["stuck", "prompt", "rerun", "rework", "manual", "slow", "repeat", "rule", "other"];
 export const RETRO_CHARS = 300;
 const SERIOUS_STUCK_MINUTES = 5;
 const SUMMARY_ROUNDS = 5; // every so many rounds of a team, the window opens anyway
@@ -174,6 +175,12 @@ export function createRounds(store, submit) {
     const data = { ...(loadRound(round.round) ?? {}), ...round, reply: reply.id, end: now };
     data.rules = await rulesOfTeam(round.tmux, round.team);
     Object.assign(data, workOut(data, now));
+    // The commands that Claude members repeated, as signatures only, see ops.mjs.
+    try {
+      const { repeats, used, redacted } = extractRound(data);
+      Object.assign(data.facts, { repeats, redacted: { value: redacted, refs: [] } });
+      data.used = used;
+    } catch {}
     data.retro ??= null;
     data.proposals ??= [];
     saveRound(data);
@@ -181,7 +188,8 @@ export function createRounds(store, submit) {
     const body = [
       `「${round.name}」这一轮（${data.round}，任务 #${round.question}）结束了。事实清单：`,
       ...factLines(data.facts),
-      `请用 write_retro 写这一轮的复盘：round="${data.round}"，items 每条是 { category, text, refs }，全部 text 合计不超过 ${RETRO_CHARS} 字。每条至少引用一个这一轮的编号：消息 #n、事件 En、提交号，或规则 Rn。category 取 ${CATEGORIES.join("、")}（rule 表示某条规则不好使，refs 里要有它的 R 号）。测试重跑、被退回这类没有统计的情况，引用相关的消息号。没什么可说的也写一条。`,
+      ...repeatLines(data),
+      `请用 write_retro 写这一轮的复盘：round="${data.round}"，items 每条是 { category, text, refs }，全部 text 合计不超过 ${RETRO_CHARS} 字。每条至少引用一个这一轮的编号：消息 #n、事件 En、提交号，或规则 Rn。category 取 ${CATEGORIES.join("、")}（rule 表示某条规则不好使，refs 里要有它的 R 号；repeat 表示成员一再重复同样的操作，Codex 成员的重复操作只能这样写出，并引用相关消息号）。测试重跑、被退回这类没有统计的情况，引用相关的消息号。没什么可说的也写一条。`,
     ].join("\n");
     submit({ action: "submit", type: "notice", system: "这是 agent-msg 程序自动发出的通知。", sender: "", target: round.lead, from: "agent-msg", to: round.leadLabel, route: `agent-msg → ${round.leadLabel}`, body, tmux: round.tmux });
   };
@@ -244,6 +252,9 @@ export function windowReason(round) {
   if (again.length) return `${again.join("、")} 在最近两轮的复盘里都出现了`;
   if ((round.facts?.stuck_max?.value ?? 0) > SERIOUS_STUCK_MINUTES) return `投递卡住超过 ${SERIOUS_STUCK_MINUTES} 分钟`;
   if ((round.facts?.manual?.value ?? 0) >= 1) return "用户手动介入了";
+  const here = new Set((round.facts?.repeats ?? []).map(({ sig }) => sig));
+  if (candidates().some(({ sig }) => here.has(sig))) return "有还没提议过的重复操作";
+  if ((round.retro?.items ?? []).some(({ category }) => category === "repeat")) return "复盘里写了重复操作";
   if (rounds.length && rounds.length % SUMMARY_ROUNDS === 0) return `这是团队的第 ${rounds.length} 轮，汇总一次`;
   return "";
 }
@@ -279,7 +290,7 @@ async function write(pane) {
   saveRound(round);
   console.log(
     reason
-      ? `Retrospective of round ${round.round} saved. You may now propose up to 3 rules for this round with propose_rule (${reason}); each needs the user's approval. Propose only what would have helped here.`
+      ? `Retrospective of round ${round.round} saved. You may now propose up to 3 rules and skills together for this round (${reason}): propose_rule for a rule, propose_skill to turn repeated commands into a skill. Each needs the user's approval. Propose only what would have helped here.`
       : `Retrospective of round ${round.round} saved. No rules are to be proposed for this round.`,
   );
 }

@@ -57,6 +57,10 @@ Usage:
   agent-msg rules accept | reject | revoke <id>
                                      Decide about a proposed rule, or revoke one (for the user)
   agent-msg rules propose            Propose a rule after a retrospective; reads JSON (for team leads)
+  agent-msg skills list | show <id>  List the skills for teams, or show one with all its commands
+  agent-msg skills accept | reject | revoke <id>
+                                     Decide about a proposed skill, or revoke one (for the user)
+  agent-msg skills propose           Propose a skill from repeated commands; reads JSON (for team leads)
 
 A message of "-" is read from stdin. --from <pane> after the command names your own pane.
 <target> is a pane ID such as %8, a pane name, or an agent type that is open only once.
@@ -1062,7 +1066,7 @@ case ${1:-} in
   plan-check) plan_check; exit 0 ;;
   task-arrived) task_arrived "$2" "$3" "$4"; exit ;;
   retro) [[ "${2:-}" == write || "${2:-}" == --from ]] || exec node "${PROGRAM_DIR}/retro.mjs" show "${2:-}" ;;
-  rules) [[ "${2:-}" != list && "${2:-}" != show ]] || exec node "${PROGRAM_DIR}/rules.mjs" "$2" "${3:-}" ;;
+  rules | skills) [[ "${2:-}" != list && "${2:-}" != show ]] || exec node "${PROGRAM_DIR}/$1.mjs" "$2" "${3:-}" ;;
   judge) parse_screen; judge_screen; echo "$STATE"; exit ;;
   self-check) if [[ "${2:-}" == --wait ]]; then self_check now; else (self_check </dev/null >/dev/null 2>&1 &); fi; exit 0 ;; # a screen as tests/screens/ keeps it, on stdin
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
@@ -1156,20 +1160,20 @@ case ${1:-} in
     [[ "$(show "$SELF" '#{@team_lead}')" == 1 ]] || die "only a team lead writes the retrospective of its team; tell your team lead what went wrong"
     AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/retro.mjs" write "$SELF"
     ;;
-  rules)
+  rules | skills)
     case ${2:-} in
       propose)
-        [[ "$(show "$SELF" '#{@team_lead}')" == 1 ]] || die "only a team lead proposes rules for its team, after its retrospective; tell your team lead what would help"
+        [[ "$(show "$SELF" '#{@team_lead}')" == 1 ]] || die "only a team lead proposes $1 for its team, after its retrospective; tell your team lead what would help"
         ;;
       accept | reject | revoke | keep | edit)
-        # Only the user decides about rules: in the sidebar, or in a shell. Never an agent.
-        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke rules, in AI中心 or with agent-msg rules in a shell"
-        [[ -z "${TMUX_PANE:-}" || -z "$(agent_kind "$(show "$TMUX_PANE" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "only the user may accept, reject or revoke rules"
+        # Only the user decides about rules and skills: in the sidebar, or in a shell. Never an agent.
+        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke $1, in AI中心 or with agent-msg $1 in a shell"
+        [[ -z "${TMUX_PANE:-}" || -z "$(agent_kind "$(show "$TMUX_PANE" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "only the user may accept, reject or revoke $1"
         ;;
-      *) die "usage: agent-msg rules list | show <id> | accept <id> | reject <id> | revoke <id>" ;;
+      *) die "usage: agent-msg $1 list | show <id> | accept <id> | reject <id> | revoke <id>" ;;
     esac
-    [[ "$2" != propose ]] || set -- rules propose "$SELF"
-    AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/rules.mjs" "$2" "${3:-}"
+    [[ "$2" != propose ]] || set -- "$1" propose "$SELF"
+    AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/$1.mjs" "$2" "${3:-}"
     ;;
   propose)
     # Checked here, because an agent must not open others on its own or through a member.

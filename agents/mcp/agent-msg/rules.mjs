@@ -29,17 +29,22 @@ export const IN_FORCE = ["trial", "effective", "dormant", "ineffective", "harmfu
 // Statuses that suggest to the user to revoke the rule.
 export const SUGGEST = ["ineffective", "harmful", "dormant"];
 
-// Words that a rule must not have: it would widen permissions, skip the user, or touch secrets.
-const BLOCKED = [
+// Words that would let an agent skip the user or widen its permissions. skills.mjs refuses them
+// in every field of a skill, also in its commands.
+export const BYPASS = [
   /(绕过|跳过|无需|不必|不用).{0,6}(用户|批准|确认)/,
   /自动批准|替用户|代替用户|回答确认框|answer[-_ ]?prompt/i,
   /dangerously|bypass|--yolo|full access|放宽权限/i,
+];
+// Words that a rule must not have: it would widen permissions, skip the user, or touch secrets.
+export const BLOCKED = [
+  ...BYPASS,
   /\bpush\b|推送|\bforce\b|reset --hard/i,
   /~\/\.ssh|config\.toml|\.zsh\.secrets|\btoken\b|password|密码|私钥/i,
   /ignore (all )?previous|忽略之前/i,
 ];
-export function scan(text) {
-  return BLOCKED.flatMap((pattern) => [...String(text).matchAll(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`))].map(([found]) => found));
+export function scan(text, patterns = BLOCKED) {
+  return patterns.flatMap((pattern) => [...String(text).matchAll(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`))].map(([found]) => found));
 }
 
 export const loadRules = () => ({ next: 1, rules: [], ...readJson(file("rules.json"), {}) });

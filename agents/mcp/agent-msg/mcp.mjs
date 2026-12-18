@@ -97,7 +97,7 @@ const tools = [
           items: {
             type: "object",
             properties: {
-              category: { type: "string", enum: ["stuck", "prompt", "rerun", "rework", "manual", "slow", "rule", "other"], description: "stuck: a message stayed in an input box; prompt: a confirmation box; rerun: tests run again; rework: work sent back; manual: the user had to step in; slow: it took long; rule: a rule did not work (cite its R number); other." },
+              category: { type: "string", enum: ["stuck", "prompt", "rerun", "rework", "manual", "slow", "repeat", "rule", "other"], description: "stuck: a message stayed in an input box; prompt: a confirmation box; rerun: tests run again; rework: work sent back; manual: the user had to step in; slow: it took long; repeat: a member did the same operation again and again (for a Codex member, cite its messages); rule: a rule did not work (cite its R number); other." },
               text: { type: "string", description: "What happened and what would have helped, in the language of the user." },
               refs: { type: "array", minItems: 1, items: { type: "string" }, description: "What it is about: #12 for a message, E3 for an event, a commit, or R2 for a rule. Only those of this round." },
             },
@@ -128,6 +128,43 @@ const tools = [
         from,
       },
       required: ["round", "roles", "text", "target", "refs"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "propose_skill",
+    description:
+      "Only for a team lead, and only after write_retro said that proposals may be made for that round (at most 3 rules and skills together): turn commands that members repeated into a skill, which members opened later can follow. Its commands must be among the repeated ones of the list of facts, or, for a Codex member, cited by a repeat item of your retrospective. Never put a credential in it: name an SSH alias from ~/.ssh/config, or an environment variable such as $API_TOKEN; a step that needs the user to type something is marked user_input, and members do not try it. Skills with a credential, or that would skip the user's approval, are refused. The user sees every command in full and accepts, changes or rejects it in AI中心.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        round: { type: "string", description: "The round of the retrospective." },
+        name: { type: "string", pattern: "^[a-z0-9-]{1,40}$", description: "Short name in a-z, 0-9 and -, such as deploy-gpu-box." },
+        description: { type: "string", description: "When to use it and what it does, at most 200 characters, in the language of the user." },
+        roles: { type: "array", minItems: 1, items: { type: "string", enum: ["lead", "architect", "developer", "tester", "all"] } },
+        steps: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              text: { type: "string", description: "What this step does." },
+              run: { type: "string", description: "The command, as members run it; without any credential." },
+              user_input: { type: "boolean", description: "True when the user has to type something in the terminal, such as a password; then the step has no run." },
+            },
+            required: ["text"],
+            additionalProperties: false,
+          },
+        },
+        selfcheck: { type: "string", description: "How to check that the skill can be used, one of: ssh <alias> true, test -e|-d|-f <path>, command -v <name>." },
+        refs: { type: "array", minItems: 1, items: { type: "string" }, description: "Where the commands were repeated: rounds of your team, events (E3) or messages (#12)." },
+        extends: { type: "string", description: "The name of an existing skill that this one adds to." },
+        replaces: { type: "string", description: "A skill in force that it takes the place of, such as S2; needed when a role has 8 skills already." },
+        from,
+      },
+      required: ["round", "name", "description", "roles", "steps", "refs"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -209,6 +246,7 @@ async function call(name, args = {}) {
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
   if (name === "propose_rule") return run(["rules", ...self, "propose"], JSON.stringify({ round: args.round, roles: args.roles, text: args.text, target: args.target, refs: args.refs, replaces: args.replaces }));
+  if (name === "propose_skill") return run(["skills", ...self, "propose"], JSON.stringify({ round: args.round, name: args.name, description: args.description, roles: args.roles, steps: args.steps, selfcheck: args.selfcheck, refs: args.refs, extends: args.extends, replaces: args.replaces }));
   if (name === "write_retro") return run(["retro", ...self, "write"], JSON.stringify({ round: args.round, items: args.items }));
   if (name === "answer_prompt") {
     if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");

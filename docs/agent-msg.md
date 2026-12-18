@@ -241,6 +241,9 @@
 - **验证**：规则生效后，每轮结束时检查一次。这一轮遇到了它针对的情况（例如有过卡住）才计入观察；观察满 3 轮后，和批准前最近 3 个遇到过同样情况的轮次比：指标改善至少 20%，而耗时、消息数、规则字数都没有变差超过 20%，算有效（effective）；没改善且有变差，算有害（harmful）；其他算无效（ineffective）。连续 10 轮都没遇到，算休眠（dormant）。无效、有害和休眠只是建议撤销，规则仍然生效，直到你撤销（`agent-msg rules revoke <编号>`，随时可以）或点 Keep 保留。阈值是初值，还没有数据支撑。
 - **在 AI中心 里**：主页卡片区（组队申请的下面）显示待批的提议：`📝 复盘提议`、编号、适用角色、正文、依据、目标指标和不能变差的指标，按钮 `✗ Reject`、`✎ Edit`、`✓ Accept`；面板窄时先省观察期，再省依据里的事件号，最后按钮只剩 `✗ ✎ ✓`。`✎ Edit` 在弹出窗口里用你的 `$EDITOR`（或 `$VISUAL`）改正文，保存后重新检查。建议撤销的规则显示 `📝 建议撤销` 卡片（有害的为红色），写着证据，按钮 `Keep` 和 `! Revoke`。设置页最后一节“📝 规则”列出生效的规则，每行 `R3 组长 trial 2/3 stuck`，点一下展开正文、依据、证据和 `! Revoke`。
 - 规则存在 `~/.local/state/agent-msg/rules.json`，全机共享，记着来源团队；拒绝和撤销的规则连同原文和经过都留着，`agent-msg rules show <编号>` 可以看。
+- **重复操作和技能**：一轮结束时，agent-msg 读这一轮里各 Claude 成员的会话记录（`~/.claude/projects/` 下，按时间过滤），取出它们运行的命令。像含有凭证的命令（password/token/secret/api key 后面跟着值、`sshpass -p`、私钥、`user:密码@`、Authorization/Bearer、32 位以上的十六进制或 base64 串、AWS/GitHub/`sk-` 密钥）整条丢弃，只记个数；其余命令只保存“签名”：路径、数字、提交号、网址、主机和引号里的字符串都换成占位符，命令原文不落盘。签名累计在 `ops.json`。同一签名在至少 2 轮里共出现 3 次以上，或者一轮里有 2 个以上成员都做过，就成为候选，列在事实清单的“重复操作”里；有还没提议过的候选时，也可以提议。Codex 的会话记录还解析不了，Codex 成员的重复操作只能由组长在复盘里写成 `repeat` 类，并引用相关消息号。
+- **提议技能**：组长用 `propose_skill` 提：名字、描述、角色、步骤（每步可带一条命令，需要你在终端输入的步骤标为 user_input，成员不会尝试，也不会向你索要）、自检和依据。至少一条命令要和本团队被引用的那一轮里的候选签名一致，或者引用了复盘 `repeat` 条目里 Codex 成员的消息；规则和技能合计每轮最多 3 条。拒收的情况：像含有凭证（需要凭证时只能写 ssh 别名，或 `$变量名`）；任何字段里有绕过你批准、放宽权限的话；描述、步骤文字或自检里有第一期的护栏词（命令里的 `git push`、`rm -rf`、`sudo`、`reset --hard`、改 `~/.ssh` 这类不拒收，卡片上标红）。自检只能是 `ssh <别名> true`、`test -e|-d|-f <路径>` 或 `command -v <名字>`，不经 shell 执行。同名或描述很像的已有技能会提示考虑扩展（`extends`）；每个角色最多 8 个生效技能，超了要用 `replaces`。
+- **批准技能**：`agent-msg skills accept <编号>`（或 AI中心 的卡片）。只有批准时才写 `~/.local/state/agent-msg/skills/<名字>/SKILL.md`，并记下它的指纹；之前什么文件都不写。`agent-msg skills show <编号>` 完整列出每条命令，危险的前面带 `!`。
 - 事件记在 `~/.local/state/agent-msg/events.jsonl`（和消息记录一样，约 1 MB 后删较早的一半），每轮的事实和复盘存在 `retros/<团队 id>/<轮次>.json`，只在本机，不进仓库。`agent-msg retro <轮次>` 打印某一轮的事实清单和复盘，排查时用。
 
 ### 集成验证团队
@@ -325,7 +328,7 @@
 
 ## 命令
 
-agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan`、`write_retro` 和 `propose_rule` 使用，平时不需要手动输入命令。
+agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan`、`write_retro`、`propose_rule` 和 `propose_skill` 使用，平时不需要手动输入命令。
 
 | 命令 | 作用 |
 |---|---|
@@ -347,6 +350,8 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 | `agent-msg retro <轮次>` | 打印一轮的事实清单和复盘，见[复盘和团队规则](#复盘和团队规则)；组长用 `write_retro` 工具写复盘 |
 | `agent-msg rules list` / `rules show <编号>` | 列出团队规则，或看一条的正文、依据、证据和经过 |
 | `agent-msg rules accept\|reject\|revoke <编号>` | 批准、拒绝提议的规则，或撤销一条规则，只能由你运行，和 AI中心 的按钮一样 |
+| `agent-msg skills list` / `skills show <编号>` | 列出团队技能，或看一项的全部步骤和命令、依据和经过 |
+| `agent-msg skills accept\|reject\|revoke <编号>` | 批准、拒绝提议的技能，或撤销一项，只能由你运行 |
 | `agent-msg answer-prompt <成员> <编号> <选项>` | 领导代答成员的确认框（agent 用 `answer_prompt` 工具调用），受上面的设置限制 |
 
 ## 后台程序和数据
