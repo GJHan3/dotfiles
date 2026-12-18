@@ -59,13 +59,14 @@ msg() {
 }
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
 view() { screen capture-pane -p -t screen; }
+last_click=none # what click_in_row clicked last, for the message of a failure
 wait_for() {
   local i
   for ((i = 0; i < 100; i++)); do
     [[ "$(view)" != *"$1"* ]] || return 0
     sleep 0.2
   done
-  fail "'$1' did not appear: $(view)"
+  fail "'$1' did not appear: $(view) (last click: $last_click)"
 }
 # What the sidebar shows once two captures in a row are the same. A click on a screen that is
 # still being drawn can land on another row: after a pause, the rows of the team leave the tree a
@@ -161,6 +162,8 @@ click_in_row() { # <text of the row> <text to click>
     sleep 0.2
   done
   [[ -n "$place" ]] || fail "no row with '$1' and '$2': $(view)"
+  last_click="'$2' at $place"
+  [[ "$1" == "$2" ]] || last_click+=" in the row of '$1'"
   screen send-keys -t screen -l $'\e[<0;'"${place}M"
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
@@ -221,7 +224,9 @@ wait_for '3 / 3'
 click '写登录接口'
 wait_box "写登录接口"
 screen send-keys -t screen -l '和页面'
-sleep 0.3
+# The keys go to the box and the click below to the sidebar, in two terminals that do not wait for
+# each other: close the box only once it shows the new text.
+wait_box '写登录接口和页面'
 screen send-keys -t screen -l $'\e[<0;20;40M'
 screen send-keys -t screen -l $'\e[<0;20;40m'
 wait_for '写登录接口和页面'
