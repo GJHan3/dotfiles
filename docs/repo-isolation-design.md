@@ -392,5 +392,5 @@ repo-demo/
 source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不用它的 leader），`REPO_DEMO_DIR=$TEST_DIR/repo-demo`，`GIT_ALLOW_PROTOCOL=file`：
 1. `setup` 成功；再跑一次 `setup` 退出 0 且说“已经建好”；`status` 显示三个部分和项目数；总大小 < 200 MB；非空无标记目录上 `setup` 和 `clean --yes` 都拒绝。
 2. 在 `$REPO_DEMO_DIR/workspace/kernel-demo` 开领导，提出两个人的团队（一个在 `kernel-demo/drivers`，一个在 `buildroot-demo`），按 10.5 第 3 步点：申请页有 repo 行、`boards/foo.xml @ main`，选演示镜像，Open，看到同步卡片，成员打开；成员在 `team/<名>` 分支，目录映射对，`BR2_DL_DIR`、`BR2_CCACHE_DIR` 在；每个项目借用了演示镜像。
-3. 暂停、恢复；再提一个团队并真实点击 Cancel；`status` 列出这两个团队工作区；`clean`（非交互不带 `--yes`）拒绝，`clean --yes` 删掉演示目录但不删团队工作区、不动 `$XDG_CONFIG_HOME/agent-msg` 之外的东西。
+3. 暂停、恢复；再提一个团队并真实点击 Cancel；`status` 列出这两个团队工作区；`clean`（非交互不带 `--yes`）拒绝，`clean --yes` 只删演示目录：团队工作区和 `$XDG_CONFIG_HOME/agent-msg` 都不变。
 4. 整个过程里 setup 输出、同步日志和 `calls` 里没有 `http://`、`https://`、`ssh://`、`git@`、`repo upload`、`gerrit`。
