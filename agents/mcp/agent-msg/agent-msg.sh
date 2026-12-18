@@ -861,6 +861,9 @@ tail_key() {
 # or shows only what Claude and Codex make of a long paste.
 holds() {
   local box key
+  # An empty box: the cursor is right after the prompt, so what follows is only the dim suggestion
+  # of Claude or the placeholder of Codex, which may happen to end like the message.
+  screen_ready && return 1
   box=$(box_text)
   key=$(tail_key "$1")
   [[ -n "$key" && "$box" == *"$key" ]] && return 0
