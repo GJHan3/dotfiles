@@ -30,7 +30,13 @@ cleanup() {
   t kill-server 2>/dev/null || true
   screen kill-server 2>/dev/null || true
   node "$PROGRAM_DIR/daemon.mjs" stop >/dev/null 2>&1 || true
-  rm -rf "$TEST_DIR"
+  # The daemon and a sync worker may still write their last state for a moment after that.
+  local try
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    rm -rf "$TEST_DIR" 2>/dev/null && return 0
+    sleep 0.3
+  done
+  rm -rf "$TEST_DIR" || echo "repo test: could not remove $TEST_DIR" >&2
 }
 trap cleanup EXIT
 fail() {
