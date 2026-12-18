@@ -1,0 +1,150 @@
+# 设计：消息卡在输入框（任务 #303）
+
+背景见 `docs/design.md` 的“设计：小面板里消息卡在输入框（任务 #250）”一节（已复现的一个根因：codex 30x8 粘贴后
+开头的 `[agent-msg` 滚出屏幕，`deliver` 直接 die，一次 Enter 都没按，之后 `screen_ready` 一直为 false，后续消息永久排队）。
+本文件取代那一节的“改法待定”部分；那一节保留作历史。
+
+## 目标
+
+1. 投递后确认消息真的提交了；判断不依赖“开头标记还看得见”。没提交就重试，仍不行就通知发送者和领导。
+2. 守护进程自己打进去、还没提交的文字要继续处理（重试 Enter）；用户正在打的字绝不碰。
+3. 卡住的目标后面的消息不能静默永久排队：发送者和领导知道卡在哪、怎么手动处理；卡住解除后队列自动继续。
+4. 没有客户端连着时，新开的团队窗口不会只有 80x24。
+
+不做：不改 `tmux/.tmux.conf` 的全局 `window-size`/`default-size`；有客户端时的布局不变；不改 `sidebar.mjs` 的绘制；
+不改远程（ssh）投递的协议。
+
+## 第一步：查清根因（测试负责，研发同时做第二、四部分）
+
+在私有 tmux（`tmux -L <自己的名字> -f /dev/null`，`AGENT_MSG_STATE_DIR`、`XDG_CONFIG_HOME` 用临时目录）里用真实
+codex 和 claude，按“团队窗口”的真实形态复现：一个窗口里分 3 个成员面板 + `pane-border-status`，无客户端时 80x24；
+以及单独窗口 30x8、40x10、80x12。每次投递每 50ms 录屏（参考 /tmp/claude-1000/s/710963138383/scratchpad/deliver/）。
+要回答的问题，结论写进本文末“复现结论”：
+
+- Q1 每种尺寸下 `deliver` 走到了哪个分支（die 在哪一行、`left_box` 返回什么）。
+- Q2 Enter 不生效的原因：按得太早（Codex 还在处理粘贴）？面板太矮时 Codex 把 Enter 当换行？“Working (7s)” 时
+  Enter 被当成排队/steer？分别试：多等 0.5/1/2 秒再 Enter、`C-m`、两次 Enter 间隔、临时 `resize-pane -Z` 后 Enter。
+- Q3 `left_box` 是否误判“已提交”：窄面板里消息尾部 6 个字符被折行拆开时，光标行不含它，会被当成已离开输入框。
+- Q4 `screen_ready` 在矮面板（Codex 输入框被挤成一两行、状态行贴着）里对空输入框的判断是否正确。
+
+第二部分的“确认”和“重试方式”以结论为准；结论和下面的默认做法不符时，由架构改本文件后再改代码。
+
+## 第二部分：投递与确认（agent-msg.sh，研发）
+
+### 新的屏幕判断函数（agent-msg.sh，紧挨 `left_box`）
+
+- `box_text`：在 `read_screen` 之后调用，输出“输入框内容”：从光标行向上、向下各找最近一条含 `────` 的边框行，取两者
+  之间的行；找不到边框时取光标行及其上方连续的非空行（至多 20 行）。输出时去掉所有空白和提示符 `❯ › >`，
+  这样折行、缩进都不影响比较。
+- `tail_key "$text"`：消息去掉空白后的最后 16 个字符（不足就全部）。
+- `holds "$text"`：`box_text` 以 `tail_key` 结尾，或整个就是一个 `[Pasted ...]`/`[pasted ...]` 占位（Claude 把长粘贴折成
+  这一行）→ 返回 0。这是“这条消息还在输入框里”的唯一判断，粘贴后确认、Enter 后确认、`submit-left` 都用它，
+  不再看开头的 `[agent-msg`。用“结尾”而不是“包含”：用户在我们的消息后面接着打了字，就不再算我们的。
+
+### deliver 的流程
+
+```
+check_ready target                    # 只在空输入框时投递（不变）
+paste（不变）
+等最多 4 秒：holds text → 继续；超时 → 退出码 STUCK_UNSEEN（见下），不按 Enter
+ssh 目标：沿用 in_input_box 的检查（不变）
+for try in 1..3:
+  sleep  WAIT[try]  (0.3, 1, 2 秒，按 Q2 结论调整)
+  send-keys Enter
+  submitted target text (最多 3 秒：screen_ready 或 !holds) → 成功
+仍未提交且面板矮（pane_height < 15）且窗口有多个面板：resize-pane -Z，sleep 0.5，Enter，确认，再 -Z 还原
+  （只在 Q2 证明放大有效时加；还原必须在 trap 里保证）
+仍未提交 → 退出码 STUCK（见下），stdout 输出一行状态说明（卡在什么状态，例如 "the text is in the box, Enter did nothing"）
+```
+
+- 新增退出码（agent-msg.sh 顶部，和 `NOT_READY=75` 并列；common.mjs 不改，daemon.mjs 自己写常量）：
+  - `STUCK=76`：文字已打进输入框，没提交。
+  - `STUCK_UNSEEN=77`：粘贴后看不到文字（可能被别的东西吃掉，也可能在屏幕外），没按 Enter。
+- `left_box` 删除，由 `submitted` 取代。
+- 删掉 `deliver` 里 `capture-pane | grep -qE 'agent-msg|Pasted'` 那段。
+
+### 新子命令 `agent-msg.sh submit-left <pane> `（stdin 是消息全文）
+
+守护进程对“卡住的”任务定期调用：
+- `read_screen`；`holds text` 为假 → 退出 0（输入框里已没有这条消息：被提交了，或用户处理了）。
+- `holds` 为真 → 按上面同样的 Enter 重试（一次 Enter + 确认，可含放大）；提交了退出 0，没提交退出 `STUCK`。
+- 这条命令从不粘贴，只按 Enter，且只在输入框里是“我们自己的那条消息”时按。用户在别的消息上打字时
+  `holds` 为假 → 不会按。用户在我们的消息后面又接着打字的情况：`tail_key` 不在末尾了，也视为假，不按。
+  这里用“box_text 以 tail_key 结尾”而不是“包含”。
+
+### check_ready（不变语义）
+
+仍然要求空输入框。卡住期间守护进程不会对这个目标调用 `ready`/`deliver`（见第三部分），所以不再把我们自己的文字
+误当成“用户在打字”。
+
+## 第三部分：卡住时的处理（daemon.mjs，研发）
+
+- `deliver` 返回 `STUCK`/`STUCK_UNSEEN` 时，不 `finish`，job 留在队首并记 `job.stuck = { since, detail, tries }`，
+  `job.delivering = false`，保存。
+- tick 里遇到 `job.stuck` 的 job：每 `STUCK_RETRY_MS = 15000` 调一次 `submit-left`；
+  - 退出 0 → `finish(job, "delivered", "submitted after N tries")`，后面的消息照常继续。
+  - `STUCK_UNSEEN` 的 job 用 `submit-left` 判断时若输入框为空（`ready` 返回 0）且从未看见文字：
+    视为“没打进去”，删 `stuck` 重新正常投递（最多一次，之后按失败处理）。
+- 第一次进入 stuck 后过 `STUCK_NOTIFY_MS = 30000` 仍卡住，发一次通知（每个 job 只发一次），对象：
+  - 发送者（job.sender，若它是 agent 面板且不是目标本身）；
+  - 目标所属团队的领导：目标面板的 `@agent_lead`；若目标就是领导本身或没有团队，则只通知发送者；
+    发送者与领导是同一面板时只发一次。
+  - 方式：和 team.mjs 的 `tell` 一样走内部 submit，`type: "notice"`，`system: true`，`from: "agent-msg"`；
+    正文（中文）：`<成员 label> 的输入框里有消息 #<id> 没有提交（<detail>），它之后的 <n> 条消息在排队。
+    处理：在那个面板按回车；面板太小时先 tmux resize-pane -Z -t <pane> 放大再按回车。agent-msg 会继续每 15 秒重试。`
+  - 同时 `runScript(job, ["notice", ...])` 给状态栏（有客户端时可见）。
+  - 通知本身投递给的面板若也卡住，不再为通知再发通知（`job.system` 的 job 卡住只发状态栏 notice）。
+- 卡住超过 `EXPIRE_MS` 仍未解决 → `finish(job, "failed", "stayed in the input box of ...")`，队列继续。
+- 守护进程重启时：`delivering` 为真的 job 仍按现有逻辑失败；`stuck` 的 job 保留并继续重试。
+- `status` 输出里，卡住的 job 显示 `stuck since <time>: <detail>`。
+
+## 第四部分：无客户端时团队窗口的尺寸（研发）
+
+采用 #250 半成品的思路（/home/hanguangjiang/.local/state/agent-msg/worktrees/dotfiles-cce5443e/team-250-size.mjs，可参考，
+需要验证，不要照抄）：
+
+- 新文件 `agents/mcp/agent-msg/size.mjs`：
+  - `TEAM_WIDTH = 200`，`TEAM_HEIGHT = 50`。
+  - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window -x 200 -y 50`，并设窗口选项
+    `@agent_msg_fixed_size 1`；有客户端时什么都不做；出错忽略。
+  - `followClients(tmux)`：`@agent_msg_fixed_size` 为 1 且会话已有客户端的窗口：`set-option -wu window-size`、
+    `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端。须验证 unset 后窗口确实立即按客户端尺寸重排
+    （不行就再 `resize-window -A` 之后 unset window-size）。
+  - `followServers(servers)`：节流 3 秒，对每个 tmux 服务器调用 `followClients`，错误忽略。
+- `team.mjs`：只在开成员窗口/面板后、`select-layout` 之前调用 `fitTeamWindow`（各一行 + import）；恢复团队开窗口处同理。
+- `daemon.mjs`：tick 里调用 `followServers(state.servers)`。
+- `agent-msg.sh` 的 `PROGRAM_FILES` 加 `size.mjs`。
+
+## 接口小结
+
+| 名称 | 位置 | 说明 |
+| --- | --- | --- |
+| `STUCK=76`、`STUCK_UNSEEN=77` | agent-msg.sh 顶部；daemon.mjs 常量 | deliver / submit-left 的退出码 |
+| `agent-msg.sh submit-left <pane>` | agent-msg.sh | stdin 为消息全文；只按 Enter |
+| `box_text`、`tail_key`、`holds`、`submitted` | agent-msg.sh | 屏幕判断，供 deliver 和 submit-left 用 |
+| `job.stuck = {since, detail, tries, notified}` | queue.json | 卡住状态，重启后保留 |
+| `fitTeamWindow`、`followClients`、`followServers` | size.mjs | 窗口尺寸 |
+| 环境变量 `AGENT_MSG_STUCK_RETRY`、`AGENT_MSG_STUCK_NOTIFY`（秒） | daemon.mjs | 测试用，缩短等待 |
+
+## 分工（同一文件只有一人改）
+
+- 研发：`agents/mcp/agent-msg/agent-msg.sh`、`daemon.mjs`、`size.mjs`（新）、`team.mjs`（只加 fitTeamWindow 调用）、
+  `store.mjs`（如需在 finish/status 中处理 stuck）、`docs/agent-msg.md`。
+- 测试：`agents/mcp/agent-msg/tests/` 下全部文件（含 `fake-agent.mjs`、`tests/screens/`、新增脚本）。
+- 架构：`docs/delivery-design.md`、检查实现。
+- 不碰：`sidebar.mjs`、`tmux/.tmux.conf`、`common.mjs` 的已有导出。
+
+## 完成标准
+
+- 假 agent（fake-agent.mjs）可模拟：①第一次 Enter 不生效；②Enter 一直不生效；③粘贴后输入框滚到末尾、开头标记看不见；
+  ④矮面板。对应测试：①重试后送达，状态 delivered；②发送者和领导各收到一次通知，状态栏 notice，后续消息在卡住解除
+  （手动 Enter 或文字被提交）后自动送达；③送达；④30x8、40x10、80x12 下送达。
+- 用户在输入框打了别的字时：不粘贴、不按 Enter（已有测试保持通过，新增“卡住期间用户改了输入框”不被按 Enter）。
+- 无客户端时开团队窗口：窗口 ≥200x50，成员面板高度 ≥15；有客户端时开团队窗口尺寸跟随客户端；客户端连上后固定尺寸解除。
+- 真实 Codex/Claude 复现脚本 `tests/real-agents.sh`：没有 codex/claude 命令、未登录或无网络时打印 `SKIP: <原因>` 并退出 0。
+- `./bootstrap/tests/syntax.sh`、tests 下 `test.sh`、`sidebar.sh`、`team.sh`、`restore.sh` 及新增脚本全部通过；
+  `git diff --check` 无输出；`docs/agent-msg.md` 写明卡住时的行为、通知内容和手动处理办法、无客户端时的窗口尺寸。
+
+## 复现结论
+
+（测试填写，架构审核后据此修订第二部分。）
