@@ -2,8 +2,6 @@
 # Real repo, local remotes and simulated agents: the main path of a repo team, from the proposal
 # to restoring it. The setup is in repo-fixture.bash.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 
 # Verify the metadata separately so defaults in repo init cannot hide a missing field.

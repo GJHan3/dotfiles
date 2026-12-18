@@ -2,8 +2,6 @@
 # Real proposals, worktrees and replies, with a private tmux and simulated agents.
 set -euo pipefail
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 unset TMUX TMUX_PANE AGENT_MSG_TMUX AGENT_MSG_USER_SAID
 if [[ "$(tmux list-commands new-pane 2>/dev/null)" != *'-X x-position'* ]]; then
   echo "this tmux has no modal panes; the integration test is skipped"

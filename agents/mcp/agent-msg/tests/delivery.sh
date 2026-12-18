@@ -2,8 +2,6 @@
 # Exercise the daemon and actual keystrokes on a private tmux socket.
 set -euo pipefail
 program="$(cd "$(dirname "$0")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 dir="$(mktemp -d /tmp/agent-deliver.XXXXXX)"
 unset TMUX TMUX_PANE
 export TMUX_TMPDIR="$dir" XDG_CONFIG_HOME="$dir/config" AGENT_MSG_STATE_DIR="$dir/state"

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Exercise all workspace states through real proposals, including monochrome terminals.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 unset NO_COLOR
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 

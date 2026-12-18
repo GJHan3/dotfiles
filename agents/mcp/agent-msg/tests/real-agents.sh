@@ -8,8 +8,6 @@ for tool in codex claude curl tmux; do
 done
 unset TMUX TMUX_PANE
 program="$(cd "$(dirname "$0")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 dir="$(mktemp -d /tmp/agent-real.XXXXXX)"
 export TMUX_TMPDIR="$dir" XDG_CONFIG_HOME="$dir/config" AGENT_MSG_STATE_DIR="$dir/state" AGENT_MSG_SELF_CHECK=0
 t() { tmux -L real -f /dev/null "$@"; }

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Only a delivered question from the owner to the team lead supersedes the plan.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 source "$(dirname "$0")/team-fixture.bash"
 start_sidebar_team 计划
 lead="$(member 架构)"
