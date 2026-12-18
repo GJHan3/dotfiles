@@ -411,27 +411,49 @@ async function openWorkspace(id, input, waiting, team, members) {
     const { ok, note } = checkMirror(mirror, workspace.url);
     if (!ok) throw new Error(`镜像 ${mirror} 不能用：${note}`);
   }
-  const { path, branch } = workspacePath(workspace.root, team); // makes the empty directory
-  let job;
+  // Everything that can fail comes before the proposal is settled: then the user still sees the
+  // error on the proposal, and can change it and try again.
+  let path, branch, job;
   try {
-    const { proposal } = await request({ action: "settle", id: Number(id), tmux: server });
-    if (!proposal) throw new Error("this proposal is no longer open");
-    Object.assign(proposal, { team });
+    ({ path, branch } = workspacePath(workspace.root, team)); // makes the empty directory
     // pid 0 until the worker runs: a cancel must never stop another process.
-    job = { id: randomUUID(), tmux: server, team, branch, root: workspace.root, path, mirror, log: `${path}.sync.log`, status: "syncing", step: "init", progress: "", error: "", pid: 0, started: Date.now(), open: { proposal, members, there: [] } };
+    job = { id: randomUUID(), tmux: server, team, branch, root: workspace.root, path, mirror, log: `${path}.sync.log`, status: "syncing", step: "init", progress: "", error: "", pid: 0, started: Date.now(), open: { proposal: { ...waiting, team }, members, there: [] } };
     writeJob(job);
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
-    child.unref();
-    if (!child.pid) throw new Error("the process that syncs could not start");
-    writeJob({ ...(loadJob(job.id) ?? job), pid: child.pid }); // it leads its process group
   } catch (error) {
     if (job) removeJob(job.id);
-    try {
-      rmdirSync(path); // only the empty directory made above
-    } catch {}
-    throw error;
+    if (path) {
+      try {
+        rmdirSync(path); // only the empty directory made above
+      } catch {}
+    }
+    // The proposal is still open, and the user sees why on it; the leader need not know.
+    throw new Error(`建不了团队的 repo 工作区：${oneLine(error.message, 300)}`);
   }
-  const { proposal } = job.open;
+  const { proposal } = await request({ action: "settle", id: Number(id), tmux: server }).catch(() => ({}));
+  if (!proposal) {
+    removeJob(job.id);
+    try {
+      rmdirSync(path);
+    } catch {}
+    throw new Error("this proposal is no longer open");
+  }
+  Object.assign(proposal, { team });
+  job.open.proposal = proposal;
+  try {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
+    child.unref();
+    // The worker has not started when spawn fails; then this process writes the job.
+    const pid = await new Promise((resolve, reject) => {
+      child.once("spawn", () => resolve(child.pid));
+      child.once("error", reject);
+    });
+    writeJob({ ...(loadJob(job.id) ?? job), open: job.open, pid }); // it leads its process group
+  } catch (error) {
+    const problem = `同步进程没能启动：${oneLine(error.message, 280)}`;
+    writeJob({ ...job, status: "failed", error: problem });
+    await tell(proposal.lead, proposal.from, `「${team}」的 repo 工作区同步失败：${problem}\n工作区留在 ${path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    return;
+  }
   await tell(
     proposal.lead,
     proposal.from,
@@ -462,6 +484,12 @@ async function build(id) {
     if (stopping) return;
     writeJob(Object.assign(job, { status: "failed", error: oneLine(error.message, 300) }));
     await tell(proposal.lead, proposal.from, `「${job.team}」的 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    return;
+  }
+  // Members without their leader would wait for tasks that never come; and nobody is there to tell.
+  const leaderThere = await show(proposal.lead, "#{pane_id}").then((pane) => pane === proposal.lead, () => false);
+  if (!leaderThere) {
+    writeJob(Object.assign(job, { status: "failed", error: "领导已经不在了" }));
     return;
   }
   writeJob(Object.assign(job, { status: "opening", step: "open", progress: "" }));

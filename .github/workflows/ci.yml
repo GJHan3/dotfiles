@@ -58,6 +58,10 @@ jobs:
           ./agents/mcp/agent-msg/tests/team.sh
           ./agents/mcp/agent-msg/tests/restore.sh
           ./agents/mcp/agent-msg/tests/repo.sh
+          ./agents/mcp/agent-msg/tests/repo-fail.sh
+          ./agents/mcp/agent-msg/tests/repo-cancel.sh
+          ./agents/mcp/agent-msg/tests/repo-large.sh
+          ./agents/mcp/agent-msg/tests/repo-screens.sh
           ./agents/mcp/agent-msg/tests/integration.sh
 
   ubuntu-install:
@@ -96,6 +100,10 @@ jobs:
           ./agents/mcp/agent-msg/tests/team.sh
           ./agents/mcp/agent-msg/tests/restore.sh
           ./agents/mcp/agent-msg/tests/repo.sh
+          ./agents/mcp/agent-msg/tests/repo-fail.sh
+          ./agents/mcp/agent-msg/tests/repo-cancel.sh
+          ./agents/mcp/agent-msg/tests/repo-large.sh
+          ./agents/mcp/agent-msg/tests/repo-screens.sh
           ./agents/mcp/agent-msg/tests/integration.sh
       - name: Second update keeps current tools
         env:
