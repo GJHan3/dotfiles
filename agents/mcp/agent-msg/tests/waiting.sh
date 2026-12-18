@@ -192,8 +192,13 @@ wait_set "$newer" answered
 [[ "$(question "$older" superseded)" =~ ^[0-9]+$ ]] || fail "the older question is not replaced: $(question "$older" superseded)"
 ! has "$(open_questions)" "$older" || fail "a replaced question is open: $(open_questions)"
 [[ "$(msg status)" != *"#${older} "* ]] || fail "status shows a replaced question: $(msg status)"
+# It may have been reminded before it was replaced, on a slow machine (REMIND is 3 seconds), but
+# never after: an earlier reminder stays as it was.
+superseded="$(question "$older" superseded)"
+reminded="$(question "$older" reminded)"
 sleep 5 # longer than the time of a reminder
-[[ -z "$(question "$older" reminded)" ]] || fail "a replaced question was reminded"
+[[ "$(question "$older" reminded)" == "$reminded" ]] || fail "a replaced question was reminded: $(question "$older" reminded), replaced at $superseded"
+[[ -z "$reminded" || "$reminded" -le "$superseded" ]] || fail "a replaced question was reminded at $reminded, after it was replaced at $superseded"
 later="$(msg reply --from "$answerer" "$older" 也回答旧的)"
 expect "an answer to the replaced question" "$later" 'Reply #'
 wait_for "$asker" 也回答旧的

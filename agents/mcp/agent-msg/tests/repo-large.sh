@@ -36,7 +36,9 @@ wait_for '(0/13)'
 grep -Fq 'repo list -p' "$(job_field log)" || fail "project list not logged"
 rm "$TEST_DIR/hold"
 wait_team 集成
-check_projects "$tree" 集成 mirror "${REPO_PROJECTS/buildroot/board\/buildroot}"
+# The replacement in a variable: bash 3.2 keeps the backslash of "\/" in it inside double quotes.
+to=board/buildroot
+check_projects "$tree" 集成 mirror "${REPO_PROJECTS/buildroot/$to}"
 grep -Fq 'boards/foo.xml' "$tree/.repo/manifest.xml" || fail "manifest changed"
 check_dir 集成:架构 "$tree/kernel/src"
 check_dir 集成:开发 "$tree/board/buildroot/src"

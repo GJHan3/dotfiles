@@ -79,7 +79,7 @@ check_dir 内核:开发 "$tree/kernel/src"
 check_dir 内核:架构 "$tree"
 developer="$(named 内核:开发)"
 [[ "$(t display-message -p -t "$developer" '#{@team_id}')" == "$id" ]] || fail "sync job id changed"
-[[ "$(t display-message -p -t "$developer" '#{@team_worktree}')" == "$leader‖$tree‖team/内核‖repo" ]] || fail "wrong worktree spec"
+[[ "$(t display-message -p -t "$developer" '#{@team_worktree}')" == "${leader}‖${tree}‖team/内核‖repo" ]] || fail "wrong worktree spec"
 args="$(cat "$TEST_DIR/args-$developer")"
 for word in 'repo 工作区' team/内核 'repo sync' 'repo upload' BR2_CCACHE_USE_BASEDIR 'make O=' local.mk; do
   expect "briefing" "$args" "$word"
@@ -128,7 +128,7 @@ check_restored_briefing() {
 }
 check_restored_briefing 开发 团队其他人 架构
 check_restored_briefing 架构 你的组员 开发
-expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "$tree‖team/内核‖repo"
+expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "${tree}‖team/内核‖repo"
 [[ ! -e "$tree" && -z "$(find "$base" -mindepth 1 -type d)" ]] || fail "workspace recreated"
 msg team --from "$sidebar" pause "$(named 内核:开发)"
 

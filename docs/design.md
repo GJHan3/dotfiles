@@ -451,3 +451,17 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 做法：测试成员用 bash 3.2（docker 官方 `bash:3.2` 镜像，只拉这一个小镜像，用完删容器）复现并找根因；不改断言，把 agent-msg 测试里同类写法（`$( )` 里带 `{… , …}` 或中文变量的表达式）改为先赋给变量再传。这是测试文件的问题，只改 tests/。
 - 若根因在被测程序（不是测试写法），停下告诉架构，转研发。
 - 相关检查：roles.sh（bash 5 和 bash 3.2 各一次）、bootstrap/tests/syntax.sh、git diff --check；改了别的测试文件就加跑那几个。
+
+# 设计：macOS 上 team.sh 失败（领导 #1098，run 50347504937）
+- 现象：日志里 `./agents/mcp/agent-msg/tests/team.sh: line 720: previous�: unbound variable`，随后清理时报 `can't find pane: %2`，exit 1。
+- 根因（产品无关，是 shell 写法在 macOS 上的问题）：macOS 的 bash 3.2 判断变量名用 libc 的 isalnum，macOS 的 libc 在 UTF-8 下把 0x80–0xFF 的单个字节当 Latin-1 字母（0xEF=ï、0xE2=â、0xE3=ã）。所以 `"#$previous）"` 里 `）` 的第一个字节 0xEF 被并进变量名，变成 `previous\xEF`，在 set -u 下报 unbound variable。Linux 的 glibc 不这样，所以本机和 Ubuntu CI 都通过。
+- 修法：bash 脚本里变量后面紧跟非 ASCII 字符时一律写 `${var}`。grep 出的位置：
+  - tests：team.sh:720、repo-cancel.sh:66/86/97、repo-fail.sh:52/66、repo.sh:60/109（测试成员）；
+  - 产品：agents/mcp/agent-msg/repo-demo.sh:23/32/165/220/241/326/343（研发；用户在 macOS 上运行时同样会出错）。
+- 防回归：bootstrap/tests/syntax.sh 增加一项检查——bash/sh 文件里 `$名字` 后面紧跟非 ASCII 字节就判失败，并打印文件:行（测试成员；这是收紧，不是放宽）。zsh 文件不在此列（zsh 有自己的多字节规则），但同样建议用 `${var}`。
+- 相关检查：syntax.sh（新检查在修前应报出上面这些行）、team.sh、restore.sh、repo.sh、repo-cancel.sh、repo-fail.sh、tests/repo-demo.sh、git diff --check。
+
+# 设计：macOS CI 的另外两处失败（领导 #1138，run 50352920648）
+1. repo 组 `board\/buildroot on wrong branch`：tests/repo-large.sh:38 `"${REPO_PROJECTS/buildroot/board\/buildroot}"`。bash 3.2 在双引号里做 `${var/模式/替换}` 时不去掉替换串里的反斜杠，得到 `board\/buildroot`；bash 4.3+ 会去掉。测试写法问题，不是产品（repo.mjs 不经过 shell 替换）。同类：tests/repo-demo.sh:110 `${project/boards\//board\/}`（替换串同样带 `\/`）。修法：替换串放进变量，如 `local to=board/buildroot; "${REPO_PROJECTS/buildroot/$to}"`。防回归：syntax.sh 再加一项：bash 脚本里 `${名字/…/…}` 的替换部分含 `\/` 就失败。全仓库 grep 只有这两处，产品脚本里没有。
+2. main 组 waiting.sh:196 “a replaced question was reminded”：AGENT_MSG_REMIND=3 秒，旧问题送达 3 秒后就到提醒时间；macOS 慢，回复新问题、把旧问题标 superseded 之前，提醒已经合理地发出。是时序问题，不是逻辑问题。修法：断言改为“标为 superseded 之后不再提醒”——`reminded` 为空，或早于 `superseded` 的时间；再等过一个提醒周期后，`reminded` 不变。这与产品承诺（被替换的问题不再提醒）等价，不是放宽；如果真有 superseded 之后的提醒，仍会失败。
+- 相关检查：syntax.sh、repo-large.sh、tests/repo-demo.sh、waiting.sh（经 test.sh 或单独）、git diff --check。

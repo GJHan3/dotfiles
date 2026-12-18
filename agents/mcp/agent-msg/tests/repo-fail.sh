@@ -49,7 +49,7 @@ check_failed() {
   fi
   asked="$(node -p 'require(process.argv[1]).open.proposal.id' "$job")"
   for ((i=0; i<150; i++)); do
-    [[ "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」的组队申请（#$asked）已批准，但 repo 工作区同步失败"*"$log"* ]] || break
+    [[ "$(t capture-pane -p -J -S - -t "$active")" != *"「${team}」的组队申请（#${asked}）已批准，但 repo 工作区同步失败"*"$log"* ]] || break
     sleep 0.2
   done
   ((i < 150)) || fail "$team leader missing failure or log: $(t capture-pane -p -J -S - -t "$active")"
@@ -63,7 +63,7 @@ retry_open() {
   color="$(t capture-pane -ep -t "$sidebar" | grep -F "$1")"
   expect "approval error" "$color" '255;117;127'
   [[ ! -e "$base/$team" && -z "$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')" ]] || fail "state leaked for $team"
-  [[ "$(cards)" != *' failed'* && "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」"* ]] || fail "settled $team"
+  [[ "$(cards)" != *' failed'* && "$(t capture-pane -p -J -S - -t "$active")" != *"「${team}」"* ]] || fail "settled $team"
   no_members
   wait_for '🚀 Open 2'
   approve
