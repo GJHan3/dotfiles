@@ -16,6 +16,7 @@ import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
+import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -300,6 +301,32 @@ async function codexTrust(dir, worktree) {
   return ["-c", `projects={${JSON.stringify(top && inside(top, space) ? top : here)}={trust_level="trusted"}}`];
 }
 
+// Claude asks the same in each project, and inherits trust from a folder above: its members in a
+// team's own repo workspace get the workspace trusted in its config, see claude-trust.mjs. Never
+// stops the members; the leader learns what failed. "" or that sentence.
+function trustClaudeMembers(members) {
+  const roots = new Set(members.filter(({ type }) => type === "claude").map(({ worktree }) => parseTree(worktree)).filter(({ kind, path }) => kind === KIND && isDirectory(path)).map(({ path }) => realpathSync(path)));
+  const notes = [...roots].map((root) => {
+    try {
+      return trustClaude(root);
+    } catch (error) {
+      return { ok: false, note: error.message };
+    }
+  }).filter(({ ok }) => !ok).map(({ note }) => note);
+  return notes.length ? `没能预先信任 Claude 成员的工作区：${notes.join("；")}；成员会弹信任框。` : "";
+}
+const untrust = (root) => {
+  try {
+    untrustClaude(root);
+  } catch {}
+};
+// The keys of team workspaces that are gone; reads only when there are none.
+const sweep = () => {
+  try {
+    sweepClaudeTrust();
+  } catch {}
+};
+
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
 async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
@@ -355,6 +382,7 @@ const numbered = (name, used) => {
 };
 
 async function open(id) {
+  sweep();
   // Before the proposal is settled, so that the user can correct a mistake.
   const input = JSON.parse(readFileSync(0, "utf8"));
   const members = checkMembers(input.members, homedir());
@@ -390,6 +418,7 @@ async function open(id) {
 // made for the team, or its repo workspace. id: of the team, when it has one already.
 async function launch(proposal, members, there, made, id) {
   const { lead: leader, from, team } = proposal;
+  const trustNote = trustClaudeMembers(members);
   const opened = [];
   try {
     const used = new Set(there.map(({ name }) => name));
@@ -418,6 +447,7 @@ async function launch(proposal, members, there, made, id) {
     `用户批准了「${team}」的组队申请（#${proposal.id}），正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
       "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。" +
+      (trustNote ? `\n${trustNote}` : "") +
       offered,
   );
 }
@@ -546,6 +576,7 @@ async function cancel(id) {
 
 // Open a team from the archive again, with the conversations that still exist.
 async function restore(id, width, height) {
+  sweep();
   const archive = loadArchive();
   const saved = archive.find((other) => other.id === id);
   if (!saved?.members.length || !saved.leader) throw new Error("this team is not in the archive");
@@ -558,10 +589,12 @@ async function restore(id, width, height) {
   const members = saved.members.map(again);
   // A repo workspace that is gone is not made again: the members work in the leader's directory.
   const gone = [...new Set(saved.members.map(({ worktree }) => parseTree(worktree)).filter(({ kind, path }) => kind === KIND && !isDirectory(path)).map(({ path }) => path))];
+  for (const path of gone) untrust(path);
+  const trustNote = trustClaudeMembers(members);
   const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
   const reason = saved.paused ? "团队之前被用户暂停了，现在" : saved.leader.server === server ? "团队之前关闭了，现在" : "电脑或 tmux 重启过，";
   const missing = gone.length ? `团队的 repo 工作区 ${gone.join("、")} 不在了，成员暂时回到你的目录；需要隔离就重新组队。\n` : "";
-  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
+  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。${trustNote ? `\n${trustNote}` : ""}`;
   const lost = gone.length ? "团队的 repo 工作区不在了，你暂时在领导的目录里：先不要改文件，等组长安排。" : "";
 
   // Several teams can have the same leader, who is there already after the first one.
@@ -625,8 +658,11 @@ async function pause(pane) {
 }
 
 async function forget(id) {
+  sweep();
   // What its agents asked or were asked waits no longer, as when a team is paused.
   const team = loadArchive().find((other) => other.id === id);
+  // Its repo workspace is not trusted any more, whether it is still there or not.
+  for (const path of new Set((team?.members ?? []).map(({ worktree }) => parseTree(worktree)).filter(({ kind, path }) => kind === KIND && path).map(({ path }) => path))) untrust(path);
   const byServer = new Map();
   for (const { server, pane } of team ? [team.leader, ...team.members] : []) if (server && pane) byServer.set(server, [...(byServer.get(server) ?? []), pane]);
   for (const [tmux, panes] of byServer) await request({ action: "drop", tmux, panes }).catch(() => null); // no daemon: nothing waits
@@ -704,7 +740,11 @@ async function done(pane) {
   console.log(await onTeamDone({ server, pane, report: readFileSync(0, "utf8"), tell }));
 }
 
-const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, save: () => saveTeams(server) };
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, save: () => saveTeams(server), "claude-trust-sweep": () => {
+  const { removed, notes } = sweepClaudeTrust();
+  for (const path of removed) console.log(`removed ${path}`);
+  for (const note of notes) console.error(note);
+} };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);
