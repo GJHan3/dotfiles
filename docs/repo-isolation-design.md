@@ -552,7 +552,7 @@ export function recordedWorkspaces(): string[]
 
 ### 14.4 repo-demo.sh（研发）
 
-status 和 clean 找演示建的工作区时，查三处：当前生效根目录下的 `workspace-<sha8>`、默认目录下的同名目录、`repo-workspaces.list` 里父目录名是 `workspace-<sha8>` 的条目。为此 team.mjs 加子命令 `node team.mjs repo-workspaces <领导工作区根>`，每行打印一个属于这个领导工作区的团队工作区路径（存在的）。clean 删的只有这些路径和它们的 `.sync.log`，然后照旧 sweep。
+status 和 clean 找演示建的工作区时，查三处：当前生效根目录下的 `workspace-<sha8>`、默认目录下的同名目录、`repo-workspaces.list` 里父目录名是 `workspace-<sha8>` 的条目。为此 team.mjs 加子命令 `node team.mjs repo-workspaces <领导工作区根>`，每行打印一个属于这个领导工作区的团队工作区路径（存在的）。clean 的安全策略不变：团队工作区**不自动删**（可能还有团队在用），只列出它们和 `rm -rf -- '<路径>' '<路径>.sync.log'` 命令，由用户自己删；clean 只删演示目录，然后照旧 sweep。这次只是让它在新根目录下也能找到并列出这些工作区。
 
 ### 14.5 界面（sidebar.mjs，研发；界面重设计团队也在改这个文件，改动只放两处）
 
@@ -562,7 +562,7 @@ status 和 clean 找演示建的工作区时，查三处：当前生效根目录
 - 来源是 env 时多一行 dim：`由 AGENT_MSG_REPO_WORKSPACES 指定，设置页的值不生效`。
 - problem 非空时一行 bad：`❌ <原因>`。
 - 一行 dim：`只影响以后新建的团队工作区，已有的不动`。
-- Edit 用现有的 `edit(text, row)` 输入框，初值是设置文件里的值（没有就是默认路径）。输入空就删掉 `repoWorkspaces`（恢复默认）；否则 `checkWorkspaceRoot(input, { create: true })`，合格就 `saveSettings({ repoWorkspaces: input })`（存用户写的原样，保留 ~），`settingStatus` 显示“已改成 …”；不合格 settingStatus 写“没改：<原因>”（含“没改”二字，让现有的失败判断显示成红色：把 `failed` 的正则加上“没改”）。
+- Edit 用现有的 `edit(text, row)` 输入框，初值是设置文件里的值（没有就是默认路径）。`edit()` 对空输入返回 null（不改），所以不靠清空来恢复默认：来源是 `set` 时值行右边多一个 `🔄 Reset` 按钮，点了删掉 `repoWorkspaces`、恢复默认，settingStatus 写“已恢复默认 …”。`edit()` 不改。Edit 得到输入后 `checkWorkspaceRoot(input, { create: true })`，合格就 `saveSettings({ repoWorkspaces: input })`（存用户写的原样，保留 ~），`settingStatus` 显示“已改成 …”；不合格 settingStatus 写“没改：<原因>”（含“没改”二字，让现有的失败判断显示成红色：把 `failed` 的正则加上“没改”）。
 
 申请页（`repoIsolation()`，只在开关是 on 时）：在 manifest 那一行后面加
 - `     📂 <路径>`：`previewWorkspace(workspace.root, draft.team)` 的路径，宽度不够时用 `shortPath` 截断中间（dim）。
@@ -584,8 +584,8 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 - 设置改了之后，暂停再恢复的旧团队仍在原路径。
 - repo-workspaces.list 记下新路径；两个团队同时批准两行都在。
 扩展 `tests/repo-trust.sh`：新根目录下的团队工作区能 trust、forget 时 untrust、sweep 清理已删除的；新根目录下但不在清单里的键（用户自己的）不被 trust 也不被 sweep；旧默认目录下的仍可。
-扩展 `tests/repo-screens.sh`：申请页显示 📂 路径（26/36/60 列截断中间、对齐，NO_COLOR 下也对齐）；可用空间低时 🔔 提示（用一个很小的阈值环境不好造时，允许测试用 `AGENT_MSG_LOW_SPACE` 字节数覆盖 LOW_SPACE，只供测试，文档不写）；根目录不合格时 ❌ 行；设置页 Workspaces 行、Edit 成功和失败。
-扩展 `tests/repo-demo.sh`：设置了新根目录时 status 能列出、clean 能删掉演示工作区。
+扩展 `tests/repo-screens.sh`：申请页显示 📂 路径（26/36/60 列截断中间、对齐，NO_COLOR 下也对齐）；可用空间低时 🔔 提示（用一个很小的阈值环境不好造时，允许测试用 `AGENT_MSG_LOW_SPACE` 字节数覆盖 LOW_SPACE，只供测试，文档不写）；根目录不合格时 ❌ 行；设置页 Workspaces 行、Edit 成功和失败、Reset 恢复默认。
+扩展 `tests/repo-demo.sh`：设置了新根目录时 status 和 clean 都能列出新根目录下的演示工作区及删除命令；clean 仍不删团队工作区。
 相关测试（按新规则只跑这些）：syntax.sh、repo.sh、repo-root.sh、repo-trust.sh、repo-screens.sh、repo-demo.sh、restore.sh、sidebar.sh，加 `git diff --check`。
 
 ### 14.8 分工
