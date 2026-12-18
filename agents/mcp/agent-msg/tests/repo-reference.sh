@@ -82,7 +82,7 @@ recipe() {
   init="repo init --mirror -u '$url' -b 'main' -m 'default.xml'"
   case "${ws##*/}" in
     worktree) init="repo init --mirror -u '$url.other' -b 'board' -m 'boards/foo.xml' -g '$groups'" ;;
-    partial|depth) expect "full download" "$(view)" "从服务器完整下载" ;;
+    partial|depth) expect "full download" "$(view | tr -d "[:space:]")" "从服务器完整下载" ;;
   esac
   case "${ws##*/}" in
     partial|depth) ;;
