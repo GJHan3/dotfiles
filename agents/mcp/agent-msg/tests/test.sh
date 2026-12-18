@@ -18,6 +18,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The hot reload test touches markdown.mjs. Restart only our sidebar, even when
+# another suite or a live agent is using this checkout at the same time.
+export TMUX_CONFIG="${TMUX_CONFIG:-$(cd "${PROGRAM_DIR}/../../.." && pwd)/tmux/.tmux.conf}"
+cp -R "$PROGRAM_DIR" "$TEST_DIR/program"
+PROGRAM_DIR="$TEST_DIR/program"
+
 msg() { "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
 fail() {
   echo "agent-msg test failed: $*" >&2
@@ -537,16 +543,8 @@ expect "mcp reply" "$mcp" 'needs reply_to'
 expect "mcp without the name" "$mcp" 'user_said is required'
 expect "mcp similar name" "$mcp" "the user said 'codex9'"
 
-# An agent that ignores Enter once gets it again; one that keeps the text is reported.
-stuck="$(tmux split-window -d -P -F '#{pane_id}' -t one: "$(run_agent codex)")"
-tmux set-option -p -t "$stuck" @pane_name 卡住
-wait_for "$stuck" '›'
-msg tell --from %0 卡住 STUCK-ONCE >/dev/null
-wait_for "$stuck" '<<GOT'
-msg tell --from %0 卡住 STUCK >/dev/null
-for _ in $(seq 75); do [[ "$(msg log)" != *'stayed in the input box'* ]] || break; sleep 0.2; done
-expect "a message that stayed" "$(msg log)" 'stayed in the input box of one:卡住'
-tmux kill-pane -t "$stuck"
+# Exercise retries and queue recovery in a separate server with short retry intervals.
+"${PROGRAM_DIR}/tests/delivery.sh" || fail "the delivery tests"
 # Codex shows only the end of a long text in its box, with the cursor at the first line shown.
 printf '%s' 'process.stdout.write("\x1b[2J\x1b[H› - 第二段的开头\r\n  第三段\r\n  最后一行\r\n────\r\n  ? for shortcuts\x1b[1;3H"); setInterval(() => {}, 1000);' >"${TEST_DIR}/full.mjs"
 full="$(tmux split-window -d -P -F '#{pane_id}' -t one: "DYLD_LIBRARY_PATH=${NODE_LIB} exec ${TEST_DIR}/codex ${TEST_DIR}/full.mjs")"
