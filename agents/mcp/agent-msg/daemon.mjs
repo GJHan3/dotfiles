@@ -18,6 +18,7 @@ import { createStore, isOpen } from "./store.mjs";
 import { followServers } from "./size.mjs";
 import { dropGone } from "./waiting.mjs";
 import { watchPrompts } from "./prompts.mjs";
+import { createRounds } from "./retro.mjs";
 
 const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
@@ -42,15 +43,28 @@ const tmuxOf = (job, ...args) =>
     delete env.TMUX_PANE;
     execFile("tmux", args, { env, timeout: 10000 }, (error, stdout) => resolve(error ? "" : stdout.replace(/\n$/, "")));
   });
+// The id of the team of the first of these panes that is in one, for events.jsonl.
+const teamOf = async (job, ...panes) => {
+  for (const pane of panes.filter((pane) => /^%\d+$/.test(pane ?? ""))) {
+    const team = await tmuxOf(job, "display-message", "-p", "-t", pane, "#{@team_id}");
+    if (team) return team;
+  }
+  return "";
+};
 
 // Types messages into the panes, in order for each target, and reminds the user of questions
 // without an answer. A message that stays in the input box keeps its place at the head of the
 // queue: Enter is tried again now and then, and the sender and the leader are told once.
-function createDelivery({ state, waiting, save, record, runScript, finish }, remote, notify) {
+function createDelivery({ state, waiting, save, record, event, runScript, finish }, remote, notify) {
   const busy = new Set(); // targets being delivered to right now
   const becomeStuck = (job, code, text) => {
     const now = Date.now();
-    job.stuck = { since: job.stuck?.since ?? now, last: now, detail: text || "Enter did nothing", tries: (job.stuck?.tries ?? 0) + 1, notified: job.stuck?.notified, seen: code === STUCK || Boolean(job.stuck?.seen) };
+    if (!job.stuck)
+      teamOf(job, job.target, job.sender).then((team) => {
+        if (job.stuck) job.stuck.team = team;
+        event({ team, kind: "stuck", pane: job.target, ref: `#${job.id}`, value: text || "Enter did nothing" });
+      });
+    job.stuck = { since: job.stuck?.since ?? now, last: now, detail: text || "Enter did nothing", tries: (job.stuck?.tries ?? 0) + 1, notified: job.stuck?.notified, seen: code === STUCK || Boolean(job.stuck?.seen), team: job.stuck?.team };
     save();
     // The sender learns at once why it is not delivered yet.
     const answer = waiting.get(job.id);
@@ -96,6 +110,7 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
     }
     if (job.retyped) return finish(job, "failed", `the text never appeared in the input box of ${job.to} (${job.target})`);
     job.retyped = true;
+    event({ team: job.stuck.team, kind: "unstuck", pane: job.target, ref: `#${job.id}`, value: Date.now() - job.stuck.since });
     delete job.stuck;
     save();
   };
@@ -140,6 +155,7 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
       if (now - question.delivered < REMIND_MS || state.jobs.some((job) => job.replyTo === question.id)) continue;
       question.reminded = now;
       save();
+      teamOf(question, question.target, question.sender).then((team) => event({ team, kind: "reminded", pane: question.target, ref: `#${question.id}` }));
       runScript(question, ["notice", `${question.to} has not answered question ${question.id} from ${question.from}`]);
     }
     state.questions = state.questions.filter((question) => now - question.created < KEEP_QUESTIONS_MS);
@@ -243,6 +259,7 @@ async function runDaemon() {
   let submit;
   const { tick, remind, busy } = createDelivery(store, remote, (request) => submit(request, () => {}));
   submit = createSubmit(store, tick);
+  store.rounds = createRounds(store, (request) => submit(request, () => {})); // retrospectives, see retro.mjs
   watchPrompts(store, submit); // confirmation boxes that members wait at
   let socketInode;
 

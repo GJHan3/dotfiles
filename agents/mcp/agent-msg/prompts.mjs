@@ -93,7 +93,7 @@ function saveRecords(list) {
   writeFileSync(file("prompts.json.tmp"), JSON.stringify(list));
   renameSync(file("prompts.json.tmp"), file("prompts.json"));
 }
-const MEMBER_FORMAT = "#{pane_id}\t#{@agent_lead}\t#{@team_name}\t#{@agent_name}\t#{@pane_name}";
+const MEMBER_FORMAT = "#{pane_id}\t#{@agent_lead}\t#{@team_name}\t#{@agent_name}\t#{@pane_name}\t#{@team_id}";
 const nameOf = (agentName, paneName, pane) => agentName || paneName || pane;
 
 function noticeText({ team, member, pane, text, options, selected, id }, level) {
@@ -108,12 +108,12 @@ function noticeText({ team, member, pane, text, options, selected, id }, level) 
 }
 
 // Looks at the panes of one server: all members, or only those with a box (full is false).
-async function scanServer(server, list, submit, now, seen, looked, full) {
+async function scanServer(server, list, submit, now, seen, looked, full, event) {
   const tmux = tmuxAt(server);
   const panes = full
     ? (await tmux("list-panes", "-a", "-F", MEMBER_FORMAT)).split("\n").map((line) => line.split("\t")).filter(([, lead]) => lead)
-    : list.filter((record) => record.tmux === server).map(({ pane, leader, team, member }) => [pane, leader, team, member, ""]);
-  for (const [pane, leader, team, agentName, paneName] of panes) {
+    : list.filter((record) => record.tmux === server).map(({ pane, leader, team, member, teamId }) => [pane, leader, team, member, "", teamId]);
+  for (const [pane, leader, team, agentName, paneName, teamId = ""] of panes) {
     const screen = await tmux("capture-pane", "-p", "-t", pane).catch(() => null);
     looked.add(`${server} ${pane}`);
     const found = screen === null ? null : findPrompt(screen, pane);
@@ -121,13 +121,17 @@ async function scanServer(server, list, submit, now, seen, looked, full) {
     seen.add(`${server} ${pane}`);
     let record = list.find((other) => other.tmux === server && other.pane === pane);
     if (record?.id !== found.id) {
-      if (record) list.splice(list.indexOf(record), 1); // another box: it counts from now
-      record = { tmux: server, pane, id: found.id, team, member: nameOf(agentName, paneName, pane), leader, text: found.text, options: found.options, selected: found.selected, since: now, notified: false };
+      if (record) {
+        list.splice(list.indexOf(record), 1); // another box: it counts from now
+        boxGone(record, event, now);
+      }
+      record = { tmux: server, pane, id: found.id, team, teamId, member: nameOf(agentName, paneName, pane), leader, text: found.text, options: found.options, selected: found.selected, since: now, notified: false };
       list.push(record);
     }
     Object.assign(record, { selected: found.selected, options: found.options });
     if (record.notified || now - record.since < PROMPT_WAIT_MS) continue;
     record.notified = now;
+    event?.({ team: teamId, kind: "prompt", pane, ref: `${pane} ${found.id}`, value: found.text.split("\n")[0].trim() }); // see retro.mjs
     const to = await tmux("display-message", "-p", "-t", leader, "#{?#{@agent_name},#{@agent_name},#{?#{@pane_name},#{@pane_name},#{pane_id}}}").catch(() => "");
     if (!to) continue; // the leader is gone; the sidebar still shows the member as waiting
     submit({ type: "notice", system: true, sender: "", target: leader, from: "AI中心", to, route: `AI中心 → ${to}`, body: noticeText(record, promptLevel()), tmux: server }, () => {});
@@ -137,7 +141,28 @@ async function scanServer(server, list, submit, now, seen, looked, full) {
 // Started once by the daemon. Every 3 seconds it looks at the members on each tmux server it
 // knows; in between, every half second, only at those with a box, so that a box that closes and
 // soon comes again, as after it was answered, counts as a new one.
-export function watchPrompts({ state }, submit) {
+// A box that the leader was told about, and that is gone, makes events for retro.mjs: how long it
+// stayed, and whether the user answered it (no answer of the leader in prompt-answers.jsonl).
+function boxGone(record, event, now) {
+  if (!record.notified || !event) return;
+  const ref = `${record.pane} ${record.id}`;
+  event({ team: record.teamId ?? "", kind: "prompt_gone", pane: record.pane, ref, value: now - record.since });
+  let answers = [];
+  try {
+    answers = readFileSync(file("prompt-answers.jsonl"), "utf8").trim().split("\n").slice(-50);
+  } catch {}
+  const byLeader = answers.some((text) => {
+    try {
+      const { pane, result, time } = JSON.parse(text);
+      return pane === record.pane && result === "ok" && Date.parse(time) >= record.since;
+    } catch {
+      return false;
+    }
+  });
+  if (!byLeader) event({ team: record.teamId ?? "", kind: "answered", pane: record.pane, ref, value: "user" });
+}
+
+export function watchPrompts({ state, event }, submit) {
   let running = false;
   let lastFull = 0;
   setInterval(async () => {
@@ -153,11 +178,12 @@ export function watchPrompts({ state }, submit) {
       if (!full && !list.length) return;
       for (const server of [...state.servers]) {
         try {
-          await scanServer(server, list, submit, now, seen, looked, full);
+          await scanServer(server, list, submit, now, seen, looked, full, event);
         } catch {} // the server may have just stopped
       }
       // A box that is gone is forgotten, so that it counts again when it comes back.
       const kept = list.filter((record) => state.servers.includes(record.tmux) && (seen.has(`${record.tmux} ${record.pane}`) || !looked.has(`${record.tmux} ${record.pane}`)));
+      for (const record of list) if (!kept.includes(record)) boxGone(record, event, now);
       if (JSON.stringify(kept) !== before) saveRecords(kept);
     } catch {
     } finally {

@@ -83,6 +83,36 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
+    name: "write_retro",
+    description:
+      "Only for a team lead, when agent-msg asks for it at the end of a round: save a short retrospective of the round, with the round named in that notice. Each item has a category and cites what it is about by the numbers of this round: messages (#12), events (E3) from the list of facts, commits, or rules (R2). All texts together have at most 300 characters. A retrospective without such references is refused. Afterwards agent-msg tells you whether rules may be proposed for the round.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        round: { type: "string", description: "The round, as the notice names it, such as 1f0c…-613." },
+        items: {
+          type: "array",
+          minItems: 1,
+          maxItems: 10,
+          items: {
+            type: "object",
+            properties: {
+              category: { type: "string", enum: ["stuck", "prompt", "rerun", "rework", "manual", "slow", "rule", "other"], description: "stuck: a message stayed in an input box; prompt: a confirmation box; rerun: tests run again; rework: work sent back; manual: the user had to step in; slow: it took long; rule: a rule did not work (cite its R number); other." },
+              text: { type: "string", description: "What happened and what would have helped, in the language of the user." },
+              refs: { type: "array", minItems: 1, items: { type: "string" }, description: "What it is about: #12 for a message, E3 for an event, a commit, or R2 for a rule. Only those of this round." },
+            },
+            required: ["category", "text", "refs"],
+            additionalProperties: false,
+          },
+        },
+        from,
+      },
+      required: ["round", "items"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
     name: "propose_team",
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
@@ -158,6 +188,7 @@ async function call(name, args = {}) {
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
+  if (name === "write_retro") return run(["retro", ...self, "write"], JSON.stringify({ round: args.round, items: args.items }));
   if (name === "answer_prompt") {
     if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");
     return run(["answer-prompt", ...self, args.member, args.prompt, String(args.choice)]);
