@@ -379,3 +379,5 @@ B. 不再静默跳过：
 - agent-mcp：没有 node 时不能静默打印 Added，要 record_install_failure（与 #771 的“选了却没装上要进汇总”一致）。
 - ripgrep 11、fd 7 等 apt 旧版：只在 README 已知限制里说明，不处理。
 - 测试成员现在就用官方 Node 二进制（脚本的测试专用 --node-tarball 选项，不改 bootstrap）补跑 agent-msg test.sh、team.sh 和 syntax.sh，尽早暴露 git 2.25 / tmux / python 问题；最终验收以 bootstrap 自己装的 node 为准。
+- 已接受（研发 #814）：NodeSource 失败后删源再装官方二进制（发行版 nodejs 远低于 NODE_MIN_MAJOR，不当兜底）；node 门槛 glibc 2.34；通用入口 install_tool_or_fallback；CI 容器 job 额外装 zsh 和 setup-node（syntax.sh 需要）；修了 resolve_node_target_major 取到预发布（v27 alpha）的旧问题。
+- git 2.25：agent-msg/repo-demo.sh 的 `-c init.defaultBranch=main`（2.28+）改为 init 后 `git symbolic-ref HEAD refs/heads/main`（研发）；tests/repo-fixture.bash 的 `git init -b main` 同样改（测试）。
