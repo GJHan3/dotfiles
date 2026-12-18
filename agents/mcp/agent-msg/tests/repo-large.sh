@@ -15,7 +15,7 @@ printf '{"team":"集成","goal":"集成验证","members":[{"name":"开发","type
 sidebar="$(t list-panes -t "$head" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
 t resize-pane -t "$sidebar" -x 112
 click 'Review' right
-click '📦 repo 工作区'
+expect_repo_default
 wait_for 'boards/foo.xml @ main'
 click '🪞'
 click '📁 mirror'

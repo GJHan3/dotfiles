@@ -552,7 +552,7 @@ sleep 1
 propose "$leader2" "$(team 隔离组 "$(member 开发 claude 写代码)")" >/dev/null
 click 'Review'
 wait_for 'git 独立工作区'
-[[ "$(view)" != *'🟢 on'* ]] || fail "isolated without being asked, with nobody else in the repository"
+expect "isolation in an unshared git repository" "$(view | grep -F 'git 独立工作区')" '⚪ off'
 click 'git 独立工作区'
 wait_for '🟢 on'
 click '🚀 Open 2'

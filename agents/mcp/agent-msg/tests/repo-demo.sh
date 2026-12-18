@@ -75,8 +75,7 @@ propose_demo() {
   t resize-pane -t "$sidebar" -x 112
   wait_for "组队申请 $1"
   click Review right
-  wait_for '📦 repo 工作区'
-  if [[ "$(view | grep '📦 repo 工作区')" != *'🟢 on'* ]]; then click '📦 repo 工作区'; fi
+  expect_repo_default
   wait_for 'boards/foo.xml @ main'
 }
 propose_demo 演示
