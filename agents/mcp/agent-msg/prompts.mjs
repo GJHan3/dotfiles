@@ -217,12 +217,15 @@ export async function classify(tmux, pane, found, choice) {
   const { text } = found;
   if ((/Folder access/.test(text) && /Trust this folder\?/.test(text)) || (/Accessing workspace/.test(text) && /trust this folder/i.test(text))) {
     if (!/^(Trust and continue|Yes, I trust this folder)\b/i.test(option)) return "other";
-    if (/apply to the repository root|will apply to/i.test(text)) return "other"; // it would trust more than the work tree
+    // Trust that applies to the repository root is fine when the root is in the work tree too, as a
+    // project of a repo workspace is; it must be among the paths checked below.
+    const root = /apply to the repository root|will apply to/i.test(text);
     const [dir, tree] = (await tmux("display-message", "-p", "-t", pane, "#{pane_current_path}\t#{@team_worktree}")).split("\t");
     const fields = (tree ?? "").split("‖"); // "<repository>‖<work tree>‖<branch>", see team.mjs
     const workTree = fields.length > 1 ? fields[1] : fields[0];
     if (!workTree || !inside(real(dir), real(workTree))) return "other";
     const paths = text.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("/"));
+    if (root && !paths.some((path) => real(path) !== real(dir))) return "other"; // the root is not shown
     return paths.every((path) => inside(real(path), real(workTree))) ? "trust-dir" : "other";
   }
   if (/Hooks need review/.test(text) && /^Trust all and continue\b/.test(option)) {
