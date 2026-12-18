@@ -93,11 +93,11 @@ find_self() {
   if [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then echo "$TMUX_PANE"; return; fi
   panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}')
   while [[ -n "$pid" ]] && ((pid > 1)); do
-    pane=$(awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
+    pane=$(LC_ALL=C awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
     if [[ -n "$pane" ]]; then echo "$pane"; return; fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   done
-  [[ -z "$FROM" ]] || awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
+  [[ -z "$FROM" ]] || LC_ALL=C awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
 }
 
 # An ssh pane counts as the agent that was opened through it. The daemon learns from the
@@ -824,7 +824,7 @@ count_message() {
 # tmux session only when it is a different one.
 name_of() {
   local name
-  name=$(agents all | awk -v p="$1" '$1 == p { sub(/^[^ ]+ [^ ]+ /, ""); print }')
+  name=$(agents all | LC_ALL=C awk -v p="$1" '$1 == p { sub(/^[^ ]+ [^ ]+ /, ""); print }')
   [[ -n "$name" ]] || name=$(show "$1" '#{@pane_name}') # not an agent
   echo "$name"
 }
@@ -1260,7 +1260,7 @@ case ${1:-} in
     teams=$(tmux list-panes -a -F $'#{@agent_lead}\t#{@team_id}\t#{@team_name}' | grep -v '^\t' | sort -u)
     plans=''
     [[ -z "$teams" ]] || plans=$(AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" plans 2>/dev/null)
-    plan_of() { awk -F '\t' -v id="$1" '$1 == id && id != "" { printf "          plan: %s\n", $2 }' <<<"$plans"; }
+    plan_of() { LC_ALL=C awk -F '\t' -v id="$1" '$1 == id && id != "" { printf "          plan: %s\n", $2 }' <<<"$plans"; }
     agents "$scope" | while read -r pane kind name; do
       screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"

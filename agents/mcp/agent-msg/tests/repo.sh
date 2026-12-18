@@ -122,7 +122,7 @@ check_restored_briefing() {
   restored="$(cat "$TEST_DIR/args-$(named "内核:$1")")"
   expect 'restore warning' "$restored" '先不要改文件'
   [[ "$restored" != *'独立的 repo 工作区'* ]] || fail "briefing still claims isolation"
-  roster="$(awk -v heading="$2：" '$0 == heading { found=1; next } found && !/^- / { exit } found { print }' <<<"$restored")"
+  roster="$(LC_ALL=C awk -v heading="$2：" '$0 == heading { found=1; next } found && !/^- / { exit } found { print }' <<<"$restored")"
   expect "$1: $2" "$roster" "- $3"
   [[ "$roster" != *"- $1"* ]] || fail "$1 listed as own teammate: $roster"
 }

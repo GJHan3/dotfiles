@@ -12,7 +12,7 @@ start_sidebar_team 浏览
 target="$(member 开发)"
 sender="$(member 测试)"
 leader="$(t display-message -pt "$target" '#{@agent_lead}')"
-state() { msg list --all | awk -v pane="$1" '$1 == pane { print $3 }'; }
+state() { msg list --all | LC_ALL=C awk -v pane="$1" '$1 == pane { print $3 }'; }
 wait_state() {
   local i
   for ((i = 0; i < 25; i++)); do

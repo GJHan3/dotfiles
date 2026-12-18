@@ -59,7 +59,7 @@ status="$(cat "$TEST_DIR/result")"
 for part in remotes mirror workspace; do
   count=7
   [[ "$part" != remotes ]] || count=8 # includes manifest.git
-  [[ "$(awk -v part="$part" '$1==part {print $2}' <<<"$status")" == "$count" ]] || fail "wrong count for $part: $status"
+  [[ "$(LC_ALL=C awk -v part="$part" '$1==part {print $2}' <<<"$status")" == "$count" ]] || fail "wrong count for $part: $status"
 done
 for path in kernel-demo buildroot-demo app lib docs board/foo tools; do
   grep -Eq "^[[:space:]]+${path}[[:space:]]+[^[:space:]]" <<<"$status" || fail "missing status for $path"
