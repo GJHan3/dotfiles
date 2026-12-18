@@ -273,7 +273,7 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 
 需要新的公共函数时告诉架构，由架构加进 fixture，成员不改它。每个测试文件自己就能单独运行，最后一行是 `agent-msg repo-xxx tests passed`。
 
-**一次只跑一套测试**：机器上还有别的团队在跑测试。全队都用同一把锁：`flock /tmp/agent-msg-repo隔离-tests.lock <测试>`。测试太慢或偶发失败时重跑一次，并把偶发记到 9.4。
+**偶发失败**：不用测试锁（用户决定；`flock` 在 macOS 上也没有）。同时跑多套测试时机器忙，可能出偶发失败：失败先在机器空闲时重跑 3 次确认，3 次都通过就记为偶发（记到 9.4），否则按 bug 处理。
 
 ### 9.2 分工（一个文件只有一个人改）
 
