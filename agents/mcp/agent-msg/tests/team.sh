@@ -528,6 +528,13 @@ sleep 1
 expect "the work tree of the team" "$(t display-message -p -t "$(named 隔离组:开发)" '#{pane_current_path}')" '/隔离组'
 expect "its branch" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
 [[ "$(t display-message -p -t "$leader2" '#{pane_current_path}')" == *仓库 ]] || fail "the leader was moved"
+# Dismiss the companion card before comparing the buttons in the pause dialog.
+wait_for '组队申请 集成验证'
+click 'Review'
+click '🚫 Refuse'
+wait_for '🔧 Settings'
+for _ in $(seq 50); do [[ "$(shown)" == *'组队申请 集成验证'* ]] || break; sleep 0.2; done
+[[ "$(shown)" != *'组队申请 集成验证'* ]] || fail "the refused companion is still visible: $(shown)"
 # A team in a work tree of its own does not get in the way, so the next one starts in the directory of
 # the leader. Once a team works there, isolating is suggested to the next.
 propose "$leader2" "$(team 第二组 "$(member 写手 claude 写文档)")" >/dev/null
