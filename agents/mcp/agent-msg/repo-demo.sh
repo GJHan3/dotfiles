@@ -57,7 +57,7 @@ ws_list() {
   (cd "$DEMO_DIR/workspace" && ./.repo/repo/repo list "$@" --all </dev/null 2>/dev/null) || true
 }
 
-git_demo() { git -c user.name=repo-demo -c user.email=repo-demo@example.invalid -c init.defaultBranch=main "$@"; }
+git_demo() { git -c user.name=repo-demo -c user.email=repo-demo@example.invalid "$@"; }
 commit() { git_demo -C "$1" add -A && git_demo -C "$1" commit -qm "$2"; }
 
 # Write the three commits of one project into its seed work tree.
@@ -201,7 +201,8 @@ setup() {
   echo "建本地“远端”：$remotes"
   for name in $PROJECTS manifest; do
     seed="$seeds/$name"
-    git_demo init -q "$seed"
+    # On main before the first commit; init.defaultBranch needs git 2.28.
+    git_demo init -q "$seed" && git -C "$seed" symbolic-ref HEAD refs/heads/main
     if [[ "$name" == manifest ]]; then seed_manifest "$seed" "$remotes"; else seed_project "$name" "$seed"; fi
     mkdir -p "$(dirname "$remotes/$name.git")"
     git_demo clone -q --bare "$seed" "$remotes/$name.git"

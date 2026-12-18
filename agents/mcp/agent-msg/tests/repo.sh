@@ -108,6 +108,7 @@ msg team --from "$sidebar" pause "$(named 内核:开发)"
 
 # The previous choice is shown again. Moving a remote makes real repo sync fail.
 proposal 失败组 %0
+expect "saved mirror on first draw" "$(view | grep -F '🪞')" "$mirror"
 wait_for "$mirror"
 click 'Clear' right
 wait_for '镜像 none'

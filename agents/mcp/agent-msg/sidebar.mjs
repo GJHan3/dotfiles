@@ -773,12 +773,18 @@ function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) 
 
 // In a repo workspace the team can work in a repo workspace of its own, made with a mirror that
 // the user downloaded; see repo.mjs. draft.mirror is the chosen one, "" for none.
-function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width) {
+function repoIsolation({ workspace, worktree, shared, there = [], isolate }, draft, width) {
   if (worktree) return wrapText(`${ICONS.repo} repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2, 3).map((text) => ({ parts: [["on", `  ${text}`]] }));
   if (there.length) return [];
   if (workspace.problem) {
     draft.isolate = false;
     return wrapText(`${ICONS.error} 读不出 repo 工作区：${clean(workspace.problem)}`, width - 2, 3).map((text) => ({ parts: [["bad", `  ${text}`]] }));
+  }
+  // On the first draw a team of its own is the default, unless the leader asked for none;
+  // after that only the user's clicks change it.
+  if (!draft.repoDefault) {
+    draft.repoDefault = true;
+    if (isolate !== false) draft.isolate = true;
   }
   const { url, branch, manifest } = workspace;
   const saved = settings();
@@ -826,7 +832,7 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   const { mirror } = draft;
   const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
   draft.badMirror = !ok;
-  const hint = mirror ? why : "没选镜像：从服务器完整下载，更慢、更占空间";
+  const hint = mirror ? why : `${ICONS.wait} 没选镜像：会从服务器完整下载，更慢、更占空间`;
   // The path takes what the icon and the button leave; the word stays while 20 are left for it.
   const right = [["text", " "], button("secondary", mirror ? "Clear" : "Pick")];
   const room = width - widthOf([["text", `  ${ICONS.mirror} `], ...right]);
@@ -836,7 +842,7 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   return [
     ...rows,
     { parts: [...label, shown], right, act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
-    ...wrapText(hint, noteWidth(width) - 5).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `     ${text}`]], act: pick })),
+    ...wrapText(hint, noteWidth(width) - 5).filter(Boolean).map((text) => ({ parts: [[!ok ? "bad" : mirror ? "dim" : "wait", `     ${text}`]], act: pick })),
   ];
 }
 

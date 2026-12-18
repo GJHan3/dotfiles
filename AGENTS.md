@@ -13,6 +13,7 @@ macOS 与 Ubuntu/Debian，新增配置或脚本时不要只针对单一平台编
 - `config/nvim/`：基于 LazyVim 的 Neovim 配置；`lua/config/` 放基础设置，`lua/plugins/` 放插件定义
 - `bootstrap/tools.tsv`：声明式软件清单；普通 Homebrew、apt、npm 软件优先在这里新增或调整
 - `bootstrap/dependencies.tsv`：`--only` 的声明式依赖关系，例如 npm CLI 自动依赖 Node.js 和 npm
+- `bootstrap/optional.tsv`：默认不装的软件（如 tailscale），用 `--only` 或 `--with` 加装；新增可选软件只在这里登记，不在参数解析或平台代码里写死
 - `bootstrap/lib/`：参数解析、状态输出、PATH、清单遍历和软件筛选等通用能力
 - `bootstrap/platforms/`：macOS Homebrew 与 Ubuntu/Debian apt 的平台适配层
 - `bootstrap/installers/`：可复用安装器，目前包括 npm 全局 CLI 安装与健康检查

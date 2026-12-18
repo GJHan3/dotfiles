@@ -177,7 +177,7 @@ refresh_command_paths() {
   local brew_bin
   for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; do
     if [[ -x "$brew_bin" ]]; then
-      eval "$("$brew_bin" shellenv 2>/dev/null)"
+      eval "$("$brew_bin" shellenv 2>/dev/null || true)" || true
       break
     fi
   done
@@ -246,6 +246,55 @@ detect_os() {
   esac
 }
 
+# The VERSION_ID of /etc/os-release, such as 20.04; empty if unknown.
+# BOOTSTRAP_UBUNTU_VERSION_OVERRIDE stands in for it in tests and dry runs.
+os_release_version() {
+  if [[ -n "${BOOTSTRAP_UBUNTU_VERSION_OVERRIDE:-}" ]]; then
+    printf '%s\n' "$BOOTSTRAP_UBUNTU_VERSION_OVERRIDE"
+    return 0
+  fi
+  [[ -r /etc/os-release ]] || return 0
+  (. /etc/os-release && printf '%s\n' "${VERSION_ID:-}") 2>/dev/null || true
+}
+
+# The glibc version, such as 2.31; empty without glibc (macOS, musl) or if unknown.
+# BOOTSTRAP_GLIBC_VERSION_OVERRIDE stands in for it in tests and dry runs.
+glibc_version() {
+  local text
+  if [[ -n "${BOOTSTRAP_GLIBC_VERSION_OVERRIDE:-}" ]]; then
+    printf '%s\n' "$BOOTSTRAP_GLIBC_VERSION_OVERRIDE"
+    return 0
+  fi
+  text="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)" # "glibc 2.31"
+  case "$text" in
+    glibc\ [0-9]*) printf '%s\n' "${text#glibc }" ;;
+  esac
+  return 0
+}
+
+# Whether version A is at least B, comparing dot-separated numbers (20.04 >= 20.4,
+# 2.31 < 2.34); a missing part counts as 0, and anything after the digits of a part is
+# ignored (3.0a is 3.0). False if A is empty.
+version_at_least() {
+  local a=$1 b=$2 x y
+  [[ -n "$a" ]] || return 1
+  while [[ -n "$a" || -n "$b" ]]; do
+    x=${a%%.*}
+    y=${b%%.*}
+    if [[ "$a" == *.* ]]; then a=${a#*.}; else a=""; fi
+    if [[ "$b" == *.* ]]; then b=${b#*.}; else b=""; fi
+    x=${x%%[!0-9]*}
+    y=${y%%[!0-9]*}
+    x=$((10#${x:-0}))
+    y=$((10#${y:-0}))
+    if (( x != y )); then
+      (( x > y ))
+      return
+    fi
+  done
+  return 0
+}
+
 # Record wall-clock time per phase so slow installs can be located.
 begin_phase() {
   end_phase
@@ -289,6 +338,7 @@ Options:
   --dry-run        Print the selected installation plan without changing the system.
   --only NAMES     Manage only comma-separated tool names; implies --update.
   --skip NAMES     Skip comma-separated tool names.
+  --with NAMES     Also install optional tools that are skipped by default (see --list).
   -h, --help       Show this help message.
 
 For cross-platform plan checks only:
@@ -319,13 +369,19 @@ parse_args() {
         shift
         ;;
       --skip=*) SKIP_TOOLS=${1#*=} ;;
+      --with)
+        [[ $# -ge 2 ]] || { echo "--with requires a comma-separated value." >&2; exit 1; }
+        WITH_TOOLS=$2
+        shift
+        ;;
+      --with=*) WITH_TOOLS=${1#*=} ;;
       -h|--help) usage; exit 0 ;;
       *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
     shift
   done
-  if [[ $LINK_ONLY -eq 1 && ( $UPDATE_ONLY -eq 1 || $DRY_RUN -eq 1 || -n "$SKIP_TOOLS" ) ]]; then
-    echo "--link cannot be combined with --update, --only, --skip, or --dry-run." >&2
+  if [[ $LINK_ONLY -eq 1 && ( $UPDATE_ONLY -eq 1 || $DRY_RUN -eq 1 || -n "$SKIP_TOOLS" || -n "$WITH_TOOLS" ) ]]; then
+    echo "--link cannot be combined with --update, --only, --skip, --with, or --dry-run." >&2
     exit 1
   fi
 }

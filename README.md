@@ -66,21 +66,38 @@ The bootstrap entry point also supports inspecting and narrowing the manifest:
 ./bootstrap.sh --list
 ./bootstrap.sh --dry-run
 ./bootstrap.sh --only node,npm,codex
-./bootstrap.sh --update --skip tailscale,sshfs
+./bootstrap.sh --update --skip sshfs
+./bootstrap.sh --with tailscale
 BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
 ```
 
 `--only` accepts manifest names, automatically includes Node.js and npm for an
 npm CLI, and implies `--update`. `--skip` always wins over an implicit
-dependency. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
+dependency. Optional tools, listed in `bootstrap/optional.tsv` and shown with
+`DEFAULT no` by `--list`, are left out of the default installation and of `--update`;
+currently that is only Tailscale. Install one with `--only tailscale`, or add it to
+the default set with `--with tailscale` (which does not imply `--update` and cannot be
+combined with `--link`). A dry run ends with the optional tools it leaves out. An
+optional tool that is already installed is neither removed nor changed. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
 other platform's plan can be checked without changing the host system.
 
 Downloads, Git updates, and `brew update` are attempted up to three times, so short network
 interruptions do not fail a step.
 
 Independent tool failures are collected instead of stopping later installers.
-The final summary returns a non-zero status and lists failed tool names; `[DONE]`
+A failed step after the initial checks, such as a dotfile link that cannot be created
+or a Git identity that cannot be saved because git does not work yet, is reported with
+the command to fix it by hand, and bootstrap goes on with the other steps; this also
+holds for `--link`. The final summary returns a non-zero status and lists failed tool names; `[DONE]`
 is printed only when every selected installer completed successfully.
+
+Without zsh, the default shell is left unchanged and bootstrap prints how to install
+zsh (`brew install zsh`, `sudo apt-get install zsh`, or `./bootstrap.sh --only zsh`);
+`--link` prints the same, because the zsh configuration does nothing until zsh is
+installed. Only zsh startup files are linked, never `.bashrc`, `.bash_profile`, or
+`.profile`, so logging in with bash keeps working. If git is not usable yet (on a new
+Mac, before the command line tools are installed), bootstrap does not ask for the Git
+name and email and shows the `git config --global` commands to run later.
 
 Everything that needs you comes first: the Git name and email if they are not set, and the
 `sudo` password if a selected operation needs administrator access. After that the installation
@@ -98,9 +115,9 @@ only after its installed version matches the resolved stable release.
 `bootstrap.sh` can:
 
 - install `git`, `zsh`, `tmux`, `neovim`, `ripgrep`, `fd`, `fzf`, `lazygit`,
-  `stylua`, `yazi`, `sshfs`, `tailscale`, `node`, `codex`, `claude`,
+  `stylua`, `yazi`, `sshfs`, `node`, `codex`, `claude`,
   `agy`,
-  `lark-cli`, and `whiteboard-cli`
+  `lark-cli`, and `whiteboard-cli`, and optionally `tailscale` (`--with tailscale`)
 - install `oh-my-zsh` and `powerlevel10k`
 - install Meslo Nerd Font
 - relink dotfiles into place
@@ -108,7 +125,8 @@ only after its installed version matches the resolved stable release.
 - switch the default shell to `zsh`
 
 Standard Homebrew, apt, and npm software is declared in `bootstrap/tools.tsv`,
-with targeted-install dependencies in `bootstrap/dependencies.tsv`.
+with targeted-install dependencies in `bootstrap/dependencies.tsv` and the tools
+that are not installed by default in `bootstrap/optional.tsv`.
 Adding a regular package usually requires one manifest row per supported
 platform; installers that need release-API discovery, repository setup, casks,
 or source builds live as small hooks under `bootstrap/custom/`.
@@ -127,6 +145,8 @@ does not remove it.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on Ubuntu and macOS
 for every push and weekly, and performs a real install of selected tools on Ubuntu.
+Because GitHub no longer offers Ubuntu 20.04 runners, a separate job runs the checks and
+the install plan in an `ubuntu:20.04` container.
 Release lookups use `GITHUB_TOKEN` when it is set, to avoid anonymous API limits.
 
 For Yazi's `sshfs.yazi` workflow, `bootstrap.sh` also installs the platform SSHFS
@@ -168,8 +188,9 @@ Private secrets should live in `~/.zsh.secrets` and should not be committed.
 
 ## Tailscale usage
 
-After bootstrap installs Tailscale, authenticate the machine before expecting
-other tailnet devices to see it.
+Tailscale is not installed by default. Install it on the machines that need it with
+`./bootstrap.sh --only tailscale` (or `--with tailscale` during a full run), then
+authenticate the machine before expecting other tailnet devices to see it.
 
 On Ubuntu/Debian, start Tailscale and sign in from the browser prompt:
 
@@ -260,8 +281,20 @@ machine, not just this machine itself.
   bootstrap skills installer; application configuration and login remain manual.
 - Machine-specific overrides can go in `~/.config/zsh/local/*.zsh`.
 - Private environment variables can go in `~/.zsh.secrets`.
-- `bootstrap.sh` supports macOS and Ubuntu/Debian.
-- For private network access, `bootstrap.sh` installs Tailscale from the
+- `bootstrap.sh` supports macOS and Ubuntu/Debian; on Ubuntu, 20.04 and newer.
+  Tools whose usual build needs a newer system are listed with the minimum glibc in
+  `bootstrap/requirements.tsv`; on an older system bootstrap installs them another
+  way, or skips them with a `[WARN]`, and the dry-run plan says which. Check another
+  glibc with `BOOTSTRAP_GLIBC_VERSION_OVERRIDE=2.31 ./bootstrap.sh --dry-run`.
+- Known limits on Ubuntu 20.04 (glibc 2.31):
+  - Neovim comes from the Neovim project's builds for older systems
+    (`neovim/neovim-releases`, glibc 2.17), because its usual Linux build needs glibc 2.34.
+  - Node.js comes from the official nodejs.org binary under `~/.local/opt` instead of
+    NodeSource, whose packages need glibc 2.34 from Node.js 27 on; where that binary does
+    not run either, from the glibc 2.17 build of unofficial-builds.nodejs.org (x64 only).
+  - Packages from apt are the old 20.04 versions, for example ripgrep 11, fd 7, git 2.25,
+    ImageMagick 6, FFmpeg 4, and Python 3.8. Bootstrap does not replace them.
+- For private network access, `bootstrap.sh --only tailscale` installs Tailscale from the
   official stable package source: the standalone macOS package on macOS, and the
   official Tailscale apt repository on Ubuntu/Debian. It does not authenticate
   automatically; run `sudo tailscale up` on Linux, or open the Tailscale app on
@@ -269,8 +302,10 @@ machine, not just this machine itself.
 - On Ubuntu/Debian, `bootstrap.sh` resolves the newest current Node.js major from
   the official Node.js release index, configures that NodeSource channel, and
   installs `nodejs` from it. The package already provides `npm`; do not run
-  `apt install npm` separately. If NodeSource setup fails, bootstrap warns and
-  falls back to the distro `nodejs` package for the rest of the run.
+  `apt install npm` separately. Prereleases in the index, such as 27.0.0-alpha, do
+  not count. If NodeSource setup fails, bootstrap warns, removes the NodeSource apt
+  source, and installs the official Node.js binary under `~/.local/opt` instead; the
+  distro `nodejs` package is far too old to be a fallback.
 - `bootstrap.sh` preserves the user npm registry setting. Managed npm CLI updates
   use `https://registry.npmjs.org` first so `@latest` resolves authoritatively,
   then fall back to the mirror if the official registry is unavailable or a

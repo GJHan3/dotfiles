@@ -154,11 +154,11 @@
 
 ### repo 工作区隔离
 
-领导的目录在 Google `repo` 管理的多仓库工作区里（往上能找到含 `.repo/manifests.git` 的目录，在根目录或任何一个项目的子目录里都算）时，申请页的隔离行变成 `📦 repo 工作区`（右侧开关 `🟢 on` / `⚪ off`），优先于 git 隔离：只隔离一个项目没用，其他项目仍然共用。
+领导的目录在 Google `repo` 管理的多仓库工作区里（往上能找到含 `.repo/manifests.git` 的目录，在根目录或任何一个项目的子目录里都算）时，申请页的隔离行变成 `📦 repo 工作区`（右侧开关 `🟢 on` / `⚪ off`），优先于 git 隔离：只隔离一个项目没用，其他项目仍然共用。这个开关默认 `🟢 on`（领导在申请里写明不隔离时除外），保护你的工作区：共用时成员的提交、切分支和构建输出都会落在你的工作区里，事后很难分开。点成 `⚪ off` 则团队和你共用目录。git 隔离的默认值不变。
 
 - **怎么做**：批准后在后台按领导工作区的 manifest 建一个新工作区：`repo init -u <manifest 地址> -b <分支> -m <manifest 文件> [-g <groups>] --reference=<镜像>`，复制领导的 `.repo/local_manifests/*.xml`，再 `repo sync -c --no-tags --no-clone-bundle --fail-fast -j<N>`（N 为 CPU 数，2 到 8），最后 `repo start team/<团队名> --all`，每个项目都开一个团队分支。repo 工具本身从领导工作区的 `.repo/repo` 取（`--repo-url`、`--repo-rev` 为它当前的分支、`--no-repo-verify`），不访问外网；`repo` 命令优先用 PATH 上的，没有就用 `.repo/repo/repo`。
 - **目录**：`~/.local/state/agent-msg/workspaces/<工作区名>-<编号>/<团队名>`，同名时加 `-2`、`-3`；完整输出在旁边的 `<团队名>.sync.log`。
-- **镜像**：开着隔离时多一行 `🪞 镜像`，没选时写 `none`；点这一行或 `Pick` 从目录页选一个你已经用 `repo init --mirror` + `repo sync` 下好的镜像，`--reference` 让各项目的对象尽量从镜像借用（`objects/info/alternates`），又快又省空间；选了以后点 `Clear` 则不用镜像，从服务器完整下载。校验依据：有 `.repo/manifests.git/config`（否则“不像 repo 镜像”）；其中 `repo.mirror = true`（否则“这是普通 repo 工作区”）；镜像根下 `.repo` 之外三层内至少有一个 `*.git` 项目（否则“镜像里还没有项目”）。镜像的 manifest 地址和领导的不同时仍可用，只提醒只有同名项目能借用。校验不通过时“打开”不可点。选过的镜像记在 `~/.config/agent-msg/team.json`，下次按 manifest 地址默认带上（失效了就不带）。AI中心不创建、不同步、不清理镜像。团队工作区靠 `objects/info/alternates` 借用镜像的对象，所以只要还有团队工作区在，就不要删除或移动镜像，否则这些工作区的 git 仓库会损坏；镜像可以照常 `repo sync` 更新。
+- **镜像**：开着隔离时多一行 `🪞 镜像`，没选时写 `none`；点这一行或 `Pick` 从目录页选一个你已经用 `repo init --mirror` + `repo sync` 下好的镜像，`--reference` 让各项目的对象尽量从镜像借用（`objects/info/alternates`），又快又省空间；选了以后点 `Clear` 则不用镜像，从服务器完整下载。没有镜像时开关仍是 on，镜像行下面用提醒色写 `🔔 没选镜像：会从服务器完整下载，更慢、更占空间`，不阻止打开，也不替你选目录。校验依据：有 `.repo/manifests.git/config`（否则“不像 repo 镜像”）；其中 `repo.mirror = true`（否则“这是普通 repo 工作区”）；镜像根下 `.repo` 之外三层内至少有一个 `*.git` 项目（否则“镜像里还没有项目”）。镜像的 manifest 地址和领导的不同时仍可用，只提醒只有同名项目能借用。校验不通过时“打开”不可点。选过的镜像记在 `~/.config/agent-msg/team.json`，下次按 manifest 地址默认带上（失效了就不带）。AI中心不创建、不同步、不清理镜像。团队工作区靠 `objects/info/alternates` 借用镜像的对象，所以只要还有团队工作区在，就不要删除或移动镜像，否则这些工作区的 git 仓库会损坏；镜像可以照常 `repo sync` 更新。
 - **同步、取消和失败**：同步完才打开成员，领导先收到“正在同步”的通知。首页卡片首行是 `📦 「团队」`，右侧是状态 `syncing` / `opening` / `failed` / `canceled`；同步中第二行是 `📥 <步骤> <进度>`（步骤为 `init`、`sync`、`branch`），打开成员时是 `⏳ 正在打开成员`；下面是 `📂 工作区`，失败或取消后再加日志位置。同步中可点 `Cancel`：杀掉同步进程，状态为已取消，领导收到通知，不打开任何成员。失败时卡片写 `❌ 原因`（最多 3 行，完整内容看日志），取消后写 `🚫 已取消`，领导也收到通知；点 `Close` 卡片消失。取消、失败都会把工作区目录留下。
 - **Buildroot**：成员的 shell 里设好 `BR2_DL_DIR`（共享下载目录）和 `BR2_CCACHE_DIR`（共享 ccache），默认在 `${XDG_CACHE_HOME:-~/.cache}/buildroot/` 下；你自己的 rc 文件里设过就用你的。简报要求团队在自己输出目录的 `.config` 里打开 `BR2_CCACHE` 和 `BR2_CCACHE_USE_BASEDIR`（不改 defconfig），输出目录只用自己工作区里的（需要时 `make O=<团队工作区>/output/<名字>`），改软件包源码用 `local.mk` 里的 `<包>_OVERRIDE_SRCDIR` 加 `make O=… <包>-rebuild`。
 - **成员的规矩**：只在团队工作区和 `team/<团队名>` 上提交，不切换分支、不 stash、不 `reset --hard`、不再 `repo sync`；不 `repo upload`、不 `git push`、不碰 Gerrit，上传由你做。组长完成后汇报改了哪些项目、各项目的分支和提交，以及建议的 Gerrit topic 名。
@@ -185,7 +185,7 @@
 
 1. 运行 `~/dotfiles/agents/mcp/agent-msg/repo-demo.sh setup`。最后打印用时、占用和下一步。再运行一次只会说“已经建好”。
 2. 在自己的 tmux 里新开一个窗口，`cd ~/repo-demo/workspace/kernel-demo`，开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”。
-3. AI中心 出现 `📨 组队申请` 卡片，点 `Review`。申请页上有 `📦 repo 工作区`（右侧 `🟢 on`）、`boards/foo.xml @ main` 和 `🪞 镜像 none`。点镜像这一行，目录页 `🪞 选 repo 镜像` 里点 `📁 mirror`，再点 `Use this`，镜像行变成 `~/repo-demo/mirror`。想改成员目录，点成员卡片上的 `📂` 行选（例如 `kernel-demo/drivers`）。最后点 `🚀 Open 2`。
+3. AI中心 出现 `📨 组队申请` 卡片，点 `Review`。申请页上有 `📦 repo 工作区`（默认就是 `🟢 on`，不用点）、`boards/foo.xml @ main` 和 `🪞 镜像 none`（下面是 `🔔 没选镜像` 的提醒）。点镜像这一行，目录页 `🪞 选 repo 镜像` 里点 `📁 mirror`，再点 `Use this`，镜像行变成 `~/repo-demo/mirror`。想改成员目录，点成员卡片上的 `📂` 行选（例如 `kernel-demo/drivers`）。最后点 `🚀 Open 2`。
 4. 首页出现同步卡片 `📦 「团队名」`，右侧 `syncing`，下面是 `📥 init` / `sync` / `branch` 和进度、`📂 工作区`；几秒后变成 `opening`（`⏳ 正在打开成员`），然后成员打开，卡片消失。在成员的窗口里看：`git branch --show-current` 是 `team/<团队名>`；`echo $BR2_DL_DIR`；在 `buildroot-demo` 里 `make help O=output/demo`。
 5. 再试暂停和恢复：点团队右侧的 `Pause`，再点 `! Pause`；在 `可恢复的团队` 里点 `🔁 Resume`，成员回到原来的团队工作区，不会重新同步。
 6. 再试取消：再让领导提一个团队，照第 3 步点（镜像会默认带上），点 `🚀 Open 2` 后立刻在同步卡片上点 `Cancel`，卡片变成 `canceled`、`🚫 已取消`，点 `Close` 关掉。演示同步只要几秒，多半来不及点 `Cancel`；来不及没关系，取消已在自动测试里验证过，多出来的团队照第 8 步暂停、清理即可。
@@ -382,6 +382,8 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 ## 常见问题
 
 **更新后 agent 的行为没变**：工具在 agent 启动时加载，重新打开它即可；用 `claude --resume` 可以回到原来的对话。
+
+**新机器上侧边栏打不开**：新机器 `git pull` 以后，要在 dotfiles 里运行一次 `./bootstrap.sh --link`，它建立 `~/.local/bin/agent-msg` 链接。没跑之前侧边栏开关不起作用：按 `prefix + a`、点 `🤖 AI中心` 或 Ctrl+点击侧边栏按钮，只会提示“没有 agent-msg：在 dotfiles 里运行 ./bootstrap.sh --link”；切窗口时也不打开侧边栏，但不会让面板停住。
 
 **问错了对象**：看回复第一行的发送者，`hello:审查` 是本机的，`gpu/hello:claude` 是其他机器的。agent 不肯发送时，按它列出的名字重说一遍。
 

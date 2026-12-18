@@ -11,7 +11,7 @@ source "$(dirname "$0")/team-fixture.bash"
 
 # The program behind a pane, and its arguments.
 process_of() { pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1; }
-arguments_of() { ps -ww -o args= -p "$(process_of "$1")"; }
+arguments_of() { command_line "$(process_of "$1")"; }
 pane_named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
 
 start_tmux 工作

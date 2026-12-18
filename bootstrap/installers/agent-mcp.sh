@@ -94,6 +94,13 @@ install_agent_mcps() {
 
   while IFS='|' read -r name type agents target; do
     [[ -z "$name" || "$name" == \#* ]] && continue
+    # The command servers here are Node.js programs, such as agent-msg: without Node.js they
+    # would be added but never start.
+    if [[ "$type" == stdio ]] && ! need_cmd node; then
+      print_warning "MCP server ${name} not added" "It needs Node.js, which is not installed; run ./bootstrap.sh --only node,agent-mcp once it can be."
+      record_install_failure "agent-mcp" "${name} needs Node.js, which is not installed"
+      continue
+    fi
     for agent in claude codex agy; do
       csv_contains "$agents" "$agent" && need_cmd "$agent" || continue
       if ! sync_agent_mcp "$agent" "$name" "$type" "$target"; then
