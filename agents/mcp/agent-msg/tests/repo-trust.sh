@@ -181,7 +181,8 @@ check_args 普通:开发 ""
 open_pair 单仓 "$git_owner" "$TEST_DIR/git" "$TEST_DIR/git" true
 check_args 单仓:开发 ""
 git_spec="$(t display-message -p -t "$(named 单仓:开发)" '#{@team_worktree}')"
-node --input-type=module - "$PROGRAM_DIR/prompts.mjs" "$spec" "$git_spec" "$mirror" <<'JS'
+# The fixture keeps state next to home. Use their private parent for ~ in this process.
+HOME="$TEST_DIR" node --input-type=module - "$PROGRAM_DIR/prompts.mjs" "$spec" "$git_spec" "$mirror" <<'JS'
 import assert from "node:assert/strict";
 const [modulePath, repo, git, mirror] = process.argv.slice(2);
 process.argv[1] = undefined; // stdin has no script path
@@ -202,6 +203,11 @@ await check(repo, tree + "/kernel/src", "(" + leader + ")", "other", tree + "/ke
 await check(repo, tree + "/kernel/src", leader, "other", tree + "/kernel", " ");
 await check(repo, tree + "/kernel/src", tree + "/kernel", "trust-dir", "", " ");
 await check(repo, tree + "/kernel/src", "", "other");
+assert.ok(tree.startsWith(process.env.HOME + "/"));
+const short = "~" + tree.slice(process.env.HOME.length);
+await check(repo, tree + "/kernel/src", tree + "/kernel", "other", "~/outside");
+await check(repo, tree + "/kernel/src", "~/outside", "other");
+await check(repo, tree + "/kernel/src", short + "/kernel", "trust-dir");
 JS
 msg team --from "$repo_sidebar" pause "$(named 隔离:开发)"
 rm -rf "$tree"
