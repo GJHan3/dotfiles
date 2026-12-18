@@ -21,8 +21,11 @@ trap cleanup EXIT
 # The hot reload test touches markdown.mjs. Restart only our sidebar, even when
 # another suite or a live agent is using this checkout at the same time.
 export TMUX_CONFIG="${TMUX_CONFIG:-$(cd "${PROGRAM_DIR}/../../.." && pwd)/tmux/.tmux.conf}"
-cp -R "$PROGRAM_DIR" "$TEST_DIR/program"
-PROGRAM_DIR="$TEST_DIR/program"
+# Keep the relative path used by experts.mjs to discover the bundled experts.
+mkdir -p "$TEST_DIR/agents/mcp"
+cp -R "$PROGRAM_DIR/../../experts" "$TEST_DIR/agents/experts"
+cp -R "$PROGRAM_DIR" "$TEST_DIR/agents/mcp/agent-msg"
+PROGRAM_DIR="$TEST_DIR/agents/mcp/agent-msg"
 
 msg() { "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
 fail() {
