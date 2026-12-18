@@ -233,9 +233,9 @@ async function sync({ workspace, path, branch, mirror, log }, onProgress) {
   // The projects in the manifest, to count those that are checked out.
   // Without them there is only no progress.
   let projects = [];
-  appendFileSync(log, "\n$ repo list -p\n");
+  appendFileSync(log, "\n$ repo list -p --all\n");
   await new Promise((done) =>
-    execFile(repo, ["list", "-p"], { cwd: path, env, timeout: 60000 }, (error, stdout, stderr) => {
+    execFile(repo, ["list", "-p", "--all"], { cwd: path, env, timeout: 60000 }, (error, stdout, stderr) => {
       appendFileSync(log, error ? `${stderr || error.message}\n（读不出项目列表，同步时没有进度）\n` : stdout);
       done((projects = error ? [] : stdout.split("\n").filter(Boolean)));
     }),
