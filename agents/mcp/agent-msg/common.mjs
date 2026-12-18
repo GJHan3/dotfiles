@@ -14,6 +14,13 @@ export const file = (name) => join(stateDir, name);
 export const socketPath = file("daemon.sock");
 export const EXPIRE_MS = Number(process.env.AGENT_MSG_EXPIRE || 1800) * 1000;
 export const NOT_READY = 75; // exit status of "agent-msg.sh deliver" when it should be retried
+// A message that cannot be typed, because the target shows a read-only view or asks the user
+// something: after this long the sender and the lead are told, and the sidebar marks the target.
+export const BLOCK_NOTIFY_MS = Number(process.env.AGENT_MSG_BLOCK_NOTIFY || 120) * 1000;
+// After this long in a read-only view, with nobody at that pane, the daemon presses the key that
+// its footer names to leave it, once; see "leaveBrowse" in the settings.
+export const BROWSE_PRESS_MS = Number(process.env.AGENT_MSG_BROWSE_PRESS || 300) * 1000;
+export const USER_IDLE_MS = Number(process.env.AGENT_MSG_USER_IDLE || 300) * 1000; // nobody used a client that shows the pane
 const BODY_CHARS = 100000;
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -24,6 +31,9 @@ export const readJson = (path, fallback) => {
     return fallback;
   }
 };
+// The settings that the user chooses in the sidebar: it writes them, and the daemon reads them here.
+export const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
+export const readSettings = () => readJson(settingsFile, {});
 
 // Control characters could end the paste early and act as key presses.
 export const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
@@ -53,7 +63,8 @@ export function start() {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);
   // The daemon outlives the agent that starts it, so do not hand it that agent's environment.
-  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY"];
+  // XDG_CONFIG_HOME: it reads the settings that the sidebar saves (team.json), such as leaveBrowse.
+  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY", "AGENT_MSG_BLOCK_NOTIFY", "AGENT_MSG_BROWSE_PRESS", "AGENT_MSG_USER_IDLE"];
   const env = Object.fromEntries(keep.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
   spawn(process.execPath, [join(directory, "daemon.mjs"), "run"], { cwd: "/", env, detached: true, stdio: "ignore" }).unref();
 }

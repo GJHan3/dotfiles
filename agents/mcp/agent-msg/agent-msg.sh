@@ -218,6 +218,8 @@ screen_state() {
   read_screen "$1"
   judge_screen
 }
+# A read-only view over the input box, such as the transcript of Codex, comes before working: it
+# takes no messages, and only the user can leave it.
 judge_screen() {
   STATE=busy
   if screen_ready; then
@@ -225,6 +227,68 @@ judge_screen() {
     ! screen_background || STATE=bg
   fi
   ! screen_working || STATE=working
+  ! screen_browsing || STATE=browsing
+}
+
+# The read-only views of agents over their input box, one in a line: a pattern that the last line
+# that is not empty matches as a whole (without its indent), the tmux key that its footer names to
+# leave the view ("-" when it is not known), and what it is. From the real screens in tests/screens/,
+# see "任务 #835" in docs/delivery-design.md. Never another key: Enter rewinds in the Browsing view
+# of Codex and expands its activity, and Esc in its transcript (Ctrl+T) opens Browsing. Codex
+# still shows its input box below some of them, with the cursor hidden; "New activity · ↓ Back to
+# bottom" above stays after leaving, so it tells nothing.
+BROWSE_VIEWS='*Showing detailed transcript · *	C-o	the detailed transcript of Claude (Ctrl+O); "working · " comes first while it works
+*Showing detailed transcript…	C-o	the same, cut in a narrow pane while it works
+Browsing · *esc back*	Escape	the Browsing view of Codex, to rewind to a prompt
+*q close*esc browse prompts*	q	the transcript of Codex (Ctrl+T)
+*enter expand · esc back	Escape	the activity of a tool in Codex (F4); "↓ next · " and "↑ previous · " come first in wider panes
+*enter collapse · esc back	Escape	the same, with the activity expanded'
+# After read_screen: returns 0 in such a view, and sets LEAVE_KEY to its key, or to nothing.
+screen_browsing() {
+  local last pattern key _
+  LEAVE_KEY=''
+  ! screen_ready || return 1 # with an input box, the words are only in the conversation
+  last=$(printf '%s\n%s\n%s\n' "${ABOVE#$'\n'}" "$BOX" "${BELOW#$'\n'}" | grep -v '^[[:space:]]*$' | tail -n 1)
+  last=${last#"${last%%[![:space:]]*}"}
+  last=${last%"${last##*[![:space:]]}"}
+  while IFS=$'\t' read -r pattern key _; do
+    # shellcheck disable=SC2053 # a pattern
+    [[ -n "$pattern" && "$last" == $pattern ]] || continue
+    [[ "$key" == - ]] || LEAVE_KEY=$key
+    return 0
+  done <<<"$BROWSE_VIEWS"
+  return 1
+}
+
+# Why a message cannot be typed now, after read_screen of a pane that is not ready: one word,
+# and for a read-only view the agent and the key that leaves it.
+not_ready_reason() {
+  local rest='' # what follows the prompt character in the input box; Claude puts a no-break space after it
+  case "$BOX" in '❯'*) rest=${BOX#❯} ;; '›'*) rest=${BOX#›} ;; '>'*) rest=${BOX#>} ;; esac
+  rest=${rest//$'\xc2\xa0'/ }
+  if screen_browsing; then
+    echo "browsing $(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)") ${LEAVE_KEY}"
+  elif screen_asks; then
+    echo asks
+  elif [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" -gt 2 && "$rest" == *[![:space:]]* ]]; then # an empty box may show a suggestion
+    echo typed
+  else
+    echo busy
+  fi
+}
+
+# For the daemon: press the key that the footer of a read-only view names, once, and wait up to
+# 2 seconds for the view to go. Returns 1 when it is still there, or there is no such key.
+leave_browse() {
+  local i
+  read_screen "$1" && screen_browsing && [[ -n "$LEAVE_KEY" ]] || return 1
+  tmux send-keys -t "$1" "$LEAVE_KEY" || return 1
+  for ((i = 0; i < 10; i++)); do
+    sleep 0.2
+    read_screen "$1" || return 1
+    screen_browsing || return 0
+  done
+  return 1
 }
 
 # Idle at its prompt, but with commands running in the background, such as tests: sets BG to their
@@ -800,8 +864,12 @@ check_ready() {
   # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
   same_server || die "tmux was restarted"
   [[ -n "$(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "the agent in $1 is gone"
-  is_ready "$1" || exit "$NOT_READY"
-  [[ -z "$(ssh_host "$1")" ]] || in_input_box || exit "$NOT_READY"
+  # The daemon reads why from the line "not-ready <reason>": browsing, asks, typed, busy or ssh.
+  if ! is_ready "$1"; then
+    echo "not-ready $(not_ready_reason "$1")"
+    exit "$NOT_READY"
+  fi
+  [[ -z "$(ssh_host "$1")" ]] || in_input_box || { echo "not-ready ssh"; exit "$NOT_READY"; }
 }
 
 # The machine of an agent that was opened through ssh, or nothing.
@@ -1049,6 +1117,7 @@ PROGRAM_DIR="$(cd "$(dirname "$SOURCE")" && pwd)"
 DAEMON="${PROGRAM_DIR}/daemon.mjs"
 case ${1:-} in
   ready) check_ready "$2"; exit ;;
+  leave-browse) leave_browse "$2"; exit ;;
   deliver) deliver "$2" "$3"; exit ;;
   submit-left) submit_left "$2"; exit ;;
   notice) notice "$2"; exit ;;
