@@ -474,3 +474,17 @@ export function sweepClaudeTrust(): { removed: string[], notes: string[] }
 | 本文、CI | 架构 |
 
 完成标准：§9、§10 的全部测试加新断言通过，`git diff --check` 无输出；测试成员在最终提交上跑。
+
+## 12. 没有 agent-msg 链接时的 tmux 钩子（#756）
+
+team.sh 的失败（§11 之后的复核）暴露出一个真问题：`tmux/.tmux.conf` 里直接调用 `$HOME/.local/bin/agent-msg`。新机器 `git pull` 之后还没跑 `./bootstrap.sh --link` 时没有这个链接，`sidebar-follow` 钩子返回 127，tmux 把输出放进 pane 的 copy-mode，侧边栏画面停住。
+
+定下的做法：
+- **钩子**（154–157 行的 `session-window-changed`、`client-session-changed`、`client-attached`、`after-new-window`）：找不到可执行的 agent-msg 就静默跳过，写成 `a="$HOME/.local/bin/agent-msg"; [ ! -x "$a" ] || "$a" sidebar-follow #{window_id}`。有链接时行为和原来完全一样（包括它自己的报错），没有链接时退出码 0、没有输出。不用仓库绝对路径兜底：仓库位置每台机器不同，配置里写死不稳。
+- **用户主动的按键和点击**（30 行状态栏点击、96 行 Ctrl+点击、223 行 `prefix a`）：找不到时不静默，用 `display-message` 提示“没有 agent-msg：在 dotfiles 里运行 ./bootstrap.sh --link”，不进 copy-mode。
+- **状态栏**（161 行 `#(… agent-msg watch 2>/dev/null || …)`）已经有兜底，不改。
+- 只用 POSIX sh 写法，macOS 和 Ubuntu 一样。
+- 测试 `agents/mcp/agent-msg/tests/tmux-missing.sh`（测试成员）：私有 tmux、临时 HOME（不放 agent-msg 链接），加载 `tmux/.tmux.conf`，把 `@agent_msg_sidebar_on` 设成 1，触发四个钩子（新窗口、切窗口、切会话、attach），断言没有任何 pane 处于 copy-mode（`#{pane_in_mode}` 为 0）、没有 127 报错；按 `prefix a` 时出现提示而不进 copy-mode。修之前会失败。CI 两个平台都跑。
+- 文档：docs/agent-msg.md 写明新机器 `git pull` 后要跑 `./bootstrap.sh --link`。
+
+分工：`tmux/.tmux.conf` 和 docs/agent-msg.md 由研发改（这次交给 repo隔离 团队）；测试文件由测试成员写；CI 由架构加。
