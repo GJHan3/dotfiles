@@ -640,6 +640,14 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
    - team.mjs 给成员的 Buildroot 说明和 docs 照此改。
 4. 这一版**不加** Isolate 设置：设置页 📦 Repo 小节没有 Isolate 那两行，存储里也没有 `repo.isolate`；隔离仍固定默认 on（#799），申请页可临时关。No mirror 这一项也就只剩 None/Leader 两个选项，保留（用户选了 None 作默认，但仍可在设置页改成 Leader）。
 
+5. （#1056，用户：工作区位置应该在 🔧 Settings 页设置）Workspaces 根目录**只在** Settings 页的 📦 Repo 小节里改（Browse / Edit / Reset）。申请页的 `📂 <建在哪>` 行只显示路径，没有浏览入口：
+   - 点它打开 Settings 页并定位到 📦 Repo 小节：设 `configuring = true`，再设一次性的 `settingsFocus = "repo"`。buildSettings 看到它时，把 `scrolled` 设成 Repo 标题行的下标，然后清掉它。
+   - render 分派改成 Settings 优先于申请：`configuring ? buildSettings : proposal ? buildTeam : …`，`browsing`、`picking` 仍在最前面。这样从申请页进入 Settings、再从 Settings 打开 Workspaces 浏览，返回时会一层层回去。
+   - Settings 的 🔙 Back 把 `configuring` 设回 false，就回到原来的申请页。申请草稿在 `drafts` 里，不受影响；申请页每次绘制都重算 `previewWorkspace`，所以路径按新设置刷新。
+   - 环境变量决定根目录时，这一行照样能点，进去看到“由 AGENT_MSG_REPO_WORKSPACES 决定”。
+   - 镜像仍在申请页就近选（跟着 manifest），不变。
+   - 草图 R4 的 `📂` 行注释改为“点了跳到 Settings 的 📦 Repo 小节”；14.5.1 里“申请页 📂 行打开同一浏览器”作废。
+
 下面 15.2、15.4、15.5、15.6 里关于 Isolate 和 Buildroot 的行、键、草图和建议以本节为准，作废。
 
 ### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
@@ -681,7 +689,7 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 
 repo 部分固定三行，必要时多一条提示：
 1. `📦 Repo workspace  🟢 on`：点了只改这一次。下一行不再单独写 manifest 和分支，原来的说明并进 Open 上方的现有说明。
-2. `📂 <工作区会建在哪>`：点了打开 Workspaces 浏览，底部 hint 写“以后新建的团队工作区都放这里，已有的不动”；环境变量决定时不可点。可用空间低时下面一行 🔔。
+2. `📂 <工作区会建在哪>`：点了跳到 Settings 页的 📦 Repo 小节（见 15.0 第 5 条），Back 回到申请页。可用空间低时下面一行 🔔。
 3. `🪞 <类型> <路径>`，或 `🪞 none` 加 Pick：点了打开镜像浏览，hint 写“以后用 <manifest> 的团队都用它”；Clear 只清这一次的选择，不动记住的。workspace 类型时下面一行 🔔 风险；none 时下面一行 🔔“会从服务器完整下载，更慢、更占空间”（#799）。
 
 “这一次”还是“以后”：隔离开关、Clear 只管这一次；改根目录和选镜像会记住，提示里说清。
@@ -755,7 +763,7 @@ repo 部分固定三行，必要时多一条提示：
 图 R4：36 列申请页的 repo 部分（替换现在的开关、manifest、镜像几行）
 ```
   📦 Repo workspace          🟢 on ┆ ← 整行可点：只改这一次
-  📂 ~/work/teams/kernel-1a…/固件  ┆ ← dim；点了打开 Workspaces 浏览
+  📂 ~/work/teams/kernel-1a…/固件  ┆ ← dim；点了跳到 Settings 的 📦 Repo 小节
   🪞 workspace ~/work/kernel Clear ┆ ← 点了打开镜像浏览；Clear 次要按钮
   🔔 借用它的对象：别在它上面 gc   ┆ ← 只在 workspace 类型时有，wait
   --prune、删除或移动              ┆
