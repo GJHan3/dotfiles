@@ -110,7 +110,7 @@ detach() { # [descriptor]
 
 tmux -f "$CONFIG" new-session -d -s one -x 120 -y 40 'exec sleep 100000'
 for hook in session-window-changed client-session-changed client-attached after-new-window; do
-  [[ "$(tmux show-hooks -g "$hook")" == *'agent-msg sidebar-follow'* ]] || fail "tmux/.tmux.conf has no $hook hook for the sidebar"
+  [[ "$(tmux show-hooks -g "$hook")" == *agent-msg*sidebar-follow* ]] || fail "tmux/.tmux.conf has no $hook hook for the sidebar"
 done
 
 # 1. Sizes, clients, a failed tmux command and SIGHUP do not close it.

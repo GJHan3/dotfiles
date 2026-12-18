@@ -371,6 +371,8 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 
 **更新后 agent 的行为没变**：工具在 agent 启动时加载，重新打开它即可；用 `claude --resume` 可以回到原来的对话。
 
+**新机器上侧边栏打不开**：新机器 `git pull` 以后，要在 dotfiles 里运行一次 `./bootstrap.sh --link`，它建立 `~/.local/bin/agent-msg` 链接。没跑之前侧边栏开关不起作用：按 `prefix + a`、点 `🤖 AI中心` 或 Ctrl+点击侧边栏按钮，只会提示“没有 agent-msg：在 dotfiles 里运行 ./bootstrap.sh --link”；切窗口时也不打开侧边栏，但不会让面板停住。
+
 **问错了对象**：看回复第一行的发送者，`hello:审查` 是本机的，`gpu/hello:claude` 是其他机器的。agent 不肯发送时，按它列出的名字重说一遍。
 
 **新 agent 说找不到对方**：Claude 自带另一套查找会话的功能，和 agent-msg 无关。说明“用 agent-msg 问 ……”。
