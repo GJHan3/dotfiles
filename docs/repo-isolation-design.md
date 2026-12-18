@@ -394,3 +394,15 @@ source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不
 2. 在 `$REPO_DEMO_DIR/workspace/kernel-demo` 开领导，提出两个人的团队（一个在 `kernel-demo/drivers`，一个在 `buildroot-demo`），按 10.5 第 3 步点：申请页有 repo 行、`boards/foo.xml @ main`，选演示镜像，Open，看到同步卡片，成员打开；成员在 `team/<名>` 分支，目录映射对，`BR2_DL_DIR`、`BR2_CCACHE_DIR` 在；每个项目借用了演示镜像。
 3. 暂停、恢复；再提一个团队并真实点击 Cancel；`status` 列出这两个团队工作区；`clean`（非交互不带 `--yes`）拒绝，`clean --yes` 只删演示目录：团队工作区和 `$XDG_CONFIG_HOME/agent-msg` 都不变。
 4. 整个过程里 setup 输出、同步日志和 `calls` 里没有 `http://`、`https://`、`ssh://`、`git@`、`repo upload`、`gerrit`。
+
+### 10.7 实现时定下的改动
+
+- 镜像也用 `-m boards/foo.xml` 和同一份 local_manifests 初始化，否则镜像里没有 `boards/foo` 和 `tools`，团队工作区借不到它们的对象。
+- 实际大小约 68 MB（remotes 2 MB、mirror 42 MB、workspace 26 MB）：两份 `.repo/repo` 各约 23 MB，镜像里还有一份 git-repo.git。每个团队工作区也各带一份 `.repo/repo`（约 25 MB）。仍低于 200 MB。
+- repo 的输出写进 `$REPO_DEMO_DIR/.setup.log`，失败时才打印最后 20 行；脚本 export `GIT_ALLOW_PROTOCOL=file`，保证 git 不会联网。
+- 标记文件在 setup 一开始写入，建完追加 `complete`；“已建好”= 有 `complete` 且有 `workspace/.repo/project.list`。中断后再 setup 会删掉重建。
+- 没有 git-repo 缓存时，报错里给出 `git clone https://…/git-repo <路径>` 这条命令作为提示，由用户决定是否联网，脚本自己不执行。
+- 状态目录和 agent-msg 一致：`AGENT_MSG_STATE_DIR`，否则 `${XDG_STATE_HOME:-~/.local/state}/agent-msg`。
+- `status` 的数量：workspace 按 `repo list -p --all`，mirror 按 manifest 的项目名数镜像里的 `<名字>.git`，remotes 写“8 个仓库（7 个项目 + manifest）”。
+- 不人为放慢演示的同步（几秒就完成），所以用户多半来不及点 Cancel；取消由 `repo-cancel.sh` 验证，说明里照实写。
+- `clean` 列出演示目录下所有顶层条目及大小，不是演示建的标出来。
