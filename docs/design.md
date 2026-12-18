@@ -225,3 +225,50 @@ export function memberType({ asked, expertType, member, installed }) → type
 - A：`typeForRole` 单元测试（架构/研发/开发/前端开发 → claude；测试/审查/界面审美/组长 → codex；名字中性看职责）；不给 type 时的默认；PATH 里没有 codex 时回退 claude；给了 type 照用；四个专家的类型（架构 claude，其余三个 codex）；`list_experts` 能看到。
 - B：假 agent 启动时和工作中的确认框，领导各只收到一次通知，消失后再出现重新通知；三档：`notify` 全拒、`low` 只允许团队工作区信任框和相同钩子、`all` 全允许且通知用户；非领导调用被拒；agent 面板运行 `prompt-answers` 被拒；按键后对话框消失的检查（用方向键移动、光标不在目标行时不按 Enter；含无编号菜单）；钩子继承只对内容相同的生效、不重复追加、内容改过的不继承（临时 HOME/CODEX_HOME 模拟，hash 用研发 #293 的 python 算法交叉核对）。
 - `syntax.sh`、`test.sh`、`team.sh`、`restore.sh` 通过，`git diff --check` 无输出。
+
+---
+
+# 设计：清理“等待回复”清单（任务 #390）
+
+基线：本分支 66b43e9，不合并 main。单独提交。
+
+## 核实的原因（daemon.mjs）
+
+1. 只有“暂停”（team.mjs `pause`）调用 daemon 的 `drop` 清掉相关问题和待发消息；在“可恢复的团队”里删除（team.mjs `forget`）、关窗口、关面板、面板消失都不清。
+2. 问题只有对方回复了**这个编号**才算 `answered`；换编号回复后旧问题永远开着，10 分钟后还会提醒用户（`remind`）。
+3. 问题 24 小时（`KEEP_QUESTIONS_MS`）才过期。
+
+## 改法
+
+### 1. 删除团队时清（team.mjs `forget`，一处）
+
+`forget(id)` 删除存档前，按存档里每个成员（和领导）的 `server`、`pane` 分组，对每个服务器发一次已有的 `{ action: "drop", tmux, panes }`。daemon 不在时不启动它（用 `request`，失败忽略）。关窗口、关面板、面板消失由第 3 项处理。待发消息的目标在提交时已解析成面板，“团队:成员名”的目标也被面板匹配覆盖。
+
+### 2. 换编号回复后关掉被取代的旧问题（store.mjs / daemon.mjs）
+
+- 一条回复（`job.type === "reply"`）送达、其问题 Q 标记 `answered` 时：同一 `tmux`、`sender === Q.sender`、`target === Q.target`、`created < 这条回复的 created`、仍开着（`delivered && !answered && !superseded`）的其他问题，标 `superseded = now`。
+- `superseded` 的问题：不在侧边栏“等待回复”里显示，`remind` 不提醒，`type: auto` 选 `replyTo` 时不选它（`isOpen` 加 `!question.superseded`）；但如果对方之后仍回复它的编号，照常送达并记 `answered`。
+- `agent-msg status` 里“open questions”同样排除 `superseded`。
+
+### 3. 定期清掉面板已不在的问题（daemon.mjs + agent-msg.sh）
+
+- agent-msg.sh 新内部命令 `agent-panes`：打印当前 tmux 里**正在运行 agent** 的面板 id（复用 `agent_kind` / `KIND_FORMAT`），一行一个。
+- daemon 已有的每 `AGENT_MSG_CHECK`（默认 60 秒）一轮里，对每个服务器跑一次 `agent-panes`（失败则跳过这一轮，不清任何东西）：该服务器的问题和未在投递中的待发消息，若 **target** 不在列表里，或 **sender** 是面板 id（以 `%` 开头）且不在 `list-panes -a` 的全部面板里，就删掉。sender 是用户自己的 shell 时只要面板还在就保留。`tmux === "ssh"` 和远程（`host`/`remote`）的不动。
+- 小函数 `dropGone(tmux, agentPanes, allPanes)` 放在 daemon.mjs（或新的小模块 `waiting.mjs`），便于单元测试。
+
+### 4. 用户手动清空
+
+- 命令 `agent-msg clear-waiting`：与 `reset` 一样，从 agent 面板运行就拒绝（`only the user may clear the waiting list`）。发 daemon 新 action `{ action: "clear-waiting", tmux }`：该服务器所有开着的问题标 `cleared = now` 并从清单删除；不动待发消息。daemon 不在时直接成功（清单本来就空）。
+- 侧边栏：在“等待回复”标题行右侧加一个按钮，只在有问题时显示，两次点击确认（与删除可恢复团队的做法一样）：第一次显示 `! Clear?`，再点才运行 `agent-msg clear-waiting`；放在小函数 `clearWaitingButton()` 里，只加它和调用它的一处。
+- 新界面规范（main 的 docs/sidebar-design.md）：危险按钮不放 emoji、以 `! ` 开头、`dangerButton` 样式、plain 时 `[! Clear]`。本分支没有 `ICONS`/`button()`/`dangerButton`，先用现有的 `warnButton` 样式和文字 ` ! Clear ` / ` ! Clear? `，集成团队合并时换成 `button("danger", "! Clear")`。
+
+### 文件分工
+
+- 研发：`daemon.mjs`、`store.mjs`、`agent-msg.sh`、`team.mjs`（forget 一处）、`sidebar.mjs`（clearWaitingButton 和一处调用、等待列表排除 superseded）、`docs/agent-msg.md`；需要时新建 `waiting.mjs`。
+- 测试：`agents/mcp/agent-msg/tests/` 下文件。
+
+## 完成标准
+
+- 测试：删除可恢复团队后相关问题消失；直接关窗口、杀面板后（下一轮检查，测试可把 `AGENT_MSG_CHECK` 设小）问题和待发消息消失；换编号回复后旧问题标 superseded、不再显示、不再提醒，之后仍可回复它的编号；面板还在的问题不受影响（含 sender 是用户 shell 的）；agent 面板运行 `clear-waiting` 被拒；侧边栏按钮点两次后列表清空，点一次不清。
+- `syntax.sh`、`test.sh`、`team.sh`、`restore.sh`、`repo.sh`通过，`git diff --check` 无输出。
+- 与设计不同、已接受：面板还在但没有 agent 时，只删 created 超过 5 分钟（STARTING_MS）的，免得刚组队、成员还在启动时排队的任务被删；dropGone 签名为 dropGone(state, tmux, agentPanes, allPanes, now)，放在 waiting.mjs。

@@ -40,6 +40,7 @@ Usage:
   agent-msg sidebar                  Open or close a pane that shows all of this, in every window
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
+  agent-msg clear-waiting            Empty the list of questions waiting for an answer (for the user)
   agent-msg prompt-answers [notify|low|all]
                                      Whether leaders may answer confirmation boxes of their members (for the user)
   agent-msg answer-prompt <member> <box> <option>
@@ -408,7 +409,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs roles.mjs prompts.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs roles.mjs prompts.mjs waiting.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -911,6 +912,13 @@ case ${1:-} in
   deliver) deliver "$2" "$3"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
+  agent-panes) # for the daemon: each pane that runs an agent, one in a line
+    same_server || exit 1
+    panes=$(tmux list-panes -a -F "#{pane_id}"$'\t'"${KIND_FORMAT}") || exit 1
+    while IFS=$'\t' read -r pane kind; do
+      [[ -z "$(agent_kind "$kind")" ]] || echo "$pane"
+    done <<<"$panes"
+    exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
@@ -1041,6 +1049,10 @@ case ${1:-} in
       fs.writeFileSync(file + ".tmp", JSON.stringify({ ...settings, prompts: process.env.LEVEL }));
       fs.renameSync(file + ".tmp", file);' || exit 1
     echo "Confirmation boxes of members: $2"
+    ;;
+  clear-waiting)
+    [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may clear the waiting list"
+    AGENT_MSG_TMUX=$SERVER exec node "$DAEMON" clear-waiting
     ;;
   reset)
     [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may reset the limits"

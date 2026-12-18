@@ -255,9 +255,12 @@ tmux switch-client -c "$client" -t two
 # Loading the config again keeps the switch as it is, on and off.
 tmux source-file "$CONFIG"
 switch_on || fail "source-file turned the switch off"
-# A sidebar closed by something else is opened again by the switch, which stays on.
+# A sidebar closed by something else is opened again by the switch, which stays on. The hooks of
+# switch-client run in the background, and one that came late would open it again: let them end.
+sleep 2
 tmux kill-pane -t "$(sidebars two:0)"
-wait_count two:0 0 "kill-pane"
+for ((i = 0; i < 50; i++)); do [[ "$(count two:0)" != 0 ]] && sleep 0.2 || break; done
+[[ "$(count two:0)" == 0 ]] || fail "kill-pane: $(count two:0) sidebar(s) in two:0 instead of 0"
 msg sidebar two:0
 wait_count two:0 1 "agent-msg sidebar after kill-pane"
 switch_on || fail "agent-msg sidebar after kill-pane turned the switch off"

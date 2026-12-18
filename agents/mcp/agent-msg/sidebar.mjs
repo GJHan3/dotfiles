@@ -870,11 +870,25 @@ function buildMessage(height, width) {
   return [{ parts: [...back.parts, ["dim", ` ${more}`]], right: [["button", copied || " 复制全文 "]], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
+// On the title of 等待回复: empties the list after a second click.
+// TODO when merged with the new style (docs/sidebar-design.md): button("danger", "! Clear").
+let clearing = false;
+function clearWaitingButton(count) {
+  if (!count) return (clearing = false), {};
+  const act = async () => {
+    if (!clearing) return void (clearing = true);
+    clearing = false;
+    await run(script, ["clear-waiting"]);
+    draw();
+  };
+  return { right: [["text", " "], ["warnButton", clearing ? " ! Clear? " : " ! Clear "], ["text", " "]], rightAct: act };
+}
+
 function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
-  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered);
+  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered && !question.superseded);
   // Who asks whom; a session that both share is shown once, and this session not at all.
   // With another machine, only its name is shown; the full names are in the message itself.
   const route = (entry) => {
@@ -972,6 +986,7 @@ function build(height, width) {
   }
 
   section("等待回复", questions.length, questions.length ? [] : [["dim", "没有 "]]);
+  Object.assign(out.at(-1), clearWaitingButton(questions.length));
   for (const question of questions) out.push(...card(question, question.delivered, question.reminded));
 
   if (jobs.length) {
