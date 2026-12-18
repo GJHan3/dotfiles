@@ -106,7 +106,7 @@ for try in 1..3:
 
 - 新文件 `agents/mcp/agent-msg/size.mjs`：
   - ~~`TEAM_WIDTH = 200`，`TEAM_HEIGHT = 50`~~：由第五部分取代（最近一次客户端窗口大小，默认 194x43）。
-  - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window -x 200 -y 50`，并设窗口选项
+  - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window`（尺寸见第五部分），并设窗口选项
     `@agent_msg_fixed_size 1`；有客户端时什么都不做；出错忽略。
   - `followClients(tmux)`：`@agent_msg_fixed_size` 为 1 且会话已有客户端的窗口：`set-option -wu window-size`、
     `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端（研发已验证 tmux 3.8a 下 unset 后立即跟随，不需要 `resize-window -A`）。
