@@ -145,7 +145,8 @@ export function checkWorkspaceRoot(input, { create = false } = {}) {
   if (real === realOr(homedir())) return no("不能是主目录本身", path);
   // Not inside a git repository or a repo workspace: their tools would see the team workspaces.
   for (let dir = realOr(above); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git"))) return no(`在 git 仓库 ${dir} 里面`, path);
+    // A .git file (a linked work tree) or a .git folder with a HEAD; an empty .git is no repository.
+    if (statSync(join(dir, ".git"), { throwIfNoEntry: false })?.isFile() || existsSync(join(dir, ".git/HEAD"))) return no(`在 git 仓库 ${dir} 里面`, path);
     if (isDirectory(join(dir, ".repo"))) return no(`在 repo 工作区 ${dir} 里面`, path);
     if (dirname(dir) === dir) break;
   }
