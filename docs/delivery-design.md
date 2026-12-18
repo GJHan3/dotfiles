@@ -105,7 +105,7 @@ for try in 1..3:
 需要验证，不要照抄）：
 
 - 新文件 `agents/mcp/agent-msg/size.mjs`：
-  - `TEAM_WIDTH = 200`，`TEAM_HEIGHT = 50`。
+  - ~~`TEAM_WIDTH = 200`，`TEAM_HEIGHT = 50`~~：由第五部分取代（最近一次客户端窗口大小，默认 194x43）。
   - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window -x 200 -y 50`，并设窗口选项
     `@agent_msg_fixed_size 1`；有客户端时什么都不做；出错忽略。
   - `followClients(tmux)`：`@agent_msg_fixed_size` 为 1 且会话已有客户端的窗口：`set-option -wu window-size`、
@@ -192,7 +192,7 @@ for try in 1..3:
 - 排版：无客户端、有客户端（如 200x50、120x40 的客户端）两种情况下，3 个和 4 个成员面板大小一致（相差 ≤1），
   无客户端时每个面板 ≥60x20，窗口取最近一次客户端窗口大小（无记录 194x43）；restore 开的窗口同样；有 AI中心 面板时它仍在最右整高；用户拖过边框后，等待超过 3 秒不被重排；
   客户端换尺寸后 3 秒内恢复一致。
-- 无客户端时开团队窗口：窗口 ≥200x50；有客户端时开团队窗口尺寸跟随客户端；客户端连上后固定尺寸解除。
+- 无客户端时开团队窗口：尺寸按第五部分；有客户端时开团队窗口尺寸跟随客户端；客户端连上后固定尺寸解除。
 - 真实 Codex/Claude 复现脚本 `tests/real-agents.sh`：没有 codex/claude 命令、未登录或无网络时打印 `SKIP: <原因>` 并退出 0。
 - `./bootstrap/tests/syntax.sh`、tests 下 `test.sh`、`sidebar.sh`、`team.sh`、`restore.sh` 及新增脚本全部通过；
   `git diff --check` 无输出；`docs/agent-msg.md` 写明卡住时的行为、通知内容和手动处理办法、无客户端时的窗口尺寸。
