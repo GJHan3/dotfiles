@@ -1,6 +1,6 @@
 // Fake sessions only. HOME and the daemon belong to the private server in skills.sh.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { call, file, msg, read, state, waitFor } from "./retro-fixture.mjs";
@@ -15,7 +15,7 @@ const run = "test -e /tmp/check-123";
 const redacted = [
   "password=demo", "passwd:demo", "token=demo", "secret: demo", "api_key=demo", "api-key: demo",
   "sshpass -p demo", "-----BEGIN PRIVATE KEY-----", "https://example:demo@example.invalid",
-  "Authorization: demo", "Bearer demo", "a".repeat(32), "AKIA" + "Q".repeat(16),
+  "Authorization: demo", "Bearer demo", "a".repeat(32), "KwZm".repeat(9), "AKIA" + "Q".repeat(16),
   "ghp_" + "x".repeat(20), "sk-" + "x".repeat(20),
 ];
 
@@ -127,6 +127,8 @@ if (phase === "propose") {
   propose({ steps: [{ text: "reset --hard", run }] }, true);
   propose({ steps: [{ text: "无候选", run: "date" }] }, true);
   propose({ name: "../bad" }, true);
+  mkdirSync(homedir() + "/.claude/skills/existing", { recursive: true });
+  assert.match(propose({ name: "existing" }, true), /extend/);
   propose({ refs: [teamRounds(team)[2].round] }, true);
   propose();
   assert(!existsSync(state + "/skills"), "installed without approval");
@@ -175,4 +177,130 @@ if (phase === "limit") {
   assert.equal(skill("S10").replaces, "S3");
   assert.equal(skill("S3").status, "trial");
   saveSkills(original);
+}
+
+if (phase === "verdicts") {
+  const { checkSkillsRound, saveSkills, writeSkill } = await import("../skills.mjs");
+  const { saveRound } = await import("../retro.mjs");
+  const original = read(path);
+  // Each case has its own signature so the three baseline rounds stay isolated.
+  let serial = 0;
+  for (const [expected, count, used, failures, chars] of [
+    ["effective", 8, 1, 0, 12], // adoption exactly 1/3, 20% improvement
+    ["ineffective", 8, 0, 0, 10],
+    ["ineffective", 8, 3, 0, 13], // description guard
+    ["harmful", 11, 3, 0, 10],
+    ["harmful", 8, 3, 2, 10],
+    ["expired", 0, 0, 0, 10],
+    ["dormant", 0, 0, 0, 10],
+  ]) {
+    const team = "skills-" + ++serial;
+    const sig = "check " + team;
+    const added = Date.now() - 30000;
+    const trial = { ...original.skills[0], added, sigs: [sig], selfcheck: "test -f no-such-file" };
+    // Only the expired case should actually self-check. Others require user input.
+    if (expected === "expired") trial.steps = [steps[0]];
+    trial.fingerprint = writeSkill(trial);
+    saveSkills({ next: 2, skills: [trial] });
+    const limit = expected === "expired" ? 2 : expected === "dormant" ? 10 : 3;
+    for (let i = 1; i <= limit + 3; i++) {
+      const before = i <= 3;
+      const current = {
+        team, round: team + "-" + i, end: added + (i - 3.5) * 1000,
+        skills: before ? [] : ["S1"], used: !before && i <= used + 3 ? { [name]: 1 } : {},
+        facts: {
+          repeats: [{ sig, count: before ? 10 : count, errors: i === 4 ? failures : 0 }],
+          skill_chars: { value: before ? 10 : chars },
+        },
+      };
+      saveRound(current);
+      if (before) continue;
+      await checkSkillsRound(current, state);
+      const actual = skill("S1");
+      assert.equal(actual.status, i === limit + 3 ? expected : "trial", JSON.stringify(actual));
+      assert.equal(actual.fails, expected === "expired" ? i - 3 : 0);
+      assert.equal(actual.seen.length, count ? i - 3 : 0);
+    }
+  }
+  assert.equal(writeSkill(original.skills[0]), original.skills[0].fingerprint);
+  saveSkills(original);
+}
+if (phase === "installed") {
+  const pane = process.argv[8];
+  const lead = process.argv[9];
+  const id = tmux("display-message", "-pt", pane, "#{@team_id}");
+  const plugin = process.argv[10];
+  checkClaude(plugin);
+  assert.match(read(plugin + "/.claude-plugin/plugin.json").name, /^team-skills-/);
+  assert.equal(readFileSync(plugin + "/skills/" + name + "/SKILL.md", "utf8"), readFileSync(folder + "/SKILL.md", "utf8"));
+  tmux("set-option", "-pt", pane, "@agent_conversation", session(pane));
+  msg("save-teams");
+  const question = msg("ask", "--from", "%0", lead, "检查安装").match(/Question #(\d+)/)[1];
+  await waitFor(() => existsSync(state + "/retros/" + id + "/" + id + "-" + question + ".json"), "installed round");
+  tool(pane, "team-skills:" + name, { skill: true });
+  msg("reply", "--from", lead, question, "已检查");
+  await waitFor(() => skill("S1").used.length, "Skill tool use");
+  const [data] = teamRounds(id);
+  assert.equal(data.facts.skill_chars.value, description.length);
+  assert.deepEqual(data.skills, ["S1"]);
+  assert.deepEqual(data.used, { [name]: 1 });
+  assert.deepEqual(skill("S1").seen, [data.round]);
+}
+
+const command = "git push example refs/heads/verify-entire-command-in-narrow-sidebar:refs/heads/verify-rendered-suffix";
+if (phase === "cards") {
+  const { saveSkills, dangers } = await import("../skills.mjs");
+  const { saveRules } = await import("../rules.mjs");
+  saveRules({ next: 1, rules: [] });
+  const base = {
+    roles: ["tester"], source: { round: team + "-42", team, name: "技能", refs: ["#42"] },
+    description, selfcheck: "test -d /tmp", steps, window: 3, history: [], seen: [], rounds: [],
+    sigs: [], used: [], guards: [], proposed: Date.now(), added: Date.now(),
+  };
+  saveSkills({ next: 3, skills: [
+    { ...base, id: "S1", name: "check", status: "expired", evidence: "需要重新批准" },
+    { ...base, id: "S2", name: "verify", status: "proposed", steps: [{ text: "提交分支", run: command }, ...steps],
+      dangers: [{ step: 1, what: dangers(command) }], similar: ["check"] },
+  ] });
+}
+if (phase === "screen") {
+  const view = readFileSync(0, "utf8");
+  // The command is ASCII. Reassemble the exact cells inside each row,
+  // preserving spaces at wrap boundaries and ignoring only final padding.
+  const rows = view.split("\n");
+  const first = rows.findIndex((row) => row.includes("! git push"));
+  const columns = Number(process.argv[8]) - 10;
+  assert(first >= 0 && columns > 0, view);
+  const raw = rows.slice(first, first + Math.ceil(command.length / columns))
+    .map((row) => row.slice(7, 7 + columns)).join("").trimEnd();
+  assert.equal(raw, command, view);
+  const joined = view.replace(/[│\s]/gu, "");
+  for (const text of ["技能提议", "verify", run, "需要用户在终端输入", "自检 test -d /tmp",
+    "依据 #42", "考虑扩展", "✓", "✎", "✗", "技能过期", "需要重新批准"]) {
+    assert(joined.includes(text.replace(/\s/g, "")), text + "\n" + view);
+  }
+}
+
+// Only ask Claude for its initial list of slash commands. No user prompt,
+// account credentials or model call. The plugin is the one passed to our
+// fake Claude member, with the skill the user just accepted.
+function checkClaude(plugin) {
+  const env = {
+    PATH: process.env.PATH, HOME: homedir(), CLAUDE_CONFIG_DIR: homedir() + "/.claude-offline",
+    ANTHROPIC_API_KEY: "dummy", ANTHROPIC_BASE_URL: "http://127.0.0.1:1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+  };
+  const run = spawnSync("claude", [
+    "--bare", "--plugin-dir", plugin, "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
+  ], {
+    cwd: homedir(), env, encoding: "utf8", timeout: 20000,
+    input: JSON.stringify({ type: "control_request", request_id: "test", request: { subtype: "initialize" } }) + "\n",
+  });
+  if (run.error?.code === "ENOENT") return console.log("SKIP: claude is not installed");
+  assert.equal(run.status, 0, run.error?.message ?? run.stderr);
+  const responses = run.stdout.trim().split("\n").map((line) => JSON.parse(line));
+  const commands = responses.find((line) => line.type === "control_response")?.response?.response?.commands;
+  const expected = read(plugin + "/.claude-plugin/plugin.json").name + ":" + name;
+  assert(commands?.some((command) => command.name === expected && command.description.includes(description)), expected);
+  console.log("Claude listed the approved skill offline: " + expected);
 }
