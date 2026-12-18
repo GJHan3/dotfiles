@@ -152,9 +152,30 @@ click() {
   wait_for "$1"
   y="$(view | awk -v text="$1" 'index($0,text) {print NR; exit}')"
   [[ -n "$y" ]] || fail "missing row: $1"
-  if [[ "${2:-}" == right ]]; then x="$(t display-message -p -t "$sidebar" '#{pane_width}')"; x=$((x-3)); fi
+  # The pages are laid out in at most 80 columns: the right side ends at min(width - 1, 79).
+  if [[ "${2:-}" == right ]]; then x="$(t display-message -p -t "$sidebar" '#{pane_width}')"; x=$((x - 1 < 79 ? x - 3 : 77)); fi
   t send-keys -t "$sidebar" -l $'\e[<0;'"$x;${y}M"$'\e[<0;'"$x;${y}m"
   sleep 0.3
+}
+# Every row fits the sidebar, and the edges of cards and what stands at the right side line up.
+aligned() { # <what>
+  local problems
+  sleep 1 # it draws again after a change of its size
+  problems="$(view | node "$PROGRAM_DIR/tests/screen.mjs" "$(t display-message -p -t "$sidebar" '#{pane_width}')" "$1")" ||
+    fail "$1 is misaligned: $problems"$'\n'"$(view)"
+}
+at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
+  local width
+  for width in 36 26 60; do
+    t resize-pane -t "$sidebar" -x "$width"
+    aligned "$1 at $width columns"
+    if [[ "$width" == 36 && "$(view)" == *'📦 repo 工作区'*'🪞'* ]]; then
+      rows="$(view | awk '/📦 repo 工作区/ { start = NR } /🪞/ && start { print NR - start; exit }')"
+      ((rows <= 4)) || fail "the repo workspace takes $rows rows with its note at 36 columns: $(view)"
+    fi
+  done
+  t resize-pane -t "$sidebar" -x 112
+  sleep 1
 }
 proposal() {
   local output
@@ -163,20 +184,22 @@ proposal() {
   expect "proposal" "$output" "Nothing is open yet"
   sidebar="$(t list-panes -t "$2" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  click '查看并决定' right
-  wait_for 'repo 工作区隔离'
-  [[ "$(view)" != *'git 隔离'* ]] || fail "git isolation in a repo workspace"
-  if [[ "$(view)" != *已隔离* ]]; then click 'repo 工作区隔离'; fi
-  wait_for '镜像'
+  click 'Review' right
+  wait_for '📦 repo 工作区'
+  [[ "$(view)" != *'git 独立工作区'* ]] || fail "git isolation in a repo workspace"
+  if [[ "$(view | grep -F '📦 repo 工作区')" != *'🟢 on'* ]]; then click '📦 repo 工作区'; fi
+  wait_for '🪞'
+  wait_for '.xml @ main' # default.xml, or boards/foo.xml at the end
+  [[ "$(view)" != *file://* ]] || fail "the URL of the manifest is shown: $(view)"
 }
 select_mirror() {
-  click '镜像 '
-  wait_for '的工作目录'
-  click '领导的目录'
-  click '上一级'
+  click '🪞'
+  wait_for '🪞 选 repo 镜像'
+  click 'Leader dir'
+  click '🔼 ..'
   click "📁 $1"
-  click '选这里' right
-  wait_for 'repo 工作区隔离'
+  click 'Use this' right
+  wait_for '📦 repo 工作区'
 }
 snapshot() {
   cat "$leader/.repo/manifest.xml"
@@ -190,12 +213,14 @@ before="$(snapshot)"
 proposal 内核 %0
 select_mirror leader
 wait_for '普通 repo 工作区'
-[[ "$(view)" != *'打开 2 个'* ]] || fail "ordinary workspace can be used as a mirror"
+[[ "$(view)" != *'🚀 Open 2'* ]] || fail "ordinary workspace can be used as a mirror"
 select_mirror empty
 wait_for '不像 repo 镜像'
-[[ "$(view)" != *'打开 2 个'* ]] || fail "empty mirror accepted"
+[[ "$(view)" != *'🚀 Open 2'* ]] || fail "empty mirror accepted"
 select_mirror mirror
 wait_for "$mirror"
+wait_for 'Clear'
+at_widths "a proposal in a repo workspace"
 node -e '
 const [file, url, dir] = process.argv.slice(1);
 const s = require(file);
@@ -211,7 +236,7 @@ check_dir() {
 wait_team() {
   for ((i=0; i<300; i++)); do
     if [[ -n "$(named "$1:开发")" && -f "$TEST_DIR/args-$(named "$1:开发")" && -z "$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')" ]]; then return 0; fi
-    [[ "$(view)" != *同步失败* ]] || fail "$(view)"
+    [[ "$(view)" != *' failed'* ]] || fail "$(view)"
     sleep 0.2
   done
   fail "$1 did not open: $(view)"
@@ -241,8 +266,9 @@ hold_sync() {
   local pid
   rm -f "$TEST_DIR/sync.pid"
   touch "$TEST_DIR/hold"
-  click '打开 2 个' right
-  wait_for '同步工作区'
+  click '🚀 Open 2' right
+  wait_for 'syncing'
+  wait_for '📥 '
   for ((i=0; i<150; i++)); do
     [[ ! -s "$TEST_DIR/sync.pid" ]] || break
     sleep 0.2
@@ -258,6 +284,10 @@ hold_sync() {
   [[ -z "$(named "$1:开发")$(named "$1:架构")" ]] || fail "members opened before sync"
 }
 hold_sync 内核
+wait_for 'Cancel'
+expect "the work tree of a sync" "$(view)" '📂 '
+[[ "$(view)" != *.sync.log* ]] || fail "a log while it syncs: $(view)"
+at_widths "a sync card"
 id="$(job_field id)"
 base="$AGENT_MSG_STATE_DIR/workspaces/leader-$(node -p 'require("crypto").createHash("sha1").update(process.argv[1]).digest("hex").slice(0,8)' "$leader")"
 tree="$base/内核"
@@ -318,38 +348,64 @@ msg team --from "$sidebar" pause "$(named 内核:开发)"
 # The previous choice is shown again. Moving a remote makes real repo sync fail.
 proposal 失败组 %0
 wait_for "$mirror"
-click '不用镜像' right
-wait_for '未选择'
+click 'Clear' right
+wait_for '镜像 none'
 # Choosing the starting directory explicitly is different from going back.
-click '镜像 '
+click '🪞'
 wait_for "$mirror"
-click '选这里' right
-wait_for '不用镜像'
-click '不用镜像' right
-wait_for '未选择'
+click 'Use this' right
+wait_for 'Clear'
+click 'Clear' right
+wait_for '镜像 none'
 mv "$remotes/extra.git" "$remotes/hidden.git"
-click '打开 2 个' right
-wait_for '同步失败'
+click '🚀 Open 2' right
+wait_for ' failed'
+wait_for 'Close'
+at_widths "a failed sync"
 mv "$remotes/hidden.git" "$remotes/extra.git"
 job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')"
 [[ "$(job_field status)" == failed && -s "$(job_field log)" ]] || fail "missing failure or log"
 reason="$(job_field error)"
 [[ -n "$reason" ]] || fail "no failure reason"
-expect "sidebar failure" "$(view)" "${reason:0:12}"
+shown="$(node -e 'console.log(process.argv[1].replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, ""))' "$reason")"
+expect "sidebar failure" "$(view)" "❌ ${shown:0:12}"
+for prefix in 'repo sync 失败' 'fatal:' 'error:'; do
+  [[ "$(view)" != *"$prefix"* ]] || fail "the reason has '$prefix': $(view)"
+done
+rows="$(view | awk '/❌ / { start = NR } /📂 / && start { print NR - start; exit }')"
+((rows <= 3)) || fail "the reason has $rows rows: $(view)"
+expect "the log of a failure" "$(view)" '.sync.log'
+
 notice '同步失败'
 [[ -z "$(named 失败组:架构)$(named 失败组:开发)" ]] || fail "failed team opened"
 close_job() {
-  click '关闭' right
+  click 'Close' right
   for ((i=0; i<100; i++)); do
     [[ -e "$job" || "$(view)" == *"$1"* ]] || return 0
     sleep 0.2
   done
   fail "job still visible: $(view)"
 }
-close_job '同步失败'
+close_job ' failed'
 
+# Without colors, buttons and switches are in brackets, and clicks on them work the same.
+t set-environment -g NO_COLOR 1
+t kill-pane -t "$sidebar" # the proposal opens it again
 proposal 取消组 %0
+wait_for '[🟢 on]'
+wait_for '[Clear]' # the mirror chosen before
+click '🪞' right
+wait_for '镜像 none'
+[[ "$(view | grep -F '🪞')" == *'[Pick]'* ]] || fail "no [Pick] for the mirror: $(view)"
+[[ "$(t capture-pane -e -p -t "$sidebar")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$sidebar" | head -n 5 | cat -v)"
+aligned "a proposal without colors"
+click '🪞' right # the Pick of the mirror; members have one, too
+wait_for '🪞 选 repo 镜像'
+click '🔙 Back'
+wait_for '镜像 none'
 hold_sync 取消组
+wait_for '[Cancel]'
+aligned "a sync card without colors"
 first_job="$job"
 first_child="$(cat "$TEST_DIR/sync.pid")"
 [[ "$(job_field path)" == "$base/取消组" ]] || fail "unexpected first workspace"
@@ -370,8 +426,8 @@ done
 worker="$(job_field pid)"
 child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
-click '取消 ' right
-wait_for '已取消'
+click 'Cancel' right
+wait_for '🚫 已取消'
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 for pid in "$worker" "$child"; do
   for ((i=0; i<50; i++)); do
@@ -383,6 +439,7 @@ done
 rm "$TEST_DIR/hold"
 [[ -z "$(named 取消组:架构)$(named 取消组:开发)" ]] || fail "canceled team opened"
 close_job '已取消'
+t set-environment -gu NO_COLOR
 
 # Old repo releases linked directly to a manifest. Only boards/foo.xml checks
 # buildroot out under board/, so falling back to default.xml is observable.
@@ -394,9 +451,9 @@ before="$(snapshot)"
 sub="$(t new-window -P -F '#{pane_id}' -t work: -c "$leader/kernel/src" 'exec /bin/bash -ic claude')"
 sleep 1
 proposal 全量 "$sub"
-if [[ "$(view)" == *不用镜像* ]]; then click '不用镜像' right; fi
-wait_for '未选择'
-click '打开 2 个' right
+if [[ "$(view)" == *Clear* ]]; then click 'Clear' right; fi
+wait_for '镜像 none'
+click '🚀 Open 2' right
 wait_team 全量
 check_projects "$base/全量" 全量 none board/buildroot
 grep -Fq 'boards/foo.xml' "$base/全量/.repo/manifest.xml" || fail "nested manifest not selected"

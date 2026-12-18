@@ -68,7 +68,7 @@ open_here() { # <window>: open with the switch, and keep the pane when its proce
   done
   fail "the sidebar shows nothing: $(why)"
 }
-NAMED="🤖 AI中心" ALONE="🤖 AI中心 · q 收起"
+NAMED="🤖 AI中心" ALONE="🤖 AI中心 · q hide"
 wait_name() { # <name> <what>: the label of the sidebar, within 10 seconds
   local i
   for ((i = 0; i < 50; i++)); do
@@ -194,6 +194,30 @@ tmux split-window -d -h -b -t "$sidebar" 'exec sleep 100000'
 wait_name "$NAMED" "a pane beside it again"
 tmux kill-pane -t one:0.0
 wait_name "$ALONE" "alone again"
+# Alone in a wide window, it is laid out in 80 columns at most, and is clicked where it draws.
+tmux resize-window -t one: -x 200 -y 40
+for ((i = 0; i < 50; i++)); do [[ "$(tmux display-message -p -t "$sidebar" '#{pane_width}')" != 200 ]] && sleep 0.2 || break; done
+sleep 1
+widest=$(tmux capture-pane -p -t "$sidebar" | MODULE="${PROGRAM_DIR}/markdown.mjs" node --input-type=module -e '
+  const { readFileSync } = await import("node:fs");
+  const { widthOf } = await import(process.env.MODULE);
+  console.log(Math.max(...readFileSync(0, "utf8").split("\n").map((row) => widthOf([["text", row.trimEnd()]]))));')
+((widest <= 80)) || fail "a row is $widest columns wide in a wide window: $(tmux capture-pane -p -t "$sidebar")"
+# Where Settings is drawn: SGR columns of the pane start at 1.
+place=$(tmux capture-pane -p -t "$sidebar" | MODULE="${PROGRAM_DIR}/markdown.mjs" node --input-type=module -e '
+  const { readFileSync } = await import("node:fs");
+  const { widthOf } = await import(process.env.MODULE);
+  const rows = readFileSync(0, "utf8").split("\n");
+  const y = rows.findIndex((row) => row.includes("Settings"));
+  if (y >= 0) console.log(`${widthOf([["text", rows[y].slice(0, rows[y].indexOf("Settings"))]]) + 1};${y + 1}`);')
+[[ -n "$place" ]] || fail "no Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
+((${place%;*} <= 80)) || fail "Settings is at column ${place%;*} in a wide window"
+tmux send-keys -t "$sidebar" -l $'\e[<0;'"${place}M"$'\e[<0;'"${place}m"
+for ((i = 0; i < 50; i++)); do [[ "$(tmux capture-pane -p -t "$sidebar")" != *'🔧 设置'* ]] && sleep 0.2 || break; done
+[[ "$(tmux capture-pane -p -t "$sidebar")" == *'🔧 设置'* ]] || fail "a click on Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
+tmux send-keys -t "$sidebar" -l $'\e[<0;3;1M\e[<0;3;1m' # Back
+tmux resize-window -t one: -x 120 -y 40
+expect_alive "a wide window" 1
 # Closing a window that has only the sidebar leaves no process behind: kill-window (prefix + &),
 # close.sh window (✕ on the status line), and q, which also puts the switch off.
 tmux new-session -d -s keep 'exec sleep 100000' # so that the server stays
