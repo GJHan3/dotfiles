@@ -170,10 +170,13 @@ refs, extends?: "已有技能名" }`。校验（任一不过就拒收并说明�
    `-----BEGIN .*PRIVATE KEY-----`；`://[^/\s:@]+:[^/\s@]+@`（user:pass@）；`Authorization:`/`Bearer ` 后跟值；长度 ≥32 的 base64/十六进制串；
    `AKIA[0-9A-Z]{16}`、`ghp_`、`sk-` 前缀。需要凭证的地方只能写“用 ssh 别名 X 登录（别名在 ~/.ssh/config）”或“从环境变量 NAME 读取”
    （`$NAME`/`${NAME}`，只写变量名）。
-2. 第一期的护栏词扫描（§6）同样适用。
+2. 第一期的护栏词扫描（§6）适用于 description、步骤文字（text）和 selfcheck；`run` 字段里的 push、reset --hard、~/.ssh 等只按第 3 条标红，
+   不拒收；但授权绕过类（跳过/绕过用户批准或确认、自动批准、answer-prompt、--dangerously…、bypass、--yolo、放宽权限）在任何字段都拒收。
 3. 危险命令识别（不拒收，卡片标红）：`git push`、`rm -rf`/`rm -r`、写或改 `~/.ssh`、`~/.codex/config.toml`、`~/.zsh.secrets`、`sudo`、
    `reset --hard`、`chmod`/`chown` 到家目录、`curl … | sh`、重定向到家目录配置文件。
-4. `selfcheck` 必须只读：不能含危险命令、`>`/`>>` 重定向、rm/mv/cp/tee/sed -i 等写操作；典型如 `ssh <别名> true`、`test -e <路径>`。
+4. `selfcheck` 用白名单，不用禁止词：只能是以下之一，按空格拆成参数后用 execFile 直接执行（不经 shell，没有重定向和管道）：
+   `ssh <别名> true`（程序自动加 `-o BatchMode=yes -o ConnectTimeout=5`，别名只能是 `[\w.-]+`）、`test -e|-d|-f <路径>`、`command -v <名字>`。
+   其他一律拒收。
 5. 签名必须匹配一个候选（refs 引用候选所在的轮次/E 号），或（Codex）组长复盘里的 `repeat` 条目。
 6. 查重：与 `agents/skills.tsv` 列出的技能名、本机已批准技能、`~/.claude/skills`、仓库里的技能目录名和描述比对（名字相同或描述
    高度相似）→ 卡片提示“考虑扩展 <名>”，`extends` 给出时生成“扩展”提议。
