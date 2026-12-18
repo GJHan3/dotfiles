@@ -494,7 +494,7 @@ team.sh 的失败（§11 之后的复核）暴露出一个真问题：`tmux/.tmu
 用户要求：领导在 repo 工作区里申请团队时，申请页的 `📦 repo 工作区` 默认 `🟢 on`。
 
 定下的做法：
-- **什么时候默认 on**：申请里有 `workspace`、没有 `workspace.problem`、领导不在团队自己的 repo 工作区里（`worktree` 为空）、也不是给已有团队加人（`there` 为空）时。领导在申请里明确写了 `isolate: false` 时尊重它。其余情况不变：读不出工作区时显示原因、不能开；已在团队工作区里显示那一行；加人时不显示开关。用户仍可以点成 off，off 时团队和领导共用目录。
+- **什么时候默认 on**：申请里有 `workspace`、没有 `workspace.problem`、领导不在团队自己的 repo 工作区里（`worktree` 为空）、也不是给已有团队加人（`there` 为空）时。`repoIsolation()` 对 `proposal.isolate === false` 不设默认值，但现在 `propose`（team.mjs）和 daemon 都不接收、不保存 `isolate`，领导没有办法传这个值，所以实际上总是默认 on；这条判断只为以后加这个字段时兼容，这次不新增 propose 字段（测试在 #805 指出）。其余情况不变：读不出工作区时显示原因、不能开；已在团队工作区里显示那一行；加人时不显示开关。用户仍可以点成 off，off 时团队和领导共用目录。
 - **只改 repo**：git 隔离的默认值（`proposal.isolate ?? proposal.shared`）不变。实现只在 `repoIsolation()` 里：用 `draft.repoDefault` 记住“已经按 repo 的默认值设过一次”，第一次画这条申请时把 `draft.isolate` 设成 true；之后完全听用户的点击。不动 `buildTeam()` 里那一行（其他团队也在改 sidebar.mjs）。
 - **镜像**：默认 on 时，上次用过、对这个 manifest 地址仍然有效的镜像照旧自动带上（已有逻辑，`repoMirrors[url]`）。没有可用镜像时开关仍是 on，镜像行下面的提示从 dim 改成 wait 色，并加图标 `ICONS.wait`（🔔），NO_COLOR 下靠图标区分：`🔔 没选镜像：会从服务器完整下载，更慢、更占空间`。不替用户选目录，不阻止 Open。
 - **为什么没有镜像也默认 on**：隔离保护的是领导的工作区。共用时成员的提交、切分支和构建输出会直接落在领导的 repo 工作区里，事后很难分开。没有镜像只是慢和占空间，提示写在 Open 上方，用户看得到，可以点 off 或选镜像，代价是可见、可撤回的。反过来，没有镜像时默认 off，用户很容易没注意就让团队在自己的工作区里改，损失不可见、不好撤回。
