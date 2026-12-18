@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
 import { checkMirror, loadJobs } from "./repo.mjs";
+import { retroCards, ruleRows } from "./retro-view.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
@@ -34,7 +35,7 @@ const ICONS = {
   lead: "⭐", arch: "📐", owner: "👑",
   history: "📜", proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
   repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥", background: "🌀",
-  prompts: "🙋", lowRisk: "🤝",
+  prompts: "🙋", lowRisk: "🤝", retro: "📝",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
 // its prompt while commands run in the background, such as tests; it takes messages.
@@ -1015,6 +1016,7 @@ function buildSettings(height, width) {
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     { parts: [[style, `  ${text}`]] },
     ...promptRows(width),
+    ...ruleRows(width),
   ];
   const last = Math.max(list.length - height, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
@@ -1248,6 +1250,7 @@ function build(height, width) {
     ];
     out.push(...frame(rows, "wait", "card", () => showTeam(id)));
   }
+  out.push(...retroCards(width)); // rules for teams that the user decides about, see retro-view.mjs
   const openSettings = () => ((configuring = true), (scrolled = 0));
   section("Agent", agents.length, [button("secondary", "Settings", { icon: ICONS.settings })]);
   out[out.length - 1].rightAct = openSettings;
@@ -1392,7 +1395,7 @@ function draw() {
 // stay the same for one round, because an update replaces them one by one.
 const codeVersion = () => {
   try {
-    return ["sidebar.mjs", "markdown.mjs"].map((name) => statSync(join(dirname(script), name)).mtimeMs).join();
+    return ["sidebar.mjs", "markdown.mjs", "retro-view.mjs"].map((name) => statSync(join(dirname(script), name)).mtimeMs).join();
   } catch {
     return "";
   }
@@ -1560,3 +1563,6 @@ process.on("SIGHUP", async () => {
   if (await paneGone()) quit();
 });
 refresh();
+
+// For retro-view.mjs, which draws the rules for teams with these.
+export { ICONS, button, cut, draw, frame, giving, noteWidth, own, withInput };
