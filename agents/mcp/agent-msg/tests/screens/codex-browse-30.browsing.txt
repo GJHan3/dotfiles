@@ -1,0 +1,25 @@
+27|23|0|0|lab|hello | work
+› TOOL
+    ▾ Ran 3 commands
+      Ran pwd
+      Ran pwd
+      Ran pwd
+
+• Offline line 1
+  Offline line 2
+  Offline line 3
+  Offline line 4
+  Offline line 5
+  Offline line 6
+  Offline line 7
+  Offline line 8
+  Offline line 9
+  Offline line 10
+    ↓ Back to bottom · esc
+──────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────
+  gpt-5.4 default · /tmp/
+  browse000.sample/work ·
+  hello
+  enter collapse · esc back

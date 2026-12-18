@@ -59,6 +59,34 @@ function showBackground(mode) {
   const prompt = mode.startsWith("codex") || mode === "working" ? "› " : "❯\u00a0";
   process.stdout.write(`\x1b]2;${title}\x07\x1b[2J\x1b[H${above}\r\n\r\n${border}\r\n${prompt}\r\n${border}\r\n${below}\x1b[2A\r\x1b[2C`);
 }
+// Synthetic "browse <view>" commands select the four read-only screens.
+// Escape in Ctrl+T goes deeper, and Enter in Browsing rewinds a turn.
+let view = "";
+let ignoreExit = false;
+const views = {
+  activity: ["New activity · ↓ Back to bottom · esc\r\n› Ask Codex to do anything\r\n↑ previous · ↓ next · enter collapse · esc back", "\x1b"],
+  rewind: ["Browsing · ↵ rewind · esc back", "\x1b"],
+  transcript: ["^space select\r\n q close · f3 find · esc browse prompts", "q"],
+  claude: ["Showing detailed transcript · ctrl+o to toggle · ?…verbose", "\x0f"],
+};
+function showView(name) {
+  view = name;
+  const title = view === "activity" ? "⠏ Working" : "Test";
+  const content = view ? "\x1b[?25l" + views[view][0] : "\x1b[?25h" + inputPrompt();
+  process.stdout.write("\x1b]2;" + title + "\x07\x1b[2J\x1b[H" + content);
+}
+function viewKey(char) {
+  if (char === views[view][1]) {
+    if (ignoreExit) {
+      ignoreExit = false;
+      return;
+    }
+    return showView("");
+  }
+  if (view === "transcript" && char === "\x1b") return showView("rewind");
+  if (view === "rewind" && char === "\r") return process.stdout.write("\r\nREWOUND BY MISTAKE");
+  process.stdout.write("\r\nUNEXPECTED KEY");
+}
 let box = "";
 let dialog = false;
 let pasting = false;
@@ -162,6 +190,7 @@ process.stdin.on("data", (data) => {
 });
 function key(char) {
   if (process.env.FAKE_DEAF) return; // like an agent whose input box is judged wrongly
+  if (view) return viewKey(char);
   if (prompt) return promptKey(char);
   if (dialog) {
     if (char !== "\r" && char !== "2") return;
@@ -175,6 +204,15 @@ function key(char) {
     process.stdout.write("\r\n  esc to interrupt"); // it works, then asks
     setTimeout(() => openPrompt(kind), 500);
   } else if (char === "\r" && !pasting) {
+    if (box === "browse sticky") {
+      ignoreExit = true;
+      box = "browse activity";
+    }
+    if (box.startsWith("browse ") && Object.hasOwn(views, box.slice(7))) {
+      showView(box.slice(7));
+      box = "";
+      return;
+    }
     if (box.startsWith("show-bg ")) {
       showBackground(box.slice(8));
       box = "";
