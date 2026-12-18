@@ -233,6 +233,13 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 - 以后的实现：在团队的 repo 工作区里 `repo forall -c 'git rev-list --count $REPO_RREV..HEAD'`，有新提交的项目各出一个 WorkItem（`project` = `$REPO_PATH`，`base` = `$REPO_RREV`）；登记通知按项目列出；集成负责人在自己的 repo 工作区里按项目逐个合并。
 - 连带提出对 repo 隔离已经生效（§5.3 第 4 条）。
 
+## 7.1 实现时的增补（架构已确认）
+
+- integration.mjs 另导出 `INTEGRATION_GOAL`（§4.3 的 goal）。
+- `offerIntegration` 另外跳过：领导已手动提交了 team=集成验证 的申请；本机没有 `集成负责人` 或 `验证员` 专家。
+- `onTeamDone`：团队自己的分支没有比 base 多出提交时返回 `skipped`，不记 `handled`（以后有新提交再处理）。
+- §4.6 暂停时的提醒把分支列表放在前面，句子是“恢复后把上面的分支交给它”。
+
 ## 8. 完成标准
 
 全部通过，且 `git diff --check` 无输出：
