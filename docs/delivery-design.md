@@ -226,3 +226,45 @@ for try in 1..3:
    split 报 no space 时先 `select-layout tiled` 再试一次，全部开完后 `arrangeTeam` 统一排版。
 5. 系统通知（`job.system`）卡住时只发状态栏提示；`STUCK_UNSEEN` 的 job 之后输入框为空时重投一次，第二次标为失败；
    发送者还在等回执时立即告诉它“在对方输入框里没提交，不要重发”。
+
+# 任务 #421：AI中心 宽度复原误判为拖动、Claude 的灰色输入建议
+
+## 第六部分：AI中心 宽度变化不算用户拖动（size.mjs，研发）
+
+现象：窗口窄到 AI中心 被挤到 12 列以下再变宽，sidebar.mjs 的 restoreWidth 把它 resize 回 36 列。若 daemon 已按新尺寸
+排好并记录，这次复原改变了 AI中心 和相邻成员的宽度，被当成用户拖动，之后该窗口不再自动重排。
+只“忽略 AI中心 的宽度”不够：它变宽时相邻成员会同时变窄。
+
+规则（改 `arrangeTeam` 第 4 步）：
+- `@agent_msg_arranged` 的布局部分照旧记录全部面板的 `left,top,宽x高`，并能从中取出 AI中心 面板的宽度（例如单独追加
+  `sidebar=<宽>` 字段，或按面板 id 找到它那一项，研发定，写进注释）。
+- 情境相同、布局不同时：
+  - AI中心 宽度与记录不同 → 不是用户拖成员边框（是 restoreWidth 或用户拖了 AI中心 的边框）：按当前 AI中心 宽度重新等分
+    成员，并重新记录；不设 `@agent_msg_user_layout`。
+  - AI中心 宽度与记录相同（或没有 AI中心）→ 用户拖过成员边框：照旧设 `@agent_msg_user_layout 1`。
+- 已知取舍：用户同时拖了 AI中心 边框和成员边框（3 秒内），会被重排一次；之后再拖成员边框仍会被保留。
+- 不改 sidebar.mjs。
+
+## 第七部分：灰色输入建议（agent-msg.sh 的屏幕判断，先核实再决定）
+
+Claude Code 在空输入框里用暗淡样式（ESC[2m）显示“输入建议”，例如 `❯ ESC[39m ESC[2mmain 已更新，可以合并了ESC[0m`
+（`❯` 后是不换行空格）。capture-pane 纯文本里它和用户输入一样。Codex 的占位符 “Ask Codex to do anything” 也是暗淡的。
+
+先核实（测试）：用真实 Claude 触发建议（或用 `capture-pane -p -e` 的真实画面构造），检查：
+- `screen_ready`：靠光标 x=2 判断，建议文字在光标后面。核实有建议时光标是否仍在 x=2，判为 ready。
+- `holds`/`box_text`：投递后 Claude 若在空框里显示建议，`holds` 应为假（框不以消息结尾），按“已提交”处理。核实不会因此
+  误判、也不会把建议当成我们的消息。
+- `in_input_box`、`screen_state`、AI中心 显示的状态（sidebar 用的状态来自 agent-msg.sh）是否受影响。
+
+决定：
+- 若全部判断正确：不改实现，只加测试和 `tests/screens/claude-suggestion.ready.txt`，结论记入下文。
+- 若有误判：`read_screen` 改用 `capture-pane -p -e`，在 `parse_screen` 里把 ESC[2m 到下一个 SGR 重置（ESC[0m 或 ESC[22m）
+  之间的文字换成空格，再去掉其余 ESC 序列；其他函数照旧用纯文本。self-check 保存的画面也用同样处理后的文本。
+  研发实现，测试补用例。
+
+测试（测试负责）：fake-agent 能在空输入框后显示暗淡建议（光标在建议之前）；有建议时 `ready` 为就绪、能投递、
+投递后不把建议当成我们的消息或用户输入；真实输入仍判为“用户在打字”。
+
+## 结论（#421）
+
+（核实后填写。）
