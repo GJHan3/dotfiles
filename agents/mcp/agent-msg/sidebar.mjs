@@ -823,7 +823,16 @@ async function syncAction(id) {
   draw();
 }
 // Why a sync failed, without what the card says already: "repo sync 失败：", "error:" and the like.
-const reason = (error) => clean(error).replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, "");
+// Why a sync failed, for its card: without the prefixes of agent-msg, repo and git, and without
+// addresses, which are long and say little here. The log and the leader have it in full.
+const reason = (error) =>
+  clean(error)
+    .replace(/^repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*/, "")
+    .replace(/Repo command failed:\s*(?:\w+Error\b)?/gi, " ")
+    .replace(/\b(?:fatal|error):/gi, " ")
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "…")
+    .replace(/\s+/g, " ")
+    .trim();
 function syncRows(width) {
   const STEPS = { init: "init", sync: "sync", start: "branch", open: "open" };
   const inside = noteWidth(width) - 4;
@@ -835,8 +844,7 @@ function syncRows(width) {
       { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
       ...(status === "syncing" ? lines(`${ICONS.sync} ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`.trimEnd(), "wait") : []),
       ...(status === "opening" ? lines(`${ICONS.work} 正在打开成员`, "wait") : []),
-      // Addresses are long and say little here; the log and the leader have them in full.
-      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error).replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "…")}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
+      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error)}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
       ...(status === "canceled" ? lines(`${ICONS.refuse} 已取消`, "bad") : []),
       { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
       ...(done ? [{ parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] }] : []),
