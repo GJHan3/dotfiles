@@ -497,7 +497,9 @@ function closedTeamRows(team, width) {
     ...wrapText(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", noteWidth(width) - 4).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
     ...(busy ? [] : [{ parts: [button("danger", forgetting ? "! Delete?" : "! Delete")], act: () => forgetTeam(team), right: [button("primary", "Resume", { icon: ICONS.resume })], rightAct: () => revive(team) }]),
   ];
-  return frame(rows, "on", "card", toggle);
+  const card = frame(rows, "on", "card", toggle);
+  if (forgetting) card[1].focus = true; // "! Delete?" waits for its second click
+  return card;
 }
 
 // --- a proposed team ---
@@ -1429,6 +1431,19 @@ function build(height, width) {
     start = Math.min(Math.max(offsets[key] ?? 0, 0), last);
     offsets[key] = start;
     scroll = (step) => (offsets[key] = Math.min(Math.max(start + step, 0), last));
+  }
+  // A card whose button waits for its second click shows whole: the page starts later where it
+  // does not fit, or at that card when it is taller than the page. It stays there afterwards.
+  const focus = cards.findIndex((card) => card.some((row) => row.focus));
+  if (focus >= start) {
+    const size = (from) => cards.slice(from, focus + 1).reduce((sum, card, index, list) => sum + card.length - (index === list.length - 1 && !Object.keys(card.at(-1)).length ? 1 : 0), 0) + (focus < cards.length - 1 ? 1 : 0);
+    let moved = start;
+    while (moved < focus && size(moved) > room) moved++;
+    if (moved !== start) {
+      start = moved;
+      if (tabs.tab === "history") first = entries[start]?.id;
+      else offsets[tabs.tab === "evolve" ? `evolve:${evolveSub}` : tabs.tab] = start;
+    }
   }
   if (tool.evolve) out.push(...tool.evolve);
   else out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });

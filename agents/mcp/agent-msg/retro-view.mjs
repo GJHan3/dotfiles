@@ -209,6 +209,11 @@ function revokeButton(item) {
   const asking = confirmed(`${item.id}:revoke`);
   return button("danger", asking ? "! Revoke?" : "! Revoke", { act: act(item, "revoke", true) });
 }
+// A card whose button waits for its second click: the sidebar scrolls so that it shows whole.
+const focused = (item, card) => {
+  if (confirmed(`${item.id}:revoke`) || confirmed(`${item.id}:accept`)) card[1].focus = true;
+  return card;
+};
 const revokeNote = (item, inner) => (confirmed(`${item.id}:revoke`) ? lines("再点一次撤掉，之后新开的成员不再看到它", inner, "bad") : []);
 
 // A proposed rule: who it is for, the text, its source and its metrics, and the choice.
@@ -228,7 +233,7 @@ function ruleProposal(rule, rules, width) {
     ...statusRows(rule, inner),
     ...proposalButtons(rule, inner),
   ];
-  return frame(rows, "wait", "card");
+  return focused(rule, frame(rows, "wait", "card"));
 }
 
 // The steps of a skill: every command in full, the dangerous ones in red and marked with "!",
@@ -260,7 +265,7 @@ function skillProposal(skill, width) {
     ...statusRows(skill, inner),
     ...proposalButtons(skill, inner),
   ];
-  return frame(rows, skill.dangers?.length ? "bad" : "wait", "card");
+  return focused(skill, frame(rows, skill.dangers?.length ? "bad" : "wait", "card"));
 }
 
 // A rule or skill that does not help, that has not met its situation for long, or a skill whose
@@ -285,7 +290,7 @@ function suggestionCard(item, width) {
   // The right button of the last row is a part with its own act, so it needs no rightAct.
   const last = rows.at(-1);
   if (!expired && last.right?.length) last.rightAct = last.right[0][2];
-  return frame(rows, style, item.status === "harmful" ? "dangerCard" : "card");
+  return focused(item, frame(rows, style, item.status === "harmful" ? "dangerCard" : "card"));
 }
 
 // One row of Active; a click opens it as a card.
@@ -315,7 +320,7 @@ function activeCard(item, width) {
   ].filter((row) => row.parts?.length || row.right?.length);
   const last = rows.at(-1);
   if (last.right?.length) last.rightAct = last.right[0][2];
-  return frame(rows, "on", "card", toggle);
+  return focused(item, frame(rows, "on", "card", toggle));
 }
 
 // A round: the team and its question, the time, and the first finding that is not "other".
