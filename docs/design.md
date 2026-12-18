@@ -472,3 +472,4 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 修法：按名字比较的 awk 一律加 `LC_ALL=C`：tests/team-fixture.bash:104、tests/integration.sh:54（同样拿中文名比较，会在 macOS 同样失败）。不放宽断言。
 - 防回归：syntax.sh 新增检查：agents/ 下的 bash 脚本里，`awk -v 变量=…` 且程序里有 `== 变量` 或 `!= 变量` 的行，必须带 `LC_ALL=C`。
 - 相关检查：syntax.sh、plans.sh、layout.sh、restore.sh、integration.sh、git diff --check。
+- 定案（测试 #1220 后）：检查不收窄。awk 用 `-v` 变量做 `==`/`!=` 比较的行一律加 `LC_ALL=C`，ASCII 值逐字节比较结果不变，而值会不会是中文从脚本上看不出来。所以另外 7 处也加：产品 agent-msg.sh:96、100、765、1192（研发）；tests/background.sh:8、browse.sh:15、repo-demo.sh:62（测试）。tests/repo.sh:125（中文标题）同类，接受。
