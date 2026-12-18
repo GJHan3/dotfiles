@@ -659,7 +659,7 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 
 用户据此决定（#1069）：团队工作区只借 `--mirror` 镜像，普通工作区直接拒绝。普通工作区可以作 `--reference` 的这条结论，用在下面的 How to mirror：用它快速建出一个正规镜像。
 
-**从普通工作区建 `--mirror` 镜像（#1066 第 2 条，#1067）：** 结论见 15.5 末尾。`--dissociate` 是 repo v1.13.0（2018，提交 09f0abb）加的。
+**从普通工作区建 `--mirror` 镜像（#1066 第 2 条，#1067）：** 能用，对象全从本地借，`--dissociate` 后不依赖原工作区；partial 或 depth 工作区借不到。详见 15.5 末尾。`--dissociate` 是 repo v1.13.0（2018，提交 09f0abb）加的。
 
 ### 15.2 Settings 页的 `📦 Repo` 小节
 
@@ -719,7 +719,7 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 - `-u`：`<ws>/.repo/manifests.git/config` 的 `remote.origin.url`。
 - `-b`：同一文件的 `branch.default.merge`，去掉 `refs/heads/`。
 - `-m`：`<ws>/.repo/manifest.xml`。新版 repo 里它是 `<include name="X"/>`，取 X；旧版是符号链接，取链接目标的文件名。
-- `-g`：`manifest.groups`。是不是带上它，以实证为准（见本节末尾）。
+- `-g`：`manifest.groups`，不是 repo 的默认值（空、`default`、`default,platform-<系统>`）时才带上，和工作区一致（实证第 5 条）。
 - 目标目录：`$HOME/mirror/<工作区目录名>`，展开成绝对路径。说明里写“目录名只是建议，可以改”。
 - 每个值都用单引号转义。读不到的值写成 `<url>` 这样的占位符，notes 里写“这一项读不到，请自己填”。
 
@@ -728,7 +728,19 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 - `.repo` 下有 `*.lock`（只查 `.repo/repo`、`.repo/manifests.git` 和项目 git 目录的顶层）：“这个工作区可能正在 sync，等它结束再建镜像”。
 - manifest 地址和领导工作区的不同：“manifest 地址和领导的不同，建出的镜像只有同名项目能借”。
 
-**命令实证结论**（#1067）：待测试成员的结果，收到后写在这里，并据此定下 `-g` 和命令形式。
+**命令实证结论**（#1067、#1076，测试成员，离线，repo c306084，Git 2.34.1；3 个项目，各两版 1 MiB 随机文件，`-m boards/foo.xml`）：
+1. 已同步的普通工作区作 `--reference`，加 `--dissociate`：`repo init --mirror` 和 `repo sync -j8` 都成功。镜像里 manifest 和各项目都没有 alternates，`git fsck --full` 全是 0。
+2. 用 GIT_TRACE_PACKFILE 计数，3 个项目从服务器收到的 pack 从 6,295,752 B 降到 0 B，全部从本地借到。
+3. 移走原工作区后，新镜像 fsck 全是 0。用新镜像建团队工作区（init、sync、start）也正常：alternates 指向 `新镜像/<项目>.git/objects`，fsck 全是 0。
+4. 不带 `--dissociate` 时，镜像的 alternates 指向原工作区的 `.repo/project-objects` 和 `.repo/manifests.git`，仍然依赖原工作区。所以命令必须带它；repo 早于 v1.13.0 时没有这个参数，说明里写先升级 repo。
+5. `-g`：原工作区 `-g chip` 只有 kernel 一个项目。镜像带同样的 `-g` 时只取这一个项目，没有项目 pack；不带 `-g` 时取全部 3 个项目，多下载 4,197,169 B。决定：工作区有非默认 groups 时，命令照样带 `-g`，和工作区一致、下载最少；说明里加一句“去掉 -g 可以建全量镜像，但要从服务器多下载”。
+6. partial clone 的工作区：命令能成功，也没有 alternates，但项目 pack 等于全量，借不到对象。`--depth=1` 的工作区：manifest 有历史时 `repo init` 失败（Failed to traverse parents）。决定：工作区是 partial 或 depth 时，卡片里的命令不带 `--reference` 和 `--dissociate`，说明改成“这个工作区是 partial/浅克隆，借不到对象，镜像要从服务器完整下载”。
+
+所以卡片的命令有两种：
+- 普通工作区：`mkdir -p '<目标>' && cd '<目标>'`，`repo init --mirror -u '<url>' -b '<branch>' -m '<file>' [-g '<groups>'] --reference='<ws>' --dissociate`，`repo sync -j8`。
+- partial 或 depth 工作区：同上，但去掉 `--reference` 和 `--dissociate`。
+
+实证脚本在测试成员的临时目录里，没有提交。
 
 ### 15.6 Buildroot 缓存
 
@@ -898,7 +910,7 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
   - `--mirror` 能选，列表里有 🪞；
   - 空镜像被拒；
   - 普通工作区（含 `--worktree`、partial、depth）被拒，并出现 How to mirror；
-  - 命令里的值读得对，`-g` 按实证；
+  - 命令里的值读得对；有非默认 groups 时带 `-g`，默认时不带；partial 或 depth 工作区的命令不带 `--reference` 和 `--dissociate`；
   - 三种状态提示；
   - 镜像列表页的 Change、Clear、Clear bad；
   - 旧键迁移，Clear 能压住旧键。
