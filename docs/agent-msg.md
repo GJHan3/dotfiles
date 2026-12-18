@@ -126,6 +126,18 @@
 - **加**：在仓库的 `agents/experts/` 或本机的 `~/.config/agent-msg/experts/` 新建一个文件夹，格式见 [agents/experts/README.md](../agents/experts/README.md)。仓库里自带一个示例 `代码审查`。两处同名时以本机为准；仓库是公开的，私密的专家放本机。
 - 专家的技能和 MCP 只在它自己的会话里加载，不影响你平时用的 Claude；它仍然有 agent-msg。改了专家的文件，下次打开它时生效，恢复团队时也会用上。
 
+### 成员的确认框
+
+成员有时会停在确认框上，例如 Codex 的 `Hooks need review`、`Trust this folder?`，Claude 的 `Accessing workspace … Yes, I trust this folder`。这时它什么也做不了，领导也看不到。
+
+- **通知**：后台程序每 3 秒看一次各团队成员的画面，同一个确认框停留 5 秒以上，就给这个成员的领导发一条通知，写明团队、成员、框里的主要内容、选项和确认框编号。同一个框只通知一次；框消失后再出现会再通知。AI中心的 `待处理` 里照样会列出这个成员，点它去那个面板回答。
+- **谁来回答**：在设置页的 `成员确认框` 选，或在没有 agent 的面板里运行 `agent-msg prompt-answers notify|low|all`（agent 不能改）：
+  - `只通知`（notify，默认）：只通知领导，由你去回答；
+  - `低风险`（low）：领导可以用 `answer_prompt` 代答两种情况：信任团队自己的 git 工作区（框里写明会信任整个仓库根的不算），和信任内容与你已经信任过的完全相同的钩子；
+  - `全部`（all）：领导可以代答所有确认框。
+- **代答**：agent-msg 先核对确认框没变，用方向键移到领导选的选项，确认光标到位后才按 Enter，不按数字键，以免误触。每次代答都会在状态栏提示你，记在状态目录的 `prompt-answers.jsonl`，设置页列出最近 3 条；没成功会告诉你去哪个面板处理。
+- **钩子不再重复确认**：Codex 按钩子文件所在的路径记录信任，专家用自己的目录，所以同样的钩子每个 Codex 专家第一次启动都会再问一次。现在 agent-msg 准备专家目录时，会把你在 `~/.codex` 里已经信任过、内容也没变的钩子，在 `~/.codex/config.toml` 末尾为专家目录补上同样的信任记录，和你在那里点 `Trust all` 时 Codex 写的一样；新的或改过的钩子照常要你确认。目录信任不会替你登记：团队的 git 工作区会继承主仓库的信任，主仓库没信任过时由你决定。
+
 ### 计划和进度
 
 组长接到任务后，用 `update_team_plan` 写下计划：团队当前在做什么，以及每一步的负责人和状态。之后每当一步开始、完成或受阻，组长就更新一次。组员向组长汇报，不自己写，免得几个人同时改乱。
@@ -219,6 +231,8 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 | `agent-msg sidebar` | 打开或收起 AI中心，所有窗口一起 |
 | `agent-msg sidebar-follow <窗口>` | 内部命令，tmux 切换窗口时调用：开关打开时给正在看的窗口打开 AI中心 |
 | `agent-msg reset` | 把消息计数清零，和设置页的 `清零` 一样，只能由你运行 |
+| `agent-msg prompt-answers [notify\|low\|all]` | 查看或设置领导能否代答成员的确认框，只能由你运行，见[成员的确认框](#成员的确认框) |
+| `agent-msg answer-prompt <成员> <编号> <选项>` | 领导代答成员的确认框（agent 用 `answer_prompt` 工具调用），受上面的设置限制 |
 
 ## 后台程序和数据
 

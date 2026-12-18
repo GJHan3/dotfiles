@@ -118,6 +118,23 @@ const tools = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
+  {
+    name: "answer_prompt",
+    description:
+      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI中心 when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        member: { type: "string", description: "Name or pane ID of the member, as in the notice." },
+        prompt: { type: "string", description: "The number of the box from the notice, such as 3fa94c1b. It changes when the box changes." },
+        choice: { type: "integer", minimum: 1, description: "The number of the option, as listed in the notice." },
+        from,
+      },
+      required: ["member", "prompt", "choice"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
 ];
 
 function run(args, input, env = {}) {
@@ -140,6 +157,10 @@ async function call(name, args = {}) {
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
+  if (name === "answer_prompt") {
+    if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");
+    return run(["answer-prompt", ...self, args.member, args.prompt, String(args.choice)]);
+  }
   if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members, lead: args.lead === true }));
   const command = { question: "ask", reply: "reply", notice: "tell" }[args.type];
   if (!command) return invalid("type must be question, reply, or notice");

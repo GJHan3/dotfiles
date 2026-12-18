@@ -14,6 +14,7 @@ import { cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, request, requ
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
 import { createStore } from "./store.mjs";
+import { watchPrompts } from "./prompts.mjs";
 
 const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
@@ -160,6 +161,7 @@ async function runDaemon() {
   const remote = createRemote(store);
   const { tick, remind, busy } = createDelivery(store, remote);
   const submit = createSubmit(store, tick);
+  watchPrompts(store, submit); // confirmation boxes that members wait at
   let socketInode;
 
   const stop = () => {

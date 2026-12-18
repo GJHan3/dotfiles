@@ -670,6 +670,24 @@ async function clearCounts() {
   [counted, limited] = [0, ""];
 }
 
+// Whether leaders may answer the confirmation boxes of their members, see prompts.mjs, and the
+// last answers they gave.
+const PROMPT_LEVELS = { notify: [" 只通知 ", "成员停在确认框上时通知领导，由你去回答"], low: [" 低风险 ", "领导可代答低风险的：信任团队自己的工作区、内容已信任过的钩子"], all: [" 全部 ", "领导可代答所有确认框，每次都会通知你"] };
+function promptRows(width) {
+  const saved = settings().prompts;
+  const level = saved in PROMPT_LEVELS ? saved : "notify";
+  const answers = read("prompt-answers.jsonl").split("\n").filter(Boolean).slice(-3).map((line) => parse(line, {})).reverse();
+  return [
+    {},
+    { parts: [["bold", "  成员确认框"]] },
+    { parts: [["text", "  "], ...Object.entries(PROMPT_LEVELS).flatMap(([key, [name]], i) => [...(i ? [["text", " "]] : []), [key !== level ? "offButton" : key === "all" ? "warnButton" : "onButton", name, () => saveSettings({ prompts: key })]])] },
+    ...wrap(PROMPT_LEVELS[level][1], width - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
+    ...answers.flatMap(({ time = "", by, team, member, choice, option = "", result }) =>
+      wrap(`${time.slice(11, 16)} ${by} 代答 ${team}:${member} → ${choice}. ${option}${result === "ok" ? "" : "（失败）"}`, width - 4).map((line, i) => ({ parts: [[result === "ok" ? "dim" : "bad", `  ${i ? "  " : ""}${line}`]] })),
+    ),
+  ];
+}
+
 function buildSettings(height, width) {
   const { minutes, teamMessages, messages } = limits();
   const most = (count) => (count ? `${count} 条 ` : "不限制 ");
@@ -695,6 +713,7 @@ function buildSettings(height, width) {
     { parts: [["bold", "  组队默认权限"]] },
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     { parts: [[style, `  ${text}`]] },
+    ...promptRows(width),
   ];
   const last = Math.max(list.length - height, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
