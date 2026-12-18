@@ -272,3 +272,62 @@ export function memberType({ asked, expertType, member, installed }) → type
 - 测试：删除可恢复团队后相关问题消失；直接关窗口、杀面板后（下一轮检查，测试可把 `AGENT_MSG_CHECK` 设小）问题和待发消息消失；换编号回复后旧问题标 superseded、不再显示、不再提醒，之后仍可回复它的编号；面板还在的问题不受影响（含 sender 是用户 shell 的）；agent 面板运行 `clear-waiting` 被拒；侧边栏按钮点两次后列表清空，点一次不清。
 - `syntax.sh`、`test.sh`、`team.sh`、`restore.sh`、`repo.sh`通过，`git diff --check` 无输出。
 - 与设计不同、已接受：面板还在但没有 agent 时，只删 created 超过 5 分钟（STARTING_MS）的，免得刚组队、成员还在启动时排队的任务被删；dropGone 签名为 dropGone(state, tmux, agentPanes, allPanes, now)，放在 waiting.mjs。
+
+# 设计：bootstrap 可选软件、半路退出、缺 zsh 提示（任务 #771）
+
+## 目标
+1. Tailscale 默认不装：默认安装和 `--update` 都不装、不加 apt 源、不启用 tailscaled；已装的机器不卸载不动。`--only tailscale` 只装它（依赖照常展开）；新增 `--with NAMES` 在默认集合之外加装；`--skip tailscale` 照常可用。
+2. 主流程任何一步失败都不能让 bootstrap 在 `set -e` 下直接退出：记失败、继续，最后有完整汇总、非零状态。
+3. 没有 zsh 时明确提示默认 shell 没改和怎么装；`--link` 下也提示。
+
+## 不做的事
+- 不卸载已装的 tailscale，不改它的服务状态。
+- 不改 tools.tsv 的八列格式。
+- 不在本机做真实安装，不动用户系统。
+
+## 1. 可选软件
+- 新清单 `bootstrap/optional.tsv`：注释行 `# tool|reason`，每行一个默认不装的软件名和一句原因（tailscale|Private network; install on machines that need it）。常量 `OPTIONAL_MANIFEST="${BOOTSTRAP_DIR}/optional.tsv"` 定义在 bootstrap.sh。
+- `bootstrap/lib/manifest.sh`：
+  - `tool_optional NAME`：NAME 在 optional.tsv 里返回 0。
+  - `validate_manifests` 增加：optional.tsv 每行 2 列、不重复、名字在 tools.tsv 里。
+  - `validate_tool_filters` 同样检查 `WITH_TOOLS`。
+  - `expand_tool_dependencies`：ONLY 非空时，先把 WITH 并入 ONLY 再展开（`--only a --with b` = 只管 a、b）；ONLY 为空时，对 WITH 里的软件展开依赖，依赖若本身是可选的就加进 WITH（默认的依赖本来就选中）。SKIP 始终优先。
+  - `tool_selected NAME`（唯一判断入口，平台代码不改）：在 SKIP → 否；ONLY 非空 → 是否在 ONLY；否则可选且不在 WITH → 否；其余 → 是。
+  - `list_manifest_tools`：加一列 DEFAULT，可选的显示 `no`，其余 `yes`（放在 PLATFORM 后）。
+  - `print_install_plan`：计划末尾对未选中的可选软件打印一行 `Not installed by default: tailscale (add with --with tailscale)`（只列当前平台适用且未被选中的）。
+- `bootstrap/lib/core.sh`：
+  - 全局 `WITH_TOOLS=""`（bootstrap.sh 里与 ONLY/SKIP 一起声明）。
+  - `parse_args` 支持 `--with NAMES` 和 `--with=NAMES`，不隐含 `--update`；`--link` 不能和 `--with` 同用（报错文字加上 --with）。
+  - usage 加一行：`--with NAMES     Also install optional tools that are skipped by default (see --list).`
+- 不在参数解析或平台代码里出现 tailscale 字样（network.sh、ubuntu.sh、macos.sh 里已有的 `tool_selected tailscale` 保持不变，它们自动跟着 tool_selected 走）。
+- `bootstrap/workflow.sh` 收尾提示：已装（`need_cmd tailscale || -d /Applications/Tailscale.app`）照旧；没装时不再调用 print_missing_command_warning，改为 `print_status_header INFO "Tailscale is optional"` + 一句“Not installed by default.” + `print_command_hint "Install:" "./bootstrap.sh --only tailscale"`。
+
+## 2. 不再半路退出
+- `configure_git_identity`：先判断 git 能用（`command_runs git --version`，并与 `git_identity` 一样处理 macOS 只有占位 git 的情况：macOS 上 `xcode-select -p` 失败视为不可用）；不可用且用户填了名字或邮箱时，`record_install_failure "Git identity" "git is not available"` 并 `print_warning`，用 print_command_hint 给出 `git config --global user.name "<name>"`（填了什么就提示什么），返回 0。git 可用但 `git config` 本身失败时同样记失败、不退出。
+- 审查 `main` 里所有不在 `run_optional_step` 里、在 `set -e` 下可能失败的调用（如 refresh_command_paths、ensure_npm_user_prefix、install_packages_*、install_manifest_npm_tools、install_lark_skills、link_dotfiles、set_default_shell_to_zsh、print_post_install_notes、warn_duplicate_installs、warn_outdated_tmux_server、print_phase_timings 以及它们内部直接执行的命令）。规则：要么保证不会失败（只读探测加 `|| true` 或 `|| return 0`），要么失败时 `record_install_failure` 后继续；不要用 `set +e` 整段关闭。逐项列在提交说明/回复里（函数名 + 怎么处理）。
+- 前置检查（parse_args、validate_*、detect_os、--list、--dry-run）失败时立即退出是对的，不改。
+
+## 3. 缺 zsh
+- `workflow.sh` 新函数 `warn_missing_zsh`：打印 `print_warning "Default shell unchanged" "zsh is not installed, so the default shell was not changed."`，再按平台给命令：macOS `brew install zsh`，Ubuntu `sudo apt-get install zsh`，以及 `./bootstrap.sh --only zsh`。
+- `set_default_shell_to_zsh`：先判断 zsh 是否存在，不存在时调用 warn_missing_zsh 后返回 0（不论是否交互）；其余逻辑不变。
+- `--link` 模式：`main` 里 link_dotfiles 后，若没有 zsh，打印一行 `[INFO]`：链接已建，但没有 zsh，这些配置在装好 zsh 前不起作用，并给出安装命令（复用 warn_missing_zsh 的命令部分，可加参数区分 WARN/INFO）。
+- 核实：links.sh 只链接 .zshrc/.zprofile 等 zsh 文件，不碰 bash 的 .profile/.bashrc/.bash_profile，所以没有 zsh 时 bash 登录不受影响；研发确认后写进回复。
+
+## 4. 文档
+- README.md：选项说明加 `--with`；软件列表、Tailscale 段落改为“默认不装，`./bootstrap.sh --only tailscale` 或 `--with tailscale` 加装”；第 69 行 `--skip tailscale,sshfs` 例子按新默认调整。
+- CLAUDE.md 不改（结构没变；如研发认为 optional.tsv 应写进“项目结构”，可在 bootstrap 列表里加一行，由研发改）。
+
+## 分工（文件不重叠）
+- 研发：bootstrap.sh、bootstrap/optional.tsv（新）、bootstrap/lib/manifest.sh、bootstrap/lib/core.sh、bootstrap/workflow.sh、需要的 bootstrap/platforms/*.sh 和 bootstrap/custom/*.sh（只为第 2 项的退出问题）、README.md、CLAUDE.md。
+- 测试：bootstrap/tests/smoke.sh；并负责跑所有检查。
+
+## 完成标准
+smoke.sh 新用例全部通过：
+- `BOOTSTRAP_OS_OVERRIDE=ubuntu|macos ./bootstrap.sh --dry-run` 计划里没有 tailscale，末尾有 “Not installed by default” 那行；
+- `--dry-run --only tailscale` 和 `--dry-run --with tailscale` 计划里有 tailscale 和 curl（两个平台）；`--with tailscale` 时其他默认软件也在；
+- `--dry-run --skip tailscale` 退出 0；`--with nosuch` 报未知名字；`--link --with tailscale` 报错；
+- `--list` 中 tailscale 的 DEFAULT 列是 no，git 是 yes；
+- source 后把 git 定义成 `return 127` 的函数、设 GIT_NAME_ANSWER，`configure_git_identity` 返回 0、INSTALL_FAILURE_COUNT 加 1；
+- 让 zsh 不可用（PATH 只含不带 zsh 的临时目录，或 command 包装）时 `set_default_shell_to_zsh` 输出含 WARN 和安装命令、返回 0；
+- 收尾提示：没有 tailscale 时输出 `[INFO]` 而不是 WARN。
+另跑：syntax.sh、`./bootstrap.sh --list`、`--dry-run --only tailscale`（本机和 BOOTSTRAP_OS_OVERRIDE=ubuntu/macos）、git diff --check。全部由测试成员跑，注明提交。
