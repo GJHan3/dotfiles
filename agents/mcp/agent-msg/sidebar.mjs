@@ -32,7 +32,7 @@ const ICONS = {
   reset: "🔄", resume: "🔁", refuse: "🚫", open: "🚀",
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
-  proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
+  history: "📜", proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
   repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥", background: "🌀",
   prompts: "🙋", lowRisk: "🤝",
 };
@@ -57,7 +57,8 @@ const typeLabel = (type) => (type in typeNames ? `${ICONS[type]} ${typeNames[typ
 
 // When a row does not fit, its parts with a "step" give way in the order of that step: 1 the
 // time, 3 the words of titles, 4 current and here, 5 the machine, 7 the words of secondary
-// buttons and of the levels that are not chosen, 8 what a card can do without. A part with
+// buttons, of the levels and of the tabs that are not chosen, 8 what a card can do without and
+// the words of the chosen tab, 9 numbers above 9 in tabs, as "9+". A part with
 // "short" is shown so instead, without it it goes. Names are cut last: a part marked with
 // "name" is cut where it is, so that what comes after it stays; others lose their end.
 const giving = (part, step, short) => Object.assign(part, { step, short });
@@ -65,8 +66,10 @@ const named = (part) => Object.assign(part, { name: true });
 function compact(row, width) {
   let { parts = [], right = [] } = row;
   const over = () => widthOf(parts) + widthOf(right) - width;
-  for (let step = 1; step <= 8 && over() > 0; step++) {
-    const give = (list) => list.flatMap((part) => (part.step !== step ? [part] : part.short === undefined ? [] : [[part[0], part.short, ...part.slice(2)]]));
+  for (let step = 1; step <= 9 && over() > 0; step++) {
+    // "then" is the step and the short form after this one.
+    const shorter = (part) => Object.assign([part[0], part.short, ...part.slice(2)], part.then ? { step: part.then[0], short: part.then[1] } : {});
+    const give = (list) => list.flatMap((part) => (part.step !== step ? [part] : part.short === undefined ? [] : [shorter(part)]));
     [parts, right] = [give(parts), give(right)];
   }
   const at = parts.findIndex((part) => part.name);
@@ -85,9 +88,10 @@ const BUTTON_STYLES = Object.fromEntries(Object.values(BUTTONS).map((style) => [
 const button = (kind, label, { icon = "", act } = {}) => {
   const shown = (text) => (plain ? `[${text}]` : ` ${text} `);
   const part = [BUTTONS[kind], shown(`${icon && `${icon} `}${label}`), ...(act ? [act] : [])];
-  // Narrow, a secondary button keeps its icon, and a primary one its first word.
+  // Narrow, a secondary button keeps its icon, and a primary one its first word, or its icon
+  // when it has one word. A dangerous one stays whole, so that its "?" is never lost.
   if (icon && kind === "secondary") giving(part, 7, shown(icon));
-  else if (icon && kind === "primary" && label.includes(" ")) giving(part, 7, shown(`${icon} ${label.split(" ")[0]}`));
+  else if (icon && kind === "primary") giving(part, 7, shown(label.includes(" ") ? `${icon} ${label.split(" ")[0]}` : icon));
   return part;
 };
 // The width of the pane, as the builders below get it, from which on it counts as wide.
@@ -197,7 +201,6 @@ let remote = {}; // what the daemon knows about the allowed ones
 let deciding; // id of the proposal for a team that is shown instead
 let choosing = false; // show the list of machines instead
 let first; // the message at the top of the list after scrolling; undefined follows the newest
-let messagesOpen = false; // whether the recent messages are shown; a click on their title toggles it
 let opened; // the message that is shown in full
 let scrolled = 0; // lines of that message, or of the machines, above the pane
 let copied = ""; // what the copy button says after a click
@@ -453,7 +456,7 @@ async function pauseTeam(pane) {
 function pauseRows(team, inside, width) {
   const busy = paused.startsWith("正在");
   const active = inside.filter(({ state }) => state !== "ready").length;
-  const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在“可恢复的团队”里恢复`;
+  const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在 ${ICONS.resume} 恢复 页里打开`;
   const rows = [
     { parts: [["text", `${ICONS.team} `], ["bold", `暂停「${clean(team)}」？`]] },
     ...wrapText(text, noteWidth(width) - 4).map((part) => ({ parts: [[paused && !busy ? "bad" : active && !busy ? "wait" : "dim", part]] })),
@@ -1095,6 +1098,53 @@ function clearWaitingButton(count) {
   return { right: [["text", " "], button("danger", clearing ? "! Clear?" : "! Clear")], rightAct: act };
 }
 
+// The tabs, and what the user saw: { tab, seen } in sidebar.json, shared by all sidebars.
+// "seen" is the newest message id that the user had in front of them.
+const TABS = { history: [ICONS.history, "消息"], waiting: [ICONS.question, "等待"], resume: [ICONS.resume, "恢复"] };
+const tabsFile = join(stateDir, "sidebar.json");
+let tabs; // read once; then only this sidebar changes its tab
+let saved = "";
+const offsets = {}; // tab -> its first card, for the tabs other than the messages
+// The tab and the seen id, written only when they change. Another sidebar may have seen more.
+function remember(newest) {
+  const before = parse(read("sidebar.json"), {});
+  tabs ??= { tab: before.tab in TABS ? before.tab : "history", seen: Number(before.seen ?? newest) || 0 };
+  tabs.seen = Math.max(tabs.seen, Number(before.seen) || 0, tabs.tab === "history" ? newest : 0);
+  const text = JSON.stringify(tabs);
+  if (text === saved || text === JSON.stringify({ tab: before.tab, seen: before.seen })) return void (saved = text);
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(`${tabsFile}.tmp`, text);
+    renameSync(`${tabsFile}.tmp`, tabsFile);
+    saved = text;
+  } catch {} // the next draw tries again
+}
+function chooseTab(tab) {
+  if (!tabs || tabs.tab === tab) return;
+  tabs.tab = tab;
+  first = undefined;
+}
+// The bar of tabs, from the second column, with a column between them that cannot be clicked.
+// counts: tab -> [count, failed, messages]; the messages show the unread ones and how many of
+// the newest 20 failed, and no number when all are read.
+function tabBar(counts) {
+  const number = (count, most) => (count > most ? `${most}+` : String(count));
+  const parts = Object.entries(TABS).flatMap(([tab, [icon, name]], index) => {
+    const [count, failed = 0, messages] = counts[tab];
+    // Read messages leave no number; with none at all, and on the other tabs, 0 is shown.
+    const counted = (most) => (count || messages === undefined || !messages ? number(count, most) : "");
+    const failures = (most) => (failed ? `${ICONS.failed}${number(failed, most)}` : "");
+    const long = [counted(99), failures(99)].filter(Boolean).map((text) => ` ${text}`).join("");
+    const chosen = tab === tabs.tab;
+    const style = chosen ? "onButton" : count || failed || messages ? "offButton" : "dim";
+    const text = (body) => (chosen ? (plain ? `[${body}]` : `▌${body} `) : ` ${body} `);
+    const part = giving([style, text(`${icon} ${name}${long}`), () => chooseTab(tab)], chosen ? 8 : 7, text(`${icon}${counted(99)}${failures(99)}`));
+    part.then = [9, text(`${icon}${counted(9)}${failures(9)}`)];
+    return [["text", " "], part];
+  });
+  return { base: "bar", parts };
+}
+
 function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
@@ -1204,13 +1254,6 @@ function build(height, width) {
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
   tree(agents, " ");
 
-  const closed = closedTeams();
-  if (closed.length) {
-    section("可恢复的团队", closed.length);
-    const shown = closed.slice(0, 5);
-    for (const team of shown) out.push(...closedTeamRows(team, width));
-  }
-
   const allowed = machines.filter(({ on }) => on);
   section("其他机器", allowed.length, [button("secondary", "Machine", { icon: ICONS.add })], () => {
     choosing = true;
@@ -1227,53 +1270,90 @@ function build(height, width) {
     else tree(there, "   ", doorsTo(host));
   }
 
-  section("等待回复", questions.length, questions.length ? [] : [["dim", "none"]]);
-  Object.assign(out.at(-1), clearWaitingButton(questions.length));
-  for (const question of questions) out.push(...card(question, question.delivered, question.reminded));
-
-  if (jobs.length) {
-    section("排队中", jobs.length);
-    for (const job of jobs) out.push(...card(job, job.created));
-  }
-
-  // Leave room for at least one message below the parts that stay in place.
-  // Folded, keep the title and the hint about the limit, so that no failure is hidden.
-  const warning = limited ? wrapText(`${ICONS.blocked} ${limited} 已到消息上限`, width - 2, 3) : [];
-  const reserve = messagesOpen ? (history.size ? 5 : 0) : 2 + (limited ? warning.length + 1 : 0);
-  if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
+  // The tabs below everything else, down to the bottom: one of the messages, the questions that
+  // wait for a reply with the queued messages, and the teams to resume. At least 6 rows stay for
+  // them; the tree above is cut where needed.
   const entries = [...history.values()].reverse();
-  const page = Math.max(Math.floor((height - out.length - 1) / 4), 1);
-  const last = Math.max(entries.length - page, 0);
-  const start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
+  const newest = Math.max(0, ...entries.map(({ id }) => Number(id) || 0));
+  remember(newest);
+  const closed = closedTeams();
   const failed = entries.slice(0, 20).filter(({ status }) => status === "failed" || status === "expired").length;
-  const right = [...(failed ? [["bad", `${ICONS.failed} ${failed} `]] : []), ["dim", messagesOpen ? " ▾" : " ▸"]];
-  section("最近消息", history.size, right, () => ((messagesOpen = !messagesOpen), (first = undefined)));
-  if (messagesOpen && start) out[out.length - 1].parts.push(["wait", `^ ${start} new `, () => (first = undefined)]);
+  const unread = entries.filter(({ id }) => Number(id) > tabs.seen).length;
+  const warning = limited ? wrapText(`${ICONS.blocked} ${limited} 已到消息上限`, width - 2, 3) : [];
+  const reserve = 7 + (limited ? warning.length + 1 : 0);
+  if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
+  out.push({}, tabBar({ history: [unread, failed, entries.length], waiting: [questions.length + jobs.length], resume: [closed.length] }));
   if (limited) out.push(...[...warning, "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
-  if (!messagesOpen) return out.slice(0, height);
-  scroll = (step) => {
-    const next = Math.min(Math.max(start + step, 0), last);
-    first = next ? entries[next].id : undefined;
-  };
-  if (!history.size) out.push({ parts: [["dim", "  还没有消息"]] });
-  for (const entry of entries.slice(start)) {
-    if (out.length >= height) break;
-    const [, mark] = statusOf(entry);
-    const failed = entry.status === "failed" || entry.status === "expired";
-    const bar = [failed ? "bad" : entry.type in typeNames ? entry.type : "text", "▎"];
-    const time = new Date(entry.time).toLocaleString("sv-SE");
-    const today = time.slice(0, 10) === new Date().toLocaleString("sv-SE").slice(0, 10);
-    const act = () => {
-      opened = entry.id;
-      scrolled = 0;
-    };
-    out.push(
-      { base: "card", act, parts: [bar, ["text", `${mark} #${entry.id} `], [bar[0], typeLabel(entry.type)]], right: [giving(["dim", ` ${today ? time.slice(11, 16) : time.slice(5, 16)} `], 1)] },
-      { base: "card", act, parts: [bar, ...route(entry)], right: [["dim", " "]] },
-      { base: "card", act, parts: [bar, [failed ? "bad" : "dim", failed ? clean(entry.detail) : preview(entry.body)]], right: [["dim", " "]] },
-      {},
-    );
+
+  // Each page is a list of cards, of one row or more; the wheel moves it by one card.
+  let cards, title, count, tool = {}, empty;
+  if (tabs.tab === "history") {
+    [title, count, empty] = ["最近消息", entries.length, "还没有消息"];
+    cards = entries.map((entry) => {
+      const [, mark] = statusOf(entry);
+      const failed = entry.status === "failed" || entry.status === "expired";
+      const bar = [failed ? "bad" : entry.type in typeNames ? entry.type : "text", "▎"];
+      const time = new Date(entry.time).toLocaleString("sv-SE");
+      const today = time.slice(0, 10) === new Date().toLocaleString("sv-SE").slice(0, 10);
+      const act = () => {
+        opened = entry.id;
+        scrolled = 0;
+      };
+      return [
+        { base: "card", act, parts: [bar, ["text", `${mark} #${entry.id} `], [bar[0], typeLabel(entry.type)]], right: [giving(["dim", ` ${today ? time.slice(11, 16) : time.slice(5, 16)} `], 1)] },
+        { base: "card", act, parts: [bar, ...route(entry)], right: [["dim", " "]] },
+        { base: "card", act, parts: [bar, [failed ? "bad" : "dim", failed ? clean(entry.detail) : preview(entry.body)]], right: [["dim", " "]] },
+        {},
+      ];
+    });
+  } else if (tabs.tab === "waiting") {
+    [title, count, empty] = ["等待回复", questions.length + jobs.length, "没有在等回复的消息"];
+    const both = jobs.length && questions.length;
+    const label = (text) => [{ parts: [["dim", `  ${text}`]] }];
+    cards = [
+      ...(both ? [label(`${ICONS.queued} 排队中`)] : []),
+      ...jobs.map((job) => card(job, job.created)),
+      ...(both ? [[{}, ...label(`${ICONS.question} 等待回复`)]] : []),
+      ...questions.map((question) => card(question, question.delivered, question.reminded)),
+    ];
+    tool = clearWaitingButton(questions.length);
+  } else {
+    [title, count, empty] = ["可恢复的团队", closed.length, "没有可恢复的团队"];
+    cards = closed.map((team) => closedTeamRows(team, width));
   }
+  const room = Math.max(height - out.length - 1, 1);
+  // The first card of the last page: from there on, all cards fit.
+  let last = cards.length;
+  for (let used = 0; last > 0 && used + cards[last - 1].length <= room; ) used += cards[--last].length;
+  last = Math.min(last, Math.max(cards.length - 1, 0));
+  let start;
+  if (tabs.tab === "history") {
+    start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
+    scroll = (step) => {
+      const next = Math.min(Math.max(start + step, 0), last);
+      first = next ? entries[next].id : undefined;
+    };
+    if (start) tool = { right: [["wait", `^ ${start} new `]], rightAct: () => (first = undefined) };
+  } else {
+    start = Math.min(Math.max(offsets[tabs.tab] ?? 0, 0), last);
+    offsets[tabs.tab] = start;
+    scroll = (step) => (offsets[tabs.tab] = Math.min(Math.max(start + step, 0), last));
+  }
+  out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
+  if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
+  // A card that does not fit whole waits for the next page; below, how many there are. The
+  // empty row at the end of a card is left out where it does not fit.
+  let index = start;
+  for (; index < cards.length; index++) {
+    const more = index < cards.length - 1 ? 1 : 0;
+    const spaced = !Object.keys(cards[index].at(-1)).length;
+    const body = spaced ? cards[index].slice(0, -1) : cards[index];
+    if (body.length + more > height - out.length) break;
+    out.push(...body);
+    if (spaced && height - out.length > more) out.push({});
+  }
+  if (index === start && index < cards.length) out.push(...cards[index++].slice(0, Math.max(height - out.length - 1, 0)));
+  if (index < cards.length) out.push({ parts: [["dim", `  v 还有 ${cards.length - index} 条`]] });
   return out.slice(0, height);
 }
 
@@ -1413,6 +1493,12 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (data) => {
   if (data === "q" || data === "\x03") return run(script, ["sidebar"]); // closes this pane
+  // On the main page, 1 2 3 choose a tab, Tab the next one and Shift-Tab the one before; the
+  // last starts like Esc, so it comes first.
+  const main = deciding === undefined && !choosing && opened === undefined && !configuring && !planning;
+  const order = Object.keys(TABS);
+  const tab = /^[1-3]$/.test(data) ? order[data - 1] : data === "\t" || data === "\x1b[Z" ? order[(order.indexOf(tabs?.tab) + (data === "\t" ? 1 : order.length - 1)) % order.length] : undefined;
+  if (tab) return main && (chooseTab(tab), draw());
   const wheel = [...data.matchAll(/\x1b\[<6([45]);/g)]; // 64 is up, 65 is down
   if (wheel.length) {
     for (const [, direction] of wheel) {

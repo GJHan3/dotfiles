@@ -128,6 +128,8 @@ msg() {
 }
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
 view() { t capture-pane -p -t "$sidebar"; }
+# The sidebar above its tabs: the tab of the messages may quote what the cards show.
+cards() { view | awk '/📜/ && /❓/ && /🔁/ { exit } { print }'; }
 wait_for() {
   local i
   for ((i=0; i<300; i++)); do
@@ -209,7 +211,7 @@ check_dir() {
 wait_team() {
   for ((i=0; i<300; i++)); do
     if [[ -n "$(named "$1:开发")" && -f "$TEST_DIR/args-$(named "$1:开发")" && -z "$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')" ]]; then return 0; fi
-    [[ "$(view)" != *' failed'* ]] || fail "$(view)"
+    [[ "$(cards)" != *' failed'* ]] || fail "$(view)"
     sleep 0.2
   done
   fail "$1 did not open: $(view)"
@@ -259,7 +261,7 @@ hold_sync() {
 close_job() {
   click 'Close' right
   for ((i=0; i<100; i++)); do
-    [[ -e "$job" || "$(view)" == *"$1"* ]] || return 0
+    [[ -e "$job" || "$(cards)" == *"$1"* ]] || return 0
     sleep 0.2
   done
   fail "job still visible: $(view)"

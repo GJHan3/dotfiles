@@ -291,3 +291,49 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 7. **基线在验证中途前进**：main 在这一轮里前进了两次（投递修复、界面重设计）。合并 main 本身很快，但每次都要重跑全套。建议：一轮验证开始后，main 的更新攒到这一轮结束再合，除非领导要求。
 8. **一次只跑一套测试很慢**：全套 11 项 + real-agents.sh 串行一轮要很久，单个失败的 3 次重跑占了大头。可以考虑：先跑和改动有关的测试，全部改完后再串行跑一次完整全套。
 9. **工作区位置没规定**：integration 分支需要一个能合并的工作树，设计只写了“临时目录”。这次放在团队工作树旁边（`…/worktrees/dotfiles-cce5443e/integration`），这样组员都能访问，验收则另建 detached 副本。应写进说明。
+
+## 10. 测试锁：同一台机器同时只跑一套测试
+
+领导在 #574 定的小任务：以前只靠 `ps`/`pgrep` 看有没有别的测试在跑，漏掉过正在跑的 `repo-cancel.sh`，两套测试短暂重叠。现在加一个锁，`agents/mcp/agent-msg/tests/*.sh` 开头都用它排队。
+
+### 10.1 文件和分工
+
+| 文件 | 负责人 | 内容 |
+|---|---|---|
+| `agents/mcp/agent-msg/tests/test-lock.bash`（新） | 测试 | 公共函数，只定义函数，被 source 时不做任何事 |
+| `agents/mcp/agent-msg/tests/test-lock.sh`（新） | 测试 | 锁本身的测试 |
+| `agents/mcp/agent-msg/tests/*.sh`（全部 19 个，含 real-agents.sh） | 测试 | 开头两行：source 并调用 `test_lock` |
+| `.github/workflows/ci.yml` | 研发 | Ubuntu、macOS 两处加跑 `test-lock.sh`，顺带补上漏掉的 `background.sh` |
+| `docs/agent-msg.md` | 研发 | “测试由测试成员跑”那条（现在写着“没有锁，用 ps”）改成用锁；说明锁目录、等待提示、超时、怎么手动清 |
+| `docs/integration-design.md`、`agents/experts/验证员/instructions.md`、`agents/experts/集成负责人/instructions.md` | 架构 | 本节；说明里改成“靠锁排队，不靠 ps” |
+
+### 10.2 接口
+
+```bash
+# 在 tests/*.sh 里，紧跟在 set -euo pipefail 和 PROGRAM_DIR 之后、建私有 tmux 之前：
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
+```
+
+`test_lock`（无参数）：
+
+- **锁目录**：`${AGENT_MSG_TEST_LOCK_DIR:-${TMPDIR:-/tmp}/agent-msg-test-lock-$(id -u)}`（`TMPDIR` 去掉结尾的 `/`）。用 `mkdir` 原子创建；创建成功的进程持有锁。目录里写 `owner` 文件，一行：`<pid> <开始时间> <脚本名>`，开始时间取 `ps -o lstart= -p <pid>`（macOS 和 Linux 都有），用来防 pid 被复用。先写 `owner.tmp` 再 `mv`。
+- **持有者**：`$$`，即顶层测试脚本自己的进程。不用 trap 释放（各脚本已有自己的 `trap cleanup EXIT`，不要覆盖它）：持有者进程退出后锁就算过期，下一个等待者清掉它。也提供 `test_unlock`，只在持有者自己调用时删除锁目录，测试里用。
+- **过期**：`owner` 里的 pid 不在（`kill -0` 失败），或在但 `lstart` 对不上，就认定过期：先把锁目录 `mv` 成 `<锁目录>.stale.<自己的 pid>` 再删（避免两个等待者同时删掉对方刚建的锁），然后重试 `mkdir`。锁目录在、`owner` 还没写出来且目录已存在超过 10 秒，也算过期（持有者在 mkdir 和写 owner 之间死掉）。
+- **可重入**：拿到锁后 `export AGENT_MSG_TEST_LOCK_HOLDER="<锁目录>|<pid>"`。`test_lock` 开头若这个变量的锁目录和当前一样、pid 和 `owner` 里的一样且仍在运行，直接返回（test.sh 调 sidebar.sh、roles.sh、prompts.sh、waiting.sh 时，子脚本继承这个变量）。
+- **等待**：每秒试一次；开始等待时和之后每 30 秒向 stderr 打印一行：`test lock: waiting for <脚本名> (pid <pid>) since <开始时间>, <已等秒数>s`。超过 `${AGENT_MSG_TEST_LOCK_TIMEOUT:-2400}` 秒报错退出（返回 1，打印占用者），调用处 `set -e` 会让脚本退出。
+- **兼容**：macOS 系统 Bash 3.2：不用关联数组、`mapfile`、`flock`、`${var,,}`、`$EPOCHSECONDS`；时间用 `date +%s`。
+- **私有 tmux 不受影响**：锁只是一个目录，和 tmux 无关。
+
+### 10.3 完成标准
+
+`test-lock.sh`（它自己也先 `test_lock`，内部用另一个 `AGENT_MSG_TEST_LOCK_DIR` 做实验，不会和外层的锁互相影响）至少测：
+
+1. 两个脚本并发：第二个等待，打印出占用者，第一个结束后第二个拿到锁；
+2. 持有者被 `kill -9` 后，等待者认定锁过期并拿到锁；
+3. pid 还在但 `lstart` 不同（模拟 pid 复用，手写 owner 即可），算过期；
+4. 可重入：持有者启动的子脚本（继承 `AGENT_MSG_TEST_LOCK_HOLDER`）不等待；不相干的进程即使设了别的目录的 HOLDER 也照常等待；
+5. 超时：`AGENT_MSG_TEST_LOCK_TIMEOUT=2` 时等待者报错退出，退出码非 0；
+6. 只有 `owner` 还没写出的锁目录在 10 秒后算过期。
+
+另外：`./bootstrap/tests/syntax.sh` 通过；全套测试一次一个照常全过；在两个终端同时启动 `sidebar.sh` 和 `test.sh`，第二个会等。
