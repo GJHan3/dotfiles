@@ -13,6 +13,8 @@ unset TMUX TMUX_PANE
 export HOME="${TEST_DIR}/home" TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_SELF_CHECK=0
 mkdir -p "${HOME}/.local/bin" "${TEST_DIR}/bin"
 ln -s "${PROGRAM_DIR}/agent-msg.sh" "${HOME}/.local/bin/agent-msg"
+mkdir -p "${HOME}/.config"
+ln -s "$(dirname "$CONFIG")" "${HOME}/.config/tmux" # close.sh, as bootstrap links it
 cleanup() {
   exec 3>&- 4>&- 2>/dev/null || true
   tmux kill-server 2>/dev/null || true
@@ -65,6 +67,31 @@ open_here() { # <window>: open with the switch, and keep the pane when its proce
     [[ "$(tmux capture-pane -p -t "$sidebar")" != *Agent* ]] && sleep 0.2 || return 0
   done
   fail "the sidebar shows nothing: $(why)"
+}
+NAMED="🤖 AI中心" ALONE="🤖 AI中心 · q 收起"
+wait_name() { # <name> <what>: the label of the sidebar, within 10 seconds
+  local i
+  for ((i = 0; i < 50; i++)); do
+    [[ "$(tmux display-message -p -t "$sidebar" '#{@pane_name}')" != "$1" ]] && sleep 0.2 || return 0
+  done
+  fail "$2: the sidebar is called '$(tmux display-message -p -t "$sidebar" '#{@pane_name}')', not '$1'"
+}
+wait_ended() { # <what>: its process is gone within 15 seconds
+  local i
+  for ((i = 0; i < 75; i++)); do
+    ps -p "$pid" >/dev/null || return 0
+    sleep 0.2
+  done
+  fail "the sidebar process $pid is left after $1: $(ps -o args= -p "$pid")"
+}
+open_alone() { # a new window with only a sidebar, without remain-on-exit, so that its pane goes
+  window=$(tmux new-window -d -t one: -P -F '#{window_id}' 'exec sleep 100000')
+  msg sidebar "$window"
+  sidebar=$(sidebars "$window")
+  [[ -n "$sidebar" ]] || fail "the sidebar did not open in $window"
+  pid=$(tmux display-message -p -t "$sidebar" '#{pane_pid}')
+  tmux kill-pane -t "${window}.0"
+  wait_name "$ALONE" "alone in a new window"
 }
 # A client that tmux counts as attached, without a terminal: control mode, fed by a fifo.
 attach() { # <session> <width>x<height> [descriptor, 3 by default, 4 for a second client]
@@ -147,7 +174,7 @@ expect_alive "SIGHUP" 2
 kill -WINCH "$pid" 2>/dev/null || true
 expect_alive "SIGWINCH" 1
 
-# What should close it still does: q, agent-msg sidebar, and losing the panes next to it.
+# What should close it still does: q and agent-msg sidebar.
 msg sidebar one:
 open_here one:
 tmux send-keys -t "$sidebar" q
@@ -158,10 +185,54 @@ open_here one:
 msg sidebar one:
 wait_gone "agent-msg sidebar"
 [[ -z "$(sidebars one:)" ]] || fail "agent-msg sidebar left the pane"
+# Left alone in its window, it stays and says how to put it away; with a pane beside it, it does not.
 open_here one:
 tmux kill-pane -t "$neighbour"
-wait_gone "the panes next to it were closed"
+expect_alive "the panes next to it were closed" 5
+wait_name "$ALONE" "alone in its window"
+tmux split-window -d -h -b -t "$sidebar" 'exec sleep 100000'
+wait_name "$NAMED" "a pane beside it again"
+tmux kill-pane -t one:0.0
+wait_name "$ALONE" "alone again"
+# Closing a window that has only the sidebar leaves no process behind: kill-window (prefix + &),
+# close.sh window (✕ on the status line), and q, which also puts the switch off.
+tmux new-session -d -s keep 'exec sleep 100000' # so that the server stays
+open_alone
+tmux kill-window -t "$window"
+wait_ended "kill-window"
+open_alone
+"${HOME}/.config/tmux/close.sh" window "$window"
+wait_ended "close.sh window"
+open_alone
+tmux send-keys -t "$sidebar" q
+wait_ended "q alone in its window"
+for ((i = 0; i < 50; i++)); do tmux list-windows -a -F '#{window_id}' | grep -qx "$window" && sleep 0.2 || break; done
+! tmux list-windows -a -F '#{window_id}' | grep -qx "$window" || fail "q left the window with no other pane"
+! switch_on || fail "q alone in its window left the switch on"
+# kill-session leaves no process behind either.
+tmux new-session -d -s four -x 120 -y 40 'exec sleep 100000'
+msg sidebar four:
+sidebar=$(sidebars four:)
+pid=$(tmux display-message -p -t "$sidebar" '#{pane_pid}')
+tmux kill-session -t four
+wait_ended "kill-session"
+# close.sh pane on the last other pane of a session ends neither the session nor the sidebar,
+# and its client is not moved to another session.
+tmux new-session -d -s c -x 120 -y 40 'exec sleep 100000'
+ordinary=$(tmux display-message -p -t c: '#{pane_id}')
+msg sidebar c:
+sidebar=$(sidebars c:)
+[[ -n "$sidebar" ]] || fail "the sidebar did not open in c"
+pid=$(tmux display-message -p -t "$sidebar" '#{pane_pid}')
+attach c 120x40
+"${HOME}/.config/tmux/close.sh" pane "$ordinary"
+expect_alive "close.sh pane beside it"
+tmux has-session -t c 2>/dev/null || fail "close.sh pane ended the session with the sidebar"
+[[ "$(tmux list-clients -F '#{client_session}')" == c ]] || fail "close.sh pane moved the client to: $(tmux list-clients -F '#{client_session}')"
+detach
+tmux kill-session -t c
 tmux kill-session -t one 2>/dev/null || true
+tmux set-option -gu @agent_msg_sidebar_on # part 2 starts with the switch off
 
 # 2. One switch for all windows: the hooks open it where the user looks, once per window.
 tmux -f "$CONFIG" new-session -d -s two -x 120 -y 40 'exec sleep 100000' # the server ended with session one

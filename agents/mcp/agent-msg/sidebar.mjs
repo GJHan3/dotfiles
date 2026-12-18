@@ -965,14 +965,20 @@ const paneGone = async () => {
 // A tmux command can fail once, such as when tmux is slow, so only give up after
 // QUIT_ROUNDS rounds in a row. Returns whether to quit.
 let failedRounds = 0;
-let aloneRounds = 0;
 async function shouldQuit(info) {
-  const fields = info?.trimEnd().split("\t") ?? [];
-  if (info !== null && notOurs(fields[6])) return true;
+  if (info !== null && notOurs(info.trimEnd().split("\t")[6])) return true;
   failedRounds = info === null ? failedRounds + 1 : 0;
-  aloneRounds = fields[0] === "1" ? aloneRounds + 1 : 0; // the panes next to it are gone
   if (failedRounds >= QUIT_ROUNDS) return paneGone();
-  return aloneRounds >= QUIT_ROUNDS;
+  return false;
+}
+
+// Left alone in its window, the sidebar stays, and its label says how to close it. The names
+// are those of open_sidebar in agent-msg.sh. tmux is only asked when this changes.
+let wasAlone = false;
+async function markAlone(alone) {
+  if (alone === wasAlone) return;
+  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? "🤖 AI中心 · q 收起" : "🤖 AI中心"]);
+  if (done !== null) wasAlone = alone; // else the next round tries again
 }
 
 // A window narrower than the sidebar squeezes it to a column or so. When the window grows
@@ -992,8 +998,9 @@ async function refresh() {
     const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}\t#{pane_width}\t#{window_width}\t#{pane_pid}"]);
     if (await shouldQuit(info)) quit();
     if (info === null) return; // try again next round
-    let paneWidth, windowWidth;
-    [, server, ownWindow, session, paneWidth, windowWidth] = info.trimEnd().split("\t");
+    let panes, paneWidth, windowWidth;
+    [panes, server, ownWindow, session, paneWidth, windowWidth] = info.trimEnd().split("\t");
+    await markAlone(panes === "1");
     await restoreWidth(paneWidth, windowWidth);
     // Nobody sees a window in the background, so leave the agents alone meanwhile.
     const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
