@@ -381,3 +381,29 @@ B. 不再静默跳过：
 - 测试成员现在就用官方 Node 二进制（脚本的测试专用 --node-tarball 选项，不改 bootstrap）补跑 agent-msg test.sh、team.sh 和 syntax.sh，尽早暴露 git 2.25 / tmux / python 问题；最终验收以 bootstrap 自己装的 node 为准。
 - 已接受（研发 #814）：NodeSource 失败后删源再装官方二进制（发行版 nodejs 远低于 NODE_MIN_MAJOR，不当兜底）；node 门槛 glibc 2.34；通用入口 install_tool_or_fallback；CI 容器 job 额外装 zsh 和 setup-node（syntax.sh 需要）；修了 resolve_node_target_major 取到预发布（v27 alpha）的旧问题。
 - git 2.25：agent-msg/repo-demo.sh 的 `-c init.defaultBranch=main`（2.28+）改为 init 后 `git symbolic-ref HEAD refs/heads/main`（研发）；tests/repo-fixture.bash 的 `git init -b main` 同样改（测试）。
+
+# 设计：测试规则改为“团队只跑相关测试，全套只在集成合并后跑一次”（任务 #886）
+
+用户原话：“各团队在自己分支上只跑跟自己改动相关的测试，不再跑全套；全套测试只在集成那一轮跑一次；推送后 GitHub CI 照常自动跑。”
+
+## 规则文字（各处统一用这些意思，措辞可按上下文微调，但关键短语必须原样出现，测试会断言）
+- 关键短语 K1：`只跑和本次改动相关的测试`；K2：`全套测试只在集成合并后跑一次`；K3：`推送后 GitHub CI 照常自动跑`。
+- 组长/架构（team.mjs briefing 约 299 行）：
+  “测试交给负责测试的成员跑，整理每个测试的最后一行和退出码；你和架构只看结果、做决定、汇报，不要自己占着时间等测试。在团队分支上只跑和本次改动相关的测试，不跑全套：改了哪个模块就跑对应的测试文件，改 bootstrap 跑 syntax.sh、smoke.sh 和对应的 --dry-run，一律加 git diff --check；派活时写明要跑哪几项、在哪个提交上跑、要贴最后一行和退出码。real-agents.sh 只在改了投递、屏幕识别或真实 agent 启动的代码时跑。全套测试只在集成合并后跑一次，推送后 GitHub CI 照常自动跑。研发改完后由测试成员在最终提交上重跑这几项。只有没有测试成员或它不可用（暂停、卡住）时才自己跑，并在汇报里说明原因。”
+- 测试成员（约 304 行）：
+  “如果你负责测试：只跑组长指定的、和本次改动相关的测试，不跑全套（全套测试只在集成合并后跑一次）；在组长指定的最终提交上跑，结果注明提交号、每个测试的最后一行和退出码。别的团队可能同时在跑测试，机器忙时可能出偶发失败：只对失败的那一项在机器空闲时重跑确认（最多 3 次，3 次都过记偶发，每次都失败才算真问题）。”
+- 内置专家 架构/instructions.md、组长/instructions.md 的测试那一条：同上组长那条的意思（可简写，须含 K1、K2）。
+- 集成（integration.mjs 说明、集成负责人/instructions.md、验证员/expert.json 的 description 和 role、验证员/instructions.md）：
+  - 第 3 关改名“快检查”：在干净副本里只跑语法检查（项目的 syntax 脚本，如 bootstrap/tests/syntax.sh）和 `git diff --check <合入目标> <提交>`；分支自报的相关测试结果不重跑；不跑全套。
+  - 第 5 关：全部分支合完后，在最终 integration 提交上跑一次全套（项目 CLAUDE.md/AGENTS.md/CI 写的那些，real-agents.sh 照旧在需要时跑）。同一轮里又登记新分支时，合进来后只在新的最终提交上再跑一次全套，不对中间提交各跑一次。须含 K2。
+  - 偶发重跑：只重跑失败的那一项，最多 3 次。
+  - integration.mjs 说明里写上 K3。
+- docs/agent-msg.md：119 行一带和集成一节（约 260–275 行）同步，含 K1、K2、K3。
+- 历史设计文档（delivery-design.md、integration-design.md、repo-isolation-design.md）不改正文，各在相关段落后加一行“（#886 起：团队只跑相关测试，全套测试只在集成合并后跑一次，见 docs/agent-msg.md）”。
+
+## 分工
+- 研发：agents/mcp/agent-msg/team.mjs、integration.mjs、agents/experts/{架构,组长,集成负责人,验证员}/ 下文件、docs/agent-msg.md、上述三份历史设计文档的注记。
+- 测试：agents/mcp/agent-msg/tests/ 里断言旧文字的（repo.sh:68 断言“测试交给负责测试的成员跑”）随之更新；新增断言：组长/架构简报含 K1 和 K2，测试成员简报含 K1，集成说明（integration.mjs 导出的说明或集成负责人 instructions）含 K2 且不再含“单独跑全套”。放在已有的相关测试文件里（repo.sh、integration.sh 或 roles.sh，看简报和集成说明在哪个测试里能拿到）。
+
+## 完成标准（本任务也按新规则，只跑相关项）
+syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试文件、integration.sh、roles.sh（专家文件改了）、`git diff --check`。不跑全套。

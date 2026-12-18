@@ -66,6 +66,10 @@ expect "member test reporting" "$args" '注明提交号、每个测试的最后�
 lead_args="$(cat "$TEST_DIR/args-$(named 内核:架构)")"
 expect "lead briefing" "$lead_args" 'repo forall'
 expect "lead test delegation" "$lead_args" '测试交给负责测试的成员跑'
+# #886: teams run only the tests related to their change; the full suite runs once after integration.
+expect "member test scope" "$args" '只跑和本次改动相关的测试'
+expect "lead test scope" "$lead_args" '只跑和本次改动相关的测试'
+expect "lead full suite" "$lead_args" '全套测试只在集成合并后跑一次'
 for cache in dl ccache; do
   path="$XDG_CACHE_HOME/buildroot/$cache"
   [[ -d "$path" ]] && grep -Fxq "$path" "$TEST_DIR/args-$developer" || fail "missing Buildroot $path"

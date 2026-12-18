@@ -269,4 +269,14 @@ notices 1 "$reminder"
 report %0 "$b"
 notices 1 "$reminder"
 [[ "$(git -C "$root" rev-parse main)" == "$base" ]] || fail "main changed"
+# #886: the full suite runs once, after the branches are merged; no longer for each branch alone.
+node --input-type=module - "$PROGRAM_DIR/integration.mjs" "$PROGRAM_DIR/../../experts/集成负责人/instructions.md" <<'JS' || fail "integration test rule"
+const { INTEGRATION_GOAL } = await import(process.argv[2]);
+const lead = (await import("fs")).readFileSync(process.argv[3], "utf8");
+for (const [name, text] of [["INTEGRATION_GOAL", INTEGRATION_GOAL], ["集成负责人 instructions", lead]]) {
+  if (!text.includes("全套测试只在集成合并后跑一次")) throw Error(`${name} lacks the full-suite rule`);
+  if (text.includes("单独跑全套")) throw Error(`${name} still runs the full suite for each branch`);
+}
+if (!INTEGRATION_GOAL.includes("推送后 GitHub CI 照常自动跑")) throw Error("INTEGRATION_GOAL lacks the CI rule");
+JS
 echo "integration test passed"
