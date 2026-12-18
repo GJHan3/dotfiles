@@ -195,7 +195,7 @@ async function propose(pane) {
   round.proposals = [...(round.proposals ?? []), rule.id];
   saveRound(round);
   const same = sameTarget(data.rules, rule);
-  console.log(`Rule ${rule.id} proposed. The user decides in AI中心; it applies only to members opened after that.${same.length ? ` ${shortList(same)} has the same target already; the user is told to consider joining them.` : ""} ${MAX_PROPOSALS - round.proposals.length} more may be proposed for this round.`);
+  console.log(`Rule ${rule.id} proposed. The user decides in AI Hub; it applies only to members opened after that.${same.length ? ` ${shortList(same)} has the same target already; the user is told to consider joining them.` : ""} ${MAX_PROPOSALS - round.proposals.length} more may be proposed for this round.`);
 }
 
 function accept(id) {

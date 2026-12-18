@@ -14,7 +14,7 @@ import { appendFileSync, readFileSync, realpathSync, renameSync, writeFileSync }
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { file, readJson, script, sleep } from "./common.mjs";
+import { file, readJson, script, sleep, SYSTEM_SENDER } from "./common.mjs";
 import { expertCodexHome, hookHash } from "./experts.mjs";
 
 export const PROMPT_TICK_MS = 3000; // looking for new boxes
@@ -100,9 +100,9 @@ function noticeText({ team, member, pane, text, options, selected, id }, level) 
   const title = text.split("\n").filter((line) => !OPTION.test(line) && !MARKED.test(line) && !/^ *(enter|esc)\b/i.test(line.trim())).slice(0, 6);
   const choices = options.map(({ number, text: option }, i) => `${number}. ${option}${i === selected ? "（当前选中）" : ""}`);
   const how = {
-    notify: "当前设置只有用户能处理：请告诉用户，在 AI中心的“待处理”里点它，去那个面板回答。",
-    low: `当前设置允许你代确认低风险的情况（信任团队自己的工作区，或内容与已信任的完全相同的钩子）：answer_prompt，member="${member}"，prompt="${id}"，choice=选项编号。其他情况请告诉用户，在 AI中心的“待处理”里点它去回答。`,
-    all: `当前设置允许你代确认：answer_prompt，member="${member}"，prompt="${id}"，choice=选项编号；用户会收到通知。拿不准时请告诉用户，在 AI中心的“待处理”里点它去回答。`,
+    notify: "当前设置只有用户能处理：请告诉用户，在 AI Hub 的 agent 树里点这个成员（🔔 wait），去那个面板回答。",
+    low: `当前设置允许你代确认低风险的情况（信任团队自己的工作区，或内容与已信任的完全相同的钩子）：answer_prompt，member="${member}"，prompt="${id}"，choice=选项编号。其他情况请告诉用户，在 AI Hub 的 agent 树里点这个成员（🔔 wait）去回答。`,
+    all: `当前设置允许你代确认：answer_prompt，member="${member}"，prompt="${id}"，choice=选项编号；用户会收到通知。拿不准时请告诉用户，在 AI Hub 的 agent 树里点这个成员（🔔 wait）去回答。`,
   }[level];
   return [`「${team}」团队的成员「${member}」（${pane}）停在一个确认框上，什么也做不了：`, ...title.map((line) => `  ${line.trim()}`), `选项：${choices.join("；")}`, `确认框编号：${id}`, how].join("\n");
 }
@@ -134,7 +134,7 @@ async function scanServer(server, list, submit, now, seen, looked, full, event) 
     event?.({ team: teamId, kind: "prompt", pane, ref: `${pane} ${found.id}`, value: found.text.split("\n")[0].trim() }); // see retro.mjs
     const to = await tmux("display-message", "-p", "-t", leader, "#{?#{@agent_name},#{@agent_name},#{?#{@pane_name},#{@pane_name},#{pane_id}}}").catch(() => "");
     if (!to) continue; // the leader is gone; the sidebar still shows the member as waiting
-    submit({ type: "notice", system: true, sender: "", target: leader, from: "AI中心", to, route: `AI中心 → ${to}`, body: noticeText(record, promptLevel()), tmux: server }, () => {});
+    submit({ type: "notice", system: true, sender: "", target: leader, from: SYSTEM_SENDER, to, route: `${SYSTEM_SENDER} → ${to}`, body: noticeText(record, promptLevel()), tmux: server }, () => {});
   }
 }
 

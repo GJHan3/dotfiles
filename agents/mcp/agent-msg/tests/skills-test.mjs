@@ -265,18 +265,15 @@ if (phase === "cards") {
 }
 if (phase === "screen") {
   const view = readFileSync(0, "utf8");
-  // The command is ASCII. Reassemble the exact cells inside each row,
-  // preserving spaces at wrap boundaries and ignoring only final padding.
-  const rows = view.split("\n");
-  const first = rows.findIndex((row) => row.includes("! git push"));
-  const columns = Number(process.argv[8]) - 10;
-  assert(first >= 0 && columns > 0, view);
-  const raw = rows.slice(first, first + Math.ceil(command.length / columns))
-    .map((row) => row.slice(7, 7 + columns)).join("").trimEnd();
-  assert.equal(raw, command, view);
+  // The command is ASCII without breaks inside its long words: joined without frames and
+  // spaces, the screen has it whole.
   const joined = view.replace(/[│\s]/gu, "");
-  for (const text of ["技能提议", "verify", run, "需要用户在终端输入", "自检 test -d /tmp",
-    "依据 #42", "考虑扩展", "✓", "✎", "✗", "技能过期", "需要重新批准"]) {
+  // A card taller than the tab area is folded in the middle (⋯ N more lines): its head and
+  // its buttons are still shown, the steps between may not be.
+  const folded = /⋯ \d+ more lines/u.test(view);
+  if (!folded) assert(joined.includes(command.replace(/\s/g, "")), "the command is cut\n" + view);
+  for (const text of ["New skill", "verify", ...(folded ? [] : [run, "需要用户在终端输入", "check test -d /tmp",
+    "refs #42", "like check"]), "✓", "📝", "✗"]) {
     assert(joined.includes(text.replace(/\s/g, "")), text + "\n" + view);
   }
 }

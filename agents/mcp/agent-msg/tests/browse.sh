@@ -69,7 +69,7 @@ JS
 # client is active but the agent receives no input.
 send_blocked first-browse
 first=$number
-wait_sidebar '收不到'
+wait_sidebar 'blocked'
 expect "blocked team count" "$(t capture-pane -pt "$button" | grep -F '浏览')" '⛔1'
 marker browsing
 t bind-key -n F8 display-message -d 1 active
@@ -97,9 +97,9 @@ const events = read(process.env.AGENT_MSG_STATE_DIR + "/events.jsonl").trim().sp
 assert.deepEqual(events.filter((e) => e.kind === "left-browse").map((e) => [e.pane, e.ref, e.value]), [[pane, "#" + id, "Escape"]]);
 JS
 t select-window -t work:0
-wait_sidebar '全队待命'
+wait_sidebar 'idle, needs a task'
 view="$(t capture-pane -pt "$button")"
-[[ "$view" != *收不到* && "$view" != *⛔1* ]] || fail "stale warning after delivery"
+[[ "$view" != *blocked* && "$view" != *⛔1* ]] || fail "stale warning after delivery"
 
 # Wrong keys have different effects in these three views.
 for mode in rewind transcript claude; do
@@ -125,7 +125,7 @@ click() {
   t send-keys -t "$button" -l $'\e[<0;'"$where"M$'\e[<0;'"$where"m
 }
 click Settings
-wait_sidebar 自动离开浏览界面
+wait_sidebar 'Auto-leave browse'
 click Off
 wait_sidebar 只通知发送者和组长
 

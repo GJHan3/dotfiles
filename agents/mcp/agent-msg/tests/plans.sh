@@ -28,7 +28,7 @@ check_planning() {
   wait_sidebar '📥 planning'
   local view
   view="$(t capture-pane -pt "$button")"
-  [[ "$view" != *全部完成* && "$view" != *全队待命* && "$view" != *计划未完成* && "$view" != *1/1* && "$view" != *0/1* ]] ||
+  [[ "$view" != *"all done"* && "$view" != *"idle, needs a task"* && "$view" != *"plan open"* && "$view" != *1/1* && "$view" != *0/1* ]] ||
     fail "old plan shown: $view"
   node "$PROGRAM_DIR/tests/screen.mjs" "$1" "planning $2" <<<"$view" || fail "misaligned: $view"
 }
@@ -55,7 +55,7 @@ expect "member to lead" "$(msg ask --from "$tester" "$lead" 请复核)" 'sent to
 expect "owner to member" "$(msg ask --from %0 "$tester" 看一下)" 'sent to'
 printf '更新职责' | msg team --from "$button" role "$lead"
 expect "system notice" "$(t capture-pane -pJS - -t "$lead")" '用户修改了你的职责'
-wait_sidebar '全部完成'
+wait_sidebar 'all done'
 sleep 1 # task-arrived runs asynchronously
 assert_plan none 1
 
@@ -82,7 +82,7 @@ for mode in color NO_COLOR; do
       row="$(t capture-pane -pt "$button" | awk '/📥 planning/ { print NR; exit }')"
       t send-keys -t "$button" -l $'\e[<0;8;'"$row"M$'\e[<0;8;'"$row"m
       wait_sidebar "new task #$number, planning"
-      wait_sidebar '旧计划'
+      wait_sidebar 'old plan'
       wait_sidebar '旧步骤'
       t send-keys -t "$button" -l $'\e[<0;2;1M\e[<0;2;1m'
       wait_sidebar '📥 planning'
@@ -91,11 +91,11 @@ for mode in color NO_COLOR; do
 done
 # An unfinished plan would normally show the other idle hint.
 printf '%s' '{"now":"等待","steps":[{"step":"旧步骤","status":"doing"}]}' | msg plan --from "$lead" >/dev/null
-wait_sidebar '计划未完成，成员都在等'
+wait_sidebar 'idle, plan open'
 number="$(question_number "$(msg ask --from %0 计划 替换未完成任务)")"
 wait_list "plan: planning a new task (#$number)"
 check_planning 60 NO_COLOR
 save_plan
-wait_sidebar '全部完成'
-wait_sidebar '全队待命，等你派任务'
+wait_sidebar 'all done'
+wait_sidebar 'idle, needs a task'
 echo "agent-msg plan tests passed"

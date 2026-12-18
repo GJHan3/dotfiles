@@ -122,7 +122,7 @@ expect "send answers an open question" "$(msg send --from %2 one:claude ok)" 'Re
 # The Markdown display also works on its own, and knows how wide emoji are.
 shown="$(printf '# 标题\n- **粗体** ✅\n![图](a.png)\n' | node "${PROGRAM_DIR}/markdown.mjs" | sed $'s/\e\\[[0-9;]*m//g')"
 expect "Markdown" "$shown" '• 粗体 ✅'
-expect "Markdown image" "$shown" '[图片] 图 (a.png)'
+expect "Markdown image" "$shown" '[image] 图 (a.png)'
 # The icons of the sidebar, wrapText and NO_COLOR, which need no tmux.
 node "${PROGRAM_DIR}/tests/markdown.mjs" || fail "the tests of markdown.mjs and the icons"
 for text in '✅' '⚠️' '👨‍👩‍👧' '中'; do
@@ -209,10 +209,10 @@ steady() {
   done
   printf '%s\n' "$now"
 }
-# Messages, waiting and teams to resume are tabs: 📜, ❓ and 🔁 in one row, the current one after
+# Messages, waiting, teams to resume and 🌱 Evolve are tabs: 📜, ❓, 🔁 and 🌱 in one row, the current one after
 # ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
 active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
-open_tab() { # <📜|❓|🔁>: a click on it, unless it is the current tab already
+open_tab() { # <📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
   local place i j
   for ((i = 0; i < 5; i++)); do
     [[ "$(active_tab)" != "$1" ]] || return 0
@@ -222,7 +222,7 @@ open_tab() { # <📜|❓|🔁>: a click on it, unless it is the current tab alre
   done
   fail "the tab $1 did not open: $(tmux capture-pane -p -t "$sidebar")"
 }
-key_tab() { # <keys> <📜|❓|🔁>: keys that choose a tab
+key_tab() { # <keys> <📜|❓|🔁|🌱>: keys that choose a tab
   local i
   tmux send-keys -t "$sidebar" -l "$1"
   for ((i = 0; i < 25; i++)); do [[ "$(active_tab)" != "$2" ]] || return 0; sleep 0.2; done
@@ -249,23 +249,26 @@ tmux resize-pane -t "$sidebar" -x 36
 aligned "the tree at 36 columns again"
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'·'*idle* ]] || fail "dots in a narrow sidebar"
 # The first time, the tab of the messages is open. The other tabs hide them; the keys choose tabs too.
-wait_for "$sidebar" '✅ #7 📢 通知'
+wait_for "$sidebar" '✅ #7 📢 notice'
 [[ "$(active_tab)" == 📜 ]] || fail "the first tab is not the messages: $(tmux capture-pane -p -t "$sidebar")"
 open_tab ❓
-[[ "$(steady)" != *'#7 📢 通知'* ]] || fail "messages in another tab: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady)" != *'#7 📢 notice'* ]] || fail "messages in another tab: $(tmux capture-pane -p -t "$sidebar")"
 open_tab 🔁
-wait_for "$sidebar" '没有可恢复的团队'
+wait_for "$sidebar" 'no paused teams'
 for width in 26 60 36; do
   tmux resize-pane -t "$sidebar" -x "$width"
   aligned "the tabs at $width columns"
 done
 key_tab 1 📜
-wait_for "$sidebar" '✅ #7 📢 通知'
+wait_for "$sidebar" '✅ #7 📢 notice'
 key_tab 2 ❓
 key_tab $'\t' 🔁
+key_tab $'\t' 🌱
 key_tab $'\t' 📜
+key_tab $'\e[Z' 🌱
 key_tab $'\e[Z' 🔁
 key_tab 1 📜
+key_tab 4 🌱
 key_tab 3 🔁
 key_tab 2 ❓
 # An update of the program restarts the sidebar in its pane, on the tab it had.
@@ -279,16 +282,16 @@ wait_for "$sidebar" '📜'
 tmux resize-window -t one: -y 24 # room for a few messages only
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 open_tab 📜
-wait_for "$sidebar" '✅ #7 📢 通知'
+wait_for "$sidebar" '✅ #7 📢 notice'
 ! steady | grep -qE '\^ [0-9]+ new' || fail "the wheel paged the messages in another tab"
-[[ "$(steady)" != *'#1 ❓ 提问'* ]] || fail "the list is not longer than the pane"
-wait_for "$sidebar" 'v 还有'
+[[ "$(steady)" != *'#1 ❓ question'* ]] || fail "the list is not longer than the pane"
+wait_for "$sidebar" ' more'
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
-wait_for "$sidebar" '#1 ❓ 提问'
+wait_for "$sidebar" '#1 ❓ question'
 wait_for "$sidebar" ' new'
 newer="$(steady | grep -oE '\^ [0-9]+ new' | head -n 1)"
 [[ -n "$newer" ]] || fail "no count of newer messages: $(tmux capture-pane -p -t "$sidebar")"
-click '#1 ❓ 提问'
+click '#1 ❓ question'
 wait_for "$sidebar" '🔙 Back'
 # The keys of the tabs do nothing outside the main page.
 tmux send-keys -t "$sidebar" -l 2
@@ -304,7 +307,7 @@ mouse 0
 wait_for "$sidebar" "$newer"
 [[ "$(active_tab)" == 📜 ]] || fail "the tab changed while a message was open: $(tmux capture-pane -p -t "$sidebar")"
 click "$newer" at
-wait_for "$sidebar" '✅ #7 📢 通知'
+wait_for "$sidebar" '✅ #7 📢 notice'
 tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
 msg sidebar one:
@@ -329,9 +332,9 @@ wait_for "$sidebar" '🔔 codex'
 [[ "$(row_with '🔔 codex')" == *wait ]] || fail "an agent that waits for the user does not say so: $(row_with '🔔 codex')"
 aligned "the tree with an agent that waits"
 # A queued message is in the tab of waiting messages, and counted on it.
-[[ "$(bar)" =~ ❓(\ 等待\ )?[1-9] ]] || fail "the queued message is not counted on its tab: $(bar)"
+[[ "$(bar)" =~ ❓(\ Wait\ )?[1-9] ]] || fail "the queued message is not counted on its tab: $(bar)"
 open_tab ❓
-wait_for "$sidebar" ' 等待回复'
+wait_for "$sidebar" ' Waiting'
 wait_for "$sidebar" '排队中' # its card shows the start of the message
 aligned "the tab of waiting messages"
 msg sidebar one:
@@ -562,12 +565,12 @@ wait_for "$sidebar" 'Connect'
 wait_for "$sidebar" '[Connect]'
 aligned "a machine to connect"
 touch "${TEST_DIR}/down"
-click 'Connect' at
+click '[Connect]' at # the title above says Connect, too
 wait_for "$sidebar" 'connection refused'
 rm "${TEST_DIR}/down"
 click ' nas '
-wait_for "$sidebar" 'Connect'
-click 'Connect' at
+wait_for "$sidebar" '[Connect]'
+click '[Connect]' at # the title above says Connect, too
 wait_card nas '🟢 on'
 click ' nas '
 wait_card nas '⚪ off'

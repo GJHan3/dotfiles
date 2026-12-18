@@ -115,7 +115,7 @@ const tools = [
   {
     name: "propose_rule",
     description:
-      "Only for a team lead, and only after write_retro said that rules may be proposed for that round (at most 3 for it): propose a rule for the team members, one short sentence that would have helped in this round. The user accepts, changes or rejects it in AI中心; only members opened after that get it, below their rules of permission. A rule can never widen permissions, skip the user's approval, or touch secrets: such rules are refused. agent-msg then checks whether it helps by its target metric, and suggests to the user to revoke it when it does not.",
+      "Only for a team lead, and only after write_retro said that rules may be proposed for that round (at most 3 for it): propose a rule for the team members, one short sentence that would have helped in this round. The user accepts, changes or rejects it in AI Hub; only members opened after that get it, below their rules of permission. A rule can never widen permissions, skip the user's approval, or touch secrets: such rules are refused. agent-msg then checks whether it helps by its target metric, and suggests to the user to revoke it when it does not.",
     inputSchema: {
       type: "object",
       properties: {
@@ -135,7 +135,7 @@ const tools = [
   {
     name: "propose_skill",
     description:
-      "Only for a team lead, and only after write_retro said that proposals may be made for that round (at most 3 rules and skills together): turn commands that members repeated into a skill, which members opened later can follow. Its commands must be among the repeated ones of the list of facts, or, for a Codex member, cited by a repeat item of your retrospective. Never put a credential in it: name an SSH alias from ~/.ssh/config, or an environment variable such as $API_TOKEN; a step that needs the user to type something is marked user_input, and members do not try it. Skills with a credential, or that would skip the user's approval, are refused. The user sees every command in full and accepts, changes or rejects it in AI中心.",
+      "Only for a team lead, and only after write_retro said that proposals may be made for that round (at most 3 rules and skills together): turn commands that members repeated into a skill, which members opened later can follow. Its commands must be among the repeated ones of the list of facts, or, for a Codex member, cited by a repeat item of your retrospective. Never put a credential in it: name an SSH alias from ~/.ssh/config, or an environment variable such as $API_TOKEN; a step that needs the user to type something is marked user_input, and members do not try it. Skills with a credential, or that would skip the user's approval, are refused. The user sees every command in full and accepts, changes or rejects it in AI Hub.",
     inputSchema: {
       type: "object",
       properties: {
@@ -209,7 +209,7 @@ const tools = [
   {
     name: "answer_prompt",
     description:
-      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI中心 when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
+      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI Hub when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
     inputSchema: {
       type: "object",
       properties: {

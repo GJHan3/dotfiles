@@ -279,7 +279,7 @@ sleep 1
 printf '{"team":"离开","goal":"验证","members":[{"name":"开发","type":"claude","role":"写代码"}]}' | msg propose --from "$gone"
 sidebar="$(t list-panes -t "$gone" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
 t resize-pane -t "$sidebar" -x 112
-wait_for '组队申请 离开'
+wait_for 'New team 离开'
 click Review right
 wait_for '🚀 Open 2'
 t kill-pane -t "$gone"
@@ -291,7 +291,7 @@ node -e 'if (!require(process.argv[1]).proposals.some(p => p.team === "离开"))
 click '🚫 Refuse'
 for ((i=0; i<100; i++)); do
   page="$(cards)"
-  [[ "$page" == *'组队申请 离开'* || "$page" == *'🚫 Refuse'* ]] || break
+  [[ "$page" == *'New team 离开'* || "$page" == *'🚫 Refuse'* ]] || break
   sleep 0.1
 done
 ((i < 100)) || fail "proposal still shown: $page"

@@ -20,7 +20,7 @@ deliver() {
   expect "submitted to $1" "$(t capture-pane -pJS - -t "$1")" '<<GOT [agent-msg'
   expect "body on $1" "$(t capture-pane -pJS - -t "$1")" "delivery-$2"
 }
-wait_sidebar '全队待命'
+wait_sidebar 'idle, needs a task'
 show "$claude" both bg:1
 deliver "$claude" claude
 show "$claude" status bg:1 # the live count wins over the old count above the box
@@ -52,13 +52,13 @@ for mode in color NO_COLOR; do
       fail "colors with NO_COLOR at $width columns"
     fi
     row="$(grep '测试' <<<"$view" || true)"
-    [[ "$row" == *🌀*bg* && "$view" != *全队待命* ]] || fail "wrong bg state: $view"
+    [[ "$row" == *🌀*bg* && "$view" != *"idle, needs a task"* ]] || fail "wrong bg state: $view"
     [[ "$width" == 26 || "$row" == *"bg 2"* ]] || fail "missing background count: $row"
     node "$PROGRAM_DIR/tests/screen.mjs" "$width" "background $mode" <<<"$view" || fail "misaligned: $view"
   done
 done
 show "$claude" finished ready
-wait_sidebar '全队待命'
+wait_sidebar 'idle, needs a task'
 view="$(t capture-pane -pt "$button")"
 [[ "$view" != *bg* && "$(grep '测试' <<<"$view")" == *idle* ]] || fail "not idle after completion: $view"
 echo "agent-msg background tests passed"

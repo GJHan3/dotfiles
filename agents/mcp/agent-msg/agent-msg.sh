@@ -1102,7 +1102,7 @@ open_sidebar() {
   if [[ -z "$(sidebar_pane "$window")" ]]; then
     layout=$(show "$window" '#{window_panes} #{window_layout}')
     if pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs" 2>/dev/null); then
-      tmux set-option -p -t "$pane" @agent_msg_sidebar 1 \; set-option -p -t "$pane" @pane_name "🤖 AI中心"
+      tmux set-option -p -t "$pane" @agent_msg_sidebar 1 \; set-option -p -t "$pane" @pane_name "🤖 AI Hub"
       # Should one have been opened anyway, keep the oldest.
       for extra in $(tmux list-panes -t "$window" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print substr($2, 2) }' | sort -n | sed '1d'); do
         tmux kill-pane -t "%$extra"
@@ -1309,7 +1309,7 @@ case ${1:-} in
         ;;
       accept | reject | revoke | keep | edit)
         # Only the user decides about rules and skills: in the sidebar, or in a shell. Never an agent.
-        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke $1, in AI中心 or with agent-msg $1 in a shell"
+        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke $1, in AI Hub or with agent-msg $1 in a shell"
         [[ -z "${TMUX_PANE:-}" || -z "$(agent_kind "$(show "$TMUX_PANE" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "only the user may accept, reject or revoke $1"
         ;;
       *) die "usage: agent-msg $1 list | show <id> | accept <id> | reject <id> | revoke <id>" ;;

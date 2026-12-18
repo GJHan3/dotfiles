@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { BLOCK_NOTIFY_MS, BROWSE_PRESS_MS, cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, readSettings, request, requestOrStart, sleep, socketPath, start, USER_IDLE_MS, watchProgram } from "./common.mjs";
+import { BLOCK_NOTIFY_MS, BROWSE_PRESS_MS, cleanBody, compose, EXPIRE_MS, file, SYSTEM_SENDER, NOT_READY, readJson, readSettings, request, requestOrStart, sleep, socketPath, start, USER_IDLE_MS, watchProgram } from "./common.mjs";
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
 import { createStore, isOpen } from "./store.mjs";
@@ -273,7 +273,7 @@ function createDelivery({ state, waiting, save, record, event, runScript, finish
     const expired = state.proposals.filter((proposal) => now - proposal.time >= KEEP_QUESTIONS_MS);
     state.proposals = state.proposals.filter((proposal) => !expired.includes(proposal));
     for (const { tmux, lead, from, team, id } of expired)
-      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: "AI中心", to: from, route: `AI中心 → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
+      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: SYSTEM_SENDER, to: from, route: `${SYSTEM_SENDER} → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
   };
   return { tick, remind, busy };
 }

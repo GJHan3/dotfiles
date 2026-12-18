@@ -200,14 +200,14 @@ msg team --from "$sidebar" cancel "$second_id"
 msg team --from "$sidebar" cancel "$second_id"
 job="$first_job"
 for ((i=0; i<100; i++)); do
-  [[ "$(cards)" == *已取消* ]] || break
+  [[ "$(cards)" == *canceled* ]] || break
   sleep 0.1
 done
 worker="$(job_field pid)"
 child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
 click 'Cancel' right
-wait_for '🚫 已取消'
+wait_for '🚫 canceled'
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 for pid in "$worker" "$child"; do
   for ((i=0; i<50; i++)); do
@@ -218,7 +218,7 @@ for pid in "$worker" "$child"; do
 done
 rm "$TEST_DIR/hold"
 [[ -z "$(named 取消组:架构)$(named 取消组:开发)" ]] || fail "canceled team opened"
-close_job '已取消'
+close_job 'canceled'
 t set-environment -gu NO_COLOR
 
 # Old repo releases linked directly to a manifest. Only boards/foo.xml checks

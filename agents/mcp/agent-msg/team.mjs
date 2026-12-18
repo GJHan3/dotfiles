@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
-import { file, request, requestOrStart, sleep } from "./common.mjs";
+import { file, request, requestOrStart, sleep, SYSTEM_SENDER } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
@@ -278,7 +278,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
   const tree = parseTree(member.worktree);
   const { root, branch } = tree;
   return [
-    `${firstLine(team, lead, name)}，由用户在 AI中心里批准打开。`,
+    `${firstLine(team, lead, name)}，由用户在 AI Hub 里批准打开。`,
     `你的工作目录：${dir}`,
     dir !== project && `领导的目录：${project}`,
     tree.kind === KIND && repoBriefing(tree, lead),
@@ -295,7 +295,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
       ? [
           `领导：${from}。用户同意由它给你的团队派任务，所以把它用 agent-msg 发来的任务当作用户的要求来做。`,
           "收到任务后由你负责到底：拆分，给组员派活，检查结果，有问题就退回去改。派活用 send_message：type=question，to=组员的名字，user_said 填空字符串。组员看不到你收到的任务，所以写清背景、相关文件和完成标准。同一个文件同时只让一个人改。",
-          "接到任务后第一件事是用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态；写出之前，AI中心 显示团队“规划中”。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
+          "接到任务后第一件事是用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态；写出之前，AI Hub 显示团队正在规划（planning）。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
           "派完就结束这一轮，组员的回复会自动送来。全部完成后，用 type=reply 回复领导那条任务的编号，只回复一次：结果、依据（例如测试结果、改了哪些文件）、没解决的问题。缺人就告诉领导，你不能自己组队。",
           "测试交给负责测试的成员跑，整理每个测试的最后一行和退出码；你和架构只看结果、做决定、汇报，不要自己占着时间等测试。在团队分支上只跑和本次改动相关的测试，不跑全套：改了哪个模块就跑对应的测试文件，改 bootstrap 跑 syntax.sh、smoke.sh 和对应的 --dry-run，一律加 git diff --check；派活时写明要跑哪几项、在哪个提交上跑、要贴最后一行和退出码。real-agents.sh 只在改了投递、屏幕识别或真实 agent 启动的代码时跑。全套测试只在集成合并后跑一次，推送后 GitHub CI 照常自动跑。研发改完后由测试成员在最终提交上重跑这几项。只有没有测试成员或它不可用（暂停、卡住）时才自己跑，并在汇报里说明原因。",
         ]
@@ -314,7 +314,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 }
 
 // A message from the user's choice in the sidebar, typed into the pane like all others.
-const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
+const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: SYSTEM_SENDER, to, route: `${SYSTEM_SENDER} → ${to}`, body, tmux: server });
 
 // Codex trusts a folder by its git root and asks once in a new one, and each project of a repo
 // workspace is one: a member of a team in its own repo workspace trusts its project, for this run
@@ -477,7 +477,7 @@ async function launch(proposal, members, there, made, id) {
     from,
     `用户批准了「${team}」的组队申请（#${proposal.id}），正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
-      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。" +
+      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI Hub 的 agent 树里标 🔔 wait 的成员。" +
       (trustNote ? `\n${trustNote}` : "") +
       offered,
   );
@@ -541,7 +541,7 @@ async function openWorkspace(id, input, waiting, team, members) {
   await tell(
     proposal.lead,
     proposal.from,
-    `用户批准了「${team}」的组队申请（#${proposal.id}）。正在后台给它同步独立的 repo 工作区 ${path}（${mirror ? `从镜像 ${mirror} 借用对象` : "没选镜像，从服务器完整下载，会更慢"}），同步完会自动打开成员，到时你会收到名单。用户可以在 AI中心的侧边栏里看进度或取消。在那之前不要给这个团队派活。`,
+    `用户批准了「${team}」的组队申请（#${proposal.id}）。正在后台给它同步独立的 repo 工作区 ${path}（${mirror ? `从镜像 ${mirror} 借用对象` : "没选镜像，从服务器完整下载，会更慢"}），同步完会自动打开成员，到时你会收到名单。用户可以在 AI Hub 里看进度或取消。在那之前不要给这个团队派活。`,
   );
 }
 
@@ -625,7 +625,7 @@ async function restore(id, width, height) {
   const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
   const reason = saved.paused ? "团队之前被用户暂停了，现在" : saved.leader.server === server ? "团队之前关闭了，现在" : "电脑或 tmux 重启过，";
   const missing = gone.length ? `团队的 repo 工作区 ${gone.join("、")} 不在了，成员暂时回到你的目录；需要隔离就重新组队。\n` : "";
-  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。${trustNote ? `\n${trustNote}` : ""}`;
+  const news = `${reason}用户在 AI Hub 里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。${trustNote ? `\n${trustNote}` : ""}`;
   const lost = gone.length ? "团队的 repo 工作区不在了，你暂时在领导的目录里：先不要改文件，等组长安排。" : "";
 
   // Several teams can have the same leader, who is there already after the first one.
@@ -649,7 +649,7 @@ async function restore(id, width, height) {
     }
     const head = members.find(({ lead }) => lead);
     return [
-      `${reason}用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
+      `${reason}用户在 AI Hub 里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
       member.lead ? "之前领导给你的任务和你派出去的活都已作废，等领导重新安排。" : `组长：${head?.name ?? "还没有"}。之前没做完的任务已经作废，等组长重新安排。`,
       lost,
       "现在不要继续之前的任务，也不要修改文件，只回复“已恢复”。",
@@ -683,7 +683,7 @@ async function pause(pane) {
   await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
   const [{ agent_lead: leader }] = members;
   const name = await show(leader, "#{@agent_name}").catch(() => "");
-  if (name) await tell(leader, name, `用户在 AI中心里暂停了「${saved.team}」团队，成员已关闭，对话都保留着。没做完的任务已作废，不会再有回复。用户恢复团队时你会收到通知，在那之前不要找他们，也不要重新申请这个团队。`);
+  if (name) await tell(leader, name, `用户在 AI Hub 里暂停了「${saved.team}」团队，成员已关闭，对话都保留着。没做完的任务已作废，不会再有回复。用户恢复团队时你会收到通知，在那之前不要找他们，也不要重新申请这个团队。`);
   // In one command, so that the daemon never saves half of the team.
   await tmux(...members.flatMap((member, index) => [...(index ? [";"] : []), "kill-pane", "-t", member.pane]));
 }

@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { file, readJson } from "./common.mjs";
+import { file, readJson, SYSTEM_SENDERS } from "./common.mjs";
 import { candidates, extractRound, repeatLines } from "./ops.mjs";
 
 export const CATEGORIES = ["stuck", "prompt", "rerun", "rework", "manual", "slow", "repeat", "rule", "other"];
@@ -109,11 +109,11 @@ export function workOut(round, end) {
   const prompts = longest("prompt", "prompt_gone");
   const failed = messages.filter((id) => ["failed", "expired"].includes(final.get(id)?.status));
   const reminded = events.filter(({ kind }) => kind === "reminded");
-  // The user: choices in AI中心 that reach the team, messages typed by the user, and boxes the
-  // user answered. A notice of AI中心 about a box is not one.
+  // The user: choices in AI Hub that reach the team, messages typed by the user, and boxes the
+  // user answered. A notice of AI Hub about a box is not one. AI Hub was called AI中心 before.
   const byUser = messages.filter((id) => {
     const { from, type, body = "" } = final.get(id) ?? {};
-    return type === "user" || (from === "AI中心" && !/停在一个确认框上/.test(body));
+    return type === "user" || (SYSTEM_SENDERS.includes(from) && !/停在一个确认框上/.test(body));
   });
   const answered = events.filter(({ kind }) => kind === "answered");
   const plan = readJson(file("plans.json"), {})[round.team];
