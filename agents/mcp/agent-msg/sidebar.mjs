@@ -34,6 +34,7 @@ const ICONS = {
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
   repo: "📦", mirror: "🪞", sync: "📥", center: "🤖",
+  prompts: "🙋", lowRisk: "🤝",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
@@ -481,10 +482,11 @@ const drafts = new Map(); // proposal id -> { team, members } as the user change
 const LEVELS = { ask: ["dim", ICONS.ask, "ask", "照常询问"], auto: ["question", ICONS.auto, "auto", "多数直接做，有风险时才问"], full: ["wait", ICONS.full, "full", "什么都不问，能改任何文件"] };
 // The three levels side by side; a click on one chooses it. The third element of a part is
 // what a click on it does.
-// Without colors, only the chosen one has brackets, and they part it from the others.
-const choices = (chosen, choose) =>
-  Object.entries(LEVELS).flatMap(([level, [, icon, name]], index) => {
-    const part = button(level !== chosen ? "secondary" : level === "full" ? "warn" : "primary", name, { icon, act: () => choose(level) });
+// Without colors, only the chosen one has brackets, and they part it from the others. "levels"
+// is a table like LEVELS, and "warn" the one of them that is shown as a warning when chosen.
+const choices = (chosen, choose, levels = LEVELS, warn = "full") =>
+  Object.entries(levels).flatMap(([level, [, icon, name]], index) => {
+    const part = button(level !== chosen ? "secondary" : level === warn ? "warn" : "primary", name, { icon, act: () => choose(level) });
     if (plain && level !== chosen) part[1] = ` ${icon} ${name} `;
     // Narrow, the others keep only their icon; all three can still be clicked.
     const shown = level === chosen ? [part[0], part[1], part[2]] : giving([part[0], part[1], part[2]], 7, ` ${icon} `);
@@ -932,19 +934,29 @@ async function clearCounts() {
 
 // Whether leaders may answer the confirmation boxes of their members, see prompts.mjs, and the
 // last answers they gave.
-const PROMPT_LEVELS = { notify: [" 只通知 ", "成员停在确认框上时通知领导，由你去回答"], low: [" 低风险 ", "领导可代答低风险的：信任团队自己的工作区、内容已信任过的钩子"], all: [" 全部 ", "领导可代答所有确认框，每次都会通知你"] };
+// The keys are the saved values; the rows are like those of LEVELS, for choices().
+const PROMPT_LEVELS = {
+  notify: ["dim", ICONS.notice, "Notify", "成员停在确认框上时通知领导，由你去回答"],
+  low: ["question", ICONS.lowRisk, "Low risk", "领导可代答低风险的：信任团队自己的工作区、内容已信任过的钩子"],
+  all: ["wait", ICONS.full, "All", "领导可代答所有确认框，每次都会通知你"],
+};
 function promptRows(width) {
   const saved = settings().prompts;
   const level = saved in PROMPT_LEVELS ? saved : "notify";
   const answers = read("prompt-answers.jsonl").split("\n").filter(Boolean).slice(-3).map((line) => parse(line, {})).reverse();
+  const [style, , , note] = PROMPT_LEVELS[level];
+  // The last answers of the leaders, newest first: ✅ or ❌, and the lines after it under the text.
+  const answer = ({ time = "", by, team, member, choice, option = "", result }) => {
+    const ok = result === "ok";
+    const text = `${ok ? ICONS.checked : ICONS.error} ${String(time).slice(11, 16)} ${clean(by)} 代答 ${clean(team)}:${clean(member)} → ${clean(choice)}. ${clean(option)}${ok ? "" : " failed"}`;
+    return wrapText(text, noteWidth(width) - 2, 3).map((line) => ({ parts: [[ok ? "dim" : "bad", `  ${line}`]] }));
+  };
   return [
     {},
-    { parts: [["bold", "  成员确认框"]] },
-    { parts: [["text", "  "], ...Object.entries(PROMPT_LEVELS).flatMap(([key, [name]], i) => [...(i ? [["text", " "]] : []), [key !== level ? "offButton" : key === "all" ? "warnButton" : "onButton", name, () => saveSettings({ prompts: key })]])] },
-    ...wrap(PROMPT_LEVELS[level][1], width - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
-    ...answers.flatMap(({ time = "", by, team, member, choice, option = "", result }) =>
-      wrap(`${time.slice(11, 16)} ${by} 代答 ${team}:${member} → ${choice}. ${option}${result === "ok" ? "" : "（失败）"}`, width - 4).map((line, i) => ({ parts: [[result === "ok" ? "dim" : "bad", `  ${i ? "  " : ""}${line}`]] })),
-    ),
+    { parts: [["text", `  ${ICONS.prompts} `], ["bold", "成员确认框"]] },
+    { parts: [["text", "  "], ...choices(level, (key) => saveSettings({ prompts: key }), PROMPT_LEVELS, "all")] },
+    ...wrapText(note, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
+    ...answers.flatMap(answer),
   ];
 }
 
