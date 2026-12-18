@@ -835,7 +835,8 @@ function syncRows(width) {
       { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
       ...(status === "syncing" ? lines(`${ICONS.sync} ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`.trimEnd(), "wait") : []),
       ...(status === "opening" ? lines(`${ICONS.work} 正在打开成员`, "wait") : []),
-      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error)}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
+      // Addresses are long and say little here; the log and the leader have them in full.
+      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error).replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "…")}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
       ...(status === "canceled" ? lines(`${ICONS.refuse} 已取消`, "bad") : []),
       { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
       ...(done ? [{ parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] }] : []),
