@@ -62,7 +62,7 @@ retry_open() {
   color="$(t capture-pane -ep -t "$sidebar" | grep -F "$1")"
   expect "approval error" "$color" '255;117;127'
   [[ ! -e "$base/$team" && -z "$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')" ]] || fail "state leaked for $team"
-  [[ "$(view)" != *' failed'* && "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」"* ]] || fail "settled $team"
+  [[ "$(cards)" != *' failed'* && "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」"* ]] || fail "settled $team"
   no_members
   wait_for '🚀 Open 2'
   approve
