@@ -145,7 +145,7 @@ export function workspacePath(root, team): { path, branch }
 
 // 依次运行 init、复制 local_manifests、sync、start；输出追加到 log；
 // onProgress({ step, progress }) 最多每秒一次（换步骤时立即报告一次，可以不受这一秒限制）。任何一步失败 reject(Error(简短原因))。
-// repo 不接终端时不输出进度，所以 init 之后允许跑一次 `repo list -p` 取项目列表，按已检出的项目数算进度；
+// repo 不接终端时不输出进度，所以 init 之后允许跑一次 `repo list -p --all` 取项目列表（不带 --all 只列已检出的，这时为空），按已检出的项目数算进度；
 // 它的命令和出错信息也要写进 log，失败只是没有进度，不算同步失败。它是本地操作，可以有 60 秒超时；init/sync/start 不设超时。
 // repo 命令：PATH 上的 repo，否则 <root>/.repo/repo/repo；都没有 reject("没有 repo 命令…")。
 // 子进程 stdin 为 ignore，env 加 GIT_TERMINAL_PROMPT=0，cwd 为 path，不设超时。
@@ -306,7 +306,7 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 
    **定下的规则**：原因里的 URL 在侧边栏上换成 `…`（在 `syncRows()` 里做）；任务文件和给领导的通知保留完整原因。
 3. **界面状态**，每个都在 36、26、60 列和 `NO_COLOR=1` 下用 `aligned`/`at_widths` 检查，并对照 `docs/sidebar-design.md` 第 8 节：`syncing`（📥 步骤 进度、只有 📂 行、`Cancel`）、`opening`（⏳ 正在打开成员，用一个在 hold 文件存在时延迟启动的假 claude 卡住）、`failed`、`canceled`、“已在 repo 工作区里”（领导在团队自己的 repo 工作区里再申请：一行 on 色 `📦 repo 工作区 名字`，没有开关和镜像行）、`workspace.problem`（领导工作区的 `.repo/manifests.git/config` 读不出：一行 bad 色 `❌ 读不出 repo 工作区：原因`，不能隔离，但可以不隔离直接打开，和 §5.4 一样：团队共用领导的目录，简报里没有 repo 工作区的内容）。`opening` 用测试里包装的 tmux 拦住打开成员的 `new-window` 来卡住（tmux 不等 claude 启动，延迟 claude 卡不住）。
-4. **大工作区**：`REPO_PROJECTS` 放 12 个项目，加上 local_manifests 的 `extra`，manifest 用 `boards/foo.xml`（领导的 `.repo/manifest.xml` 是 `<include name="boards/foo.xml">`）。期望：每个项目都在 `team/<团队>` 分支上；3 个成员分别在不同项目的子目录里，各自被映射到团队工作区里的对应目录；每个成员的 shell 里 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 存在并指向同一个公共缓存；`repo list -p` 的进度计数和项目数一致。
+4. **大工作区**：`REPO_PROJECTS` 放 12 个项目，加上 local_manifests 的 `extra`，manifest 用 `boards/foo.xml`（领导的 `.repo/manifest.xml` 是 `<include name="boards/foo.xml">`）。期望：每个项目都在 `team/<团队>` 分支上；3 个成员分别在不同项目的子目录里，各自被映射到团队工作区里的对应目录；每个成员的 shell 里 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 存在并指向同一个公共缓存；`repo list -p --all` 的进度计数和项目数一致。
 5. **暂停和恢复**：
    - 同步中途：这时团队还没有成员，侧边栏上不能出现暂停或恢复的入口；关掉再打开侧边栏，卡片还在，同步继续，完成后成员正常打开；同步中途领导的 pane 关掉：任务变成 `failed`，原因是“领导已经不在了”，不打开成员（只有成员、没有领导的团队没有意义；这是定下的规则 b）。
    - 同步完成后暂停再恢复：工作区、分支和本地修改都在，没有新的 repo 进程（已有，加下一条检查）。
