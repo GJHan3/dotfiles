@@ -266,3 +266,14 @@
 4. 升级后默认：全部 Default、只把测试设为便宜档（我们建议），还是直接用上面的整张建议表。
 5. 恢复团队用原模型（我们建议）还是当前设置。
 6. 领导能否在 propose_team 里建议模型（我们建议第一版不能；可选：只允许“降档”的建议，由用户点采纳）。
+
+## 用户的决定（领导 #1085，以本节为准，覆盖上文的建议和“需要用户决定的点”）
+1. 升级后的默认：只把“测试”降一档，其他角色全部 Default（跟随 agent 自己的默认，不加参数）。即 team.json 没有 `models` 键时，等同于：
+   `{ "tester": { "codex": { "model": "gpt-6.2-sol", "effort": "low" }, "claude": { "model": "sonnet", "effort": "low" } } }`，其余角色 Default。
+2. 测试用中档：Codex gpt-6.2-sol · low，Claude sonnet · low。
+3. 架构和研发默认仍是 Default，不主动设；Settings 的 Claude 选项里给 opus 标“推荐”（用户偏好 opus 而不是 fable）。models.json 的条目加 `"recommend": ["architect", "developer"]`。
+4. 恢复暂停的团队用原来的模型（存档里的 @agent_model / @agent_effort）；原模型不可用时改用当前设置，并在恢复结果里写明。
+5. 第一版领导不能在 propose_team 里指定模型。
+6. 价格档位：只标相对档位，models.json 顶部注明“相对档位，非官方价格”。Claude：fable > opus > sonnet > haiku；Codex：astra > sol > luna，同名的版本号新的更贵（如 6.3-astra > 6.2-astra）。tier 按这个顺序给。
+   - haiku：实现时先核实 `claude --model haiku` 是否被接受（例如在临时目录用一次最短的非交互调用看是否报模型错误，或查 `claude --help`/文档），不被接受就不列。
+- 实现仍等界面重设计和 repo隔离合进 main 后由领导另发任务。
