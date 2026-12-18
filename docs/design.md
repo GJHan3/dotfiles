@@ -523,3 +523,28 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   2. 第 268 行改成 `grep -F '🌱' || true`，没有匹配时由下一行的断言带着内容失败，不再悄悄退出。断言本身不变。
   3. team-fixture.bash 加 `trap '...' ERR`：被 `set -e` 结束时打印“脚本名: line N: exit S”，所有用 fixture 的测试以后都不会再悄悄失败。只是诊断。
 - 相关检查：syntax.sh、evolve.sh 连跑 3 次、background.sh、git diff --check。
+
+# 设计：第十五轮 CI 的两处 macOS 失败（领导 #1355，run 50402364081）
+## 1. restore.sh:203 “the work tree was not made again”
+- 根因（产品，竞争）：team.mjs `restore` 对每个成员并行调用 `ensureWorktree`（`Promise.all(saved.members…)`）。隔离组的架构和开发共用同一个工作区，于是两份 `git worktree prune` 和 `git worktree add` 同时跑在同一个仓库、同一个路径上：一个的 prune 会删掉另一个刚登记、还没检出完的工作区，另一个的 add 又因为路径已登记而失败。两个错误都被 `.catch(() => {})` 吞掉，结果目录不完整或没有。在 Linux 上用纯 git 复现：两份 prune+add 并行跑 30 次，有 2 次文件缺失；macOS 慢，更容易碰上。
+- 修法（研发，team.mjs）：`restore` 先把成员的 worktree 规格去重，再用 `for … of` 依次 `await ensureWorktree(spec)`，不再并行。`ensureWorktree` 本身不变。
+- 测试：restore.sh:203 的断言不变。这个竞争在 restore.sh 里只是偶发，不加新用例；修复后它就是确定的了。
+
+## 2. sidebar.sh:255 “the sidebar process … is left after kill-session”
+- 现象：新会话 four 里刚打开的侧边栏，kill-session 之后 15 秒进程还在。前面同一脚本里 kill-window、close.sh、q 三种关法都通过了。
+- 侧边栏退出靠三条路：SIGHUP 时 paneGone() 为真就 quit；stdout 写失败时同样检查；refresh 每轮开头连续 3 轮 tmux 失败就检查。stdin 结束或出错没有处理。
+- 本机（Linux）试验：kill-session 时 SIGHUP 在 tmux 删掉窗格之后才到，paneGone() 为真，进程立即退出。本机把 CPU 占满跑 sidebar.sh，也没能复现。
+- 推断的 macOS 差别（没有 macOS 机器，未证实）：本机再试：忽略 SIGHUP 时，kill-session 后 stdin 触发 'end'，没有处理器，进程一直活着。所以侧边栏实际上只靠 SIGHUP 那一次检查退出。
+  - 如果 macOS 上 SIGHUP 到达时窗格还在（和 Linux 的顺序不同），paneGone() 为假，这次 SIGHUP 就被忽略。
+  - 剩下只有 refresh：刚启动的第一轮要跑 `agent-msg list --all`、loadMachines、daemon hosts，每个最长 20 秒，期间不会开始下一轮。所以 15 秒内没有任何路径让它退出。
+  - 真实用户关掉会话后，也会留下孤儿 node 进程。
+- 修法（产品，研发，sidebar.mjs）：
+  1. `process.stdin.on("end")` 和 `process.stdin.on("error")`：都执行 `if (await paneGone()) quit();`。终端不在了，读就会结束，这一条不依赖信号顺序。
+  2. SIGHUP：paneGone() 为假时，每 0.5 秒再查一次，最多 10 次（5 秒），窗格不在了就 quit。客户端离开时也会收到 SIGHUP，那时窗格一直在，多查几次也无妨。
+  3. 不改 refresh 的超时。
+- 测试（测试成员，sidebar.sh）：断言不变（15 秒内必须退出）。wait_ended 失败时多打印 `ps -o pid,ppid,stat,etime,args -p $pid`，下次 macOS 再失败时能看出进程状态。
+- 相关检查：syntax.sh、sidebar.sh 连跑 3 次、test.sh（它调用 sidebar.sh）、git diff --check。
+- 补充（本机满载跑 sidebar.sh 第 4 次失败在 152 行 “the sidebar ended after clients attached and detached”，pid 变了）：
+  - 本机试过，tmux 对不存在的窗格 `display-message -p -t %99` 返回空输出、退出码 0。所以 `run` 返回 null，说明的是 tmux 命令本身失败了（负载下超时或启动失败），不是窗格不在了。
+  - 现在 paneGone() 把 null 也当成“不在了”。客户端离开时的 SIGHUP 碰上一次失败的查询，侧边栏就会误退出。
+  - 因此 quitWhenGone 只在查询成功、且结果显示窗格不在或已不是这个进程时才 quit。查询失败（null）就继续按 0.5 秒重查，10 次都失败（tmux 服务器多半已经没了）才 quit。refresh 里连续 3 轮失败再查的逻辑不变。

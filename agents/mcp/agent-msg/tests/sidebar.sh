@@ -82,7 +82,7 @@ wait_ended() { # <what>: its process is gone within 15 seconds
     ps -p "$pid" >/dev/null || return 0
     sleep 0.2
   done
-  fail "the sidebar process $pid is left after $1: $(ps -o args= -p "$pid")"
+  fail "the sidebar process $pid is left after $1:"$'\n'"$(ps -o pid,ppid,stat,etime,args -p "$pid")"
 }
 open_alone() { # a new window with only a sidebar, without remain-on-exit, so that its pane goes
   window=$(tmux new-window -d -t one: -P -F '#{window_id}' 'exec sleep 100000')

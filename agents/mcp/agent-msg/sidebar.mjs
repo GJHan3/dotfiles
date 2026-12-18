@@ -1533,11 +1533,15 @@ async function reloadAfterUpdate() {
 // Whether the pane no longer runs this program: it was closed, or respawned after an update.
 // tmux starts the program directly, or through strace and the like.
 const notOurs = (panePid) => panePid !== String(process.pid) && panePid !== String(process.ppid);
-const paneGone = async () => {
+// "gone", "here", or "unknown" when the tmux command failed: for a pane that is not there, tmux
+// prints nothing and succeeds.
+const paneState = async () => {
   const info = await run("tmux", ["display-message", "-p", "-t", own, "#{pane_id}\t#{pane_pid}"]);
-  const [pane, panePid] = (info ?? "").trimEnd().split("\t");
-  return pane !== own || notOurs(panePid);
+  if (info === null) return "unknown";
+  const [pane, panePid] = info.trimEnd().split("\t");
+  return pane !== own || notOurs(panePid) ? "gone" : "here";
 };
+const paneGone = async () => (await paneState()) !== "here";
 
 // A tmux command can fail once, such as when tmux is slow, so only give up after
 // QUIT_ROUNDS rounds in a row. Returns whether to quit.
@@ -1701,10 +1705,30 @@ process.stdout.on("error", async () => {
   if (await paneGone()) quit();
 });
 process.on("SIGTERM", quit);
-// tmux also sends a hangup when a client leaves, so check that the pane is really gone.
-process.on("SIGHUP", async () => {
-  if (await paneGone()) quit();
-});
+// A hangup, or the end of the input, says the pane may be gone: then quit. Both can come before
+// tmux removed the pane (kill-session ends the input before the hangup), so look again every half
+// second, 10 times. tmux also sends a hangup when a client leaves: the pane stays, and so does
+// this. A tmux command that failed, as when tmux is busy, is no sign: only 10 failures quit.
+let checkingGone = false;
+async function quitWhenGone() {
+  if (checkingGone) return;
+  checkingGone = true;
+  try {
+    let failed = 0;
+    for (let tries = 0; tries < 10; tries++) {
+      if (tries) await new Promise((resolve) => setTimeout(resolve, 500));
+      const state = await paneState();
+      if (state === "gone") quit();
+      if (state === "unknown") failed++;
+    }
+    if (failed === 10) quit();
+  } finally {
+    checkingGone = false;
+  }
+}
+process.on("SIGHUP", quitWhenGone);
+process.stdin.on("end", quitWhenGone);
+process.stdin.on("error", quitWhenGone);
 refresh();
 
 // For retro-view.mjs and repo-view.mjs, which draw their rows with these.
