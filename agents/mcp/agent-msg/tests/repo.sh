@@ -300,9 +300,17 @@ restore_team
 check_dir 内核:开发 "$leader"
 check_dir 内核:架构 "$leader"
 notice '不在了'
-restored="$(cat "$TEST_DIR/args-$(named 内核:开发)")"
-expect 'restore warning' "$restored" '先不要改文件'
-[[ "$restored" != *'你们在独立的 repo 工作区'* ]] || fail "briefing still claims isolation"
+check_restored_briefing() {
+  local restored roster
+  restored="$(cat "$TEST_DIR/args-$(named "内核:$1")")"
+  expect 'restore warning' "$restored" '先不要改文件'
+  [[ "$restored" != *'独立的 repo 工作区'* ]] || fail "briefing still claims isolation"
+  roster="$(awk -v heading="$2：" '$0 == heading { found=1; next } found && !/^- / { exit } found { print }' <<<"$restored")"
+  expect "$1: $2" "$roster" "- $3"
+  [[ "$roster" != *"- $1"* ]] || fail "$1 listed as own teammate: $roster"
+}
+check_restored_briefing 开发 团队其他人 架构
+check_restored_briefing 架构 你的组员 开发
 expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "$tree‖team/内核‖repo"
 [[ ! -e "$tree" && -z "$(find "$base" -mindepth 1 -type d)" ]] || fail "workspace recreated"
 msg team --from "$sidebar" pause "$(named 内核:开发)"
