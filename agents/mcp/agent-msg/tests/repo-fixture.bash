@@ -165,6 +165,12 @@ at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
   for width in 36 26 60; do
     t resize-pane -t "$sidebar" -x "$width"
     aligned "$1 at $width columns"
+    # At 36 columns the repo row, its folder in one row and at most a warning about space, and
+    # then the mirror: no more than 4 rows from 📦 to 🪞. An error there is shown whole.
+    if [[ "$width" == 36 && "$(view)" == *'📦 Repo workspace'*'🪞'* && "$(view | sed -n '/📦 Repo workspace/,/🪞/p')" != *'❌'* ]]; then
+      rows="$(view | awk '/📦 Repo workspace/ { start = NR } /🪞/ && start { print NR - start; exit }')"
+      ((rows <= 4)) || fail "the repo workspace takes $rows rows before the mirror at 36 columns: $(view)"
+    fi
     if [[ -n "${2:-}" ]]; then "$2" "$width"; fi
   done
   t resize-pane -t "$sidebar" -x 112
@@ -182,10 +188,10 @@ proposal() {
   expect "proposal" "$output" "Nothing is open yet"
   sidebar="$(t list-panes -t "$2" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  wait_for "组队申请 $1" # the companion proposal of the integration team may be listed already
+  wait_for "New team $1" # the companion proposal of the integration team may be listed already
   click 'Review' right
   expect_repo_default
-  [[ "$(view)" != *'git 独立工作区'* ]] || fail "git isolation in a repo workspace"
+  [[ "$(view)" != *'git worktree'* ]] || fail "git isolation in a repo workspace"
   wait_for '🪞'
   [[ "$(view)" != *'.xml @ main'* ]] || fail "old manifest row still visible"
   [[ "$(view)" != *file://* ]] || fail "the URL of the manifest is shown: $(view)"

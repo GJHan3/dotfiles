@@ -79,13 +79,14 @@ for mode in color NO_COLOR; do
       expect "danger in red" "$(grep -F 'git push' <<<"$styled" | head -n 1)" '38;2;255;117;127'
     else
       [[ "$styled" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR"
-      expect "short edit button" "$view" '[✎'
+      expect "short edit button" "$view" '[📝'
     fi
     # The settings have one row for the rules and skills, which opens 🌱 Active.
     place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🔧' <<<"$(t capture-pane -pt "$button")")"
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     wait_sidebar '🌱 Rules'
-    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click 'Open' <<<"$(t capture-pane -pt "$button")")"
+    # Open on the row of the rules: the repo section above has buttons of its own.
+    place="$(node "$PROGRAM_DIR/tests/evolve-test.mjs" click Open '🌱 Rules' <<<"$(t capture-pane -pt "$button")")" || fail "no Open for the rules"
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     wait_sidebar 'S1'
     view="$(t capture-pane -pt "$button")"

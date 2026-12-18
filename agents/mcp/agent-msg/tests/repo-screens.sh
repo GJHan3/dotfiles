@@ -114,16 +114,16 @@ check_settings() {
   wait_for '已恢复默认'
   node -e 'if ("workspaces" in require(process.argv[1]).repo) process.exit(1)' "$settings"
   click_action Workspaces Browse
-  wait_for '📦 repo 工作区放在哪'
+  wait_for '📦 Workspace root'
   [[ "$(view)" =~ 可用\ [0-9]+\ GB ]] || fail "no available space: $(view)"
   click 'Leader dir' right # Home
   wait_for '不能是主目录本身'
   click 'Use this' right
-  expect "Home rejected" "$(view)" '📦 repo 工作区放在哪'
+  expect "Home rejected" "$(view)" '📦 Workspace root'
   click '📁 git'
   wait_for '在 git 仓库'
   click 'Use this' right
-  expect "repository rejected" "$(view)" '📦 repo 工作区放在哪'
+  expect "repository rejected" "$(view)" '📦 Workspace root'
   node -e 'if ("workspaces" in require(process.argv[1]).repo) process.exit(1)' "$settings"
   click '🔼 ..'
   click '📁 chosen'
@@ -167,7 +167,7 @@ for mode in color plain; do
   wait_for '(0/3)'
   check_card syncing '📥 sync'
   click Cancel right
-  check_card canceled '🚫 已取消'
+  check_card canceled '🚫 canceled'
   close_job ' canceled'
   rm "$TEST_DIR/hold"
   set_repo_root "$leader/bad"
@@ -204,7 +204,7 @@ for mode in color plain; do
   click_action Change Clear
   click '🔙 Back'
   click_action Workspaces Browse
-  wait_for '📦 repo 工作区放在哪'
+  wait_for '📦 Workspace root'
   click '📁 next'
   click 'Use this' right
   wait_for '已改成 ~/chosen/next'
@@ -239,18 +239,18 @@ for mode in color plain; do
   proposal "$team" %0
   touch "$TEST_DIR/opening"
   click '🚀 Open 2' right
-  check_card opening '⏳ 正在打开成员'
+  check_card opening '⏳ opening members…'
   rm "$TEST_DIR/opening"
   wait_team "$team"
   # Adding someone to an isolated team reuses the workspace and branch.
-  review "$team" "📦 Repo workspace team/$team" 团队加人
+  review "$team" "📦 Repo workspace team/$team" 'Add members'
   check_screen existing '📦 Repo workspace' '79;214;190'
   click Refuse
   msg team --from "$sidebar" pause "$(named "$team:开发")"
 
   config="$leader/.repo/manifests.git/config"
   mv "$config" "$TEST_DIR/saved-config"
-  review "共享$mode" '❌ 读不出 repo 工作区' 组队申请
+  review "共享$mode" '❌ 读不出 repo 工作区' 'New team'
   check_screen unreadable '❌ 读不出' '255;117;127'
   click '🚀 Open 2' right
   wait_team "共享$mode"
@@ -289,7 +289,7 @@ wait_for 'AGENT_MSG_REPO_WORKSPACES'
 expect "read-only preview" "$(view)" '📦 Repo'
 click '🔙 Back'
 wait_for '🚀 Open 2'
-[[ "$(view)" != *'📦 repo 工作区放在哪'* ]] || fail "env path editable"
+[[ "$(view)" != *'📦 Workspace root'* ]] || fail "env path editable"
 click '🚀 Open 2' right
 wait_team 环境
 check_cache 环境:开发 "$HOME/env-dl" "$HOME/env-ccache"

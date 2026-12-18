@@ -79,13 +79,15 @@ for mode in color NO_COLOR; do
     [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
     # The main page has one row for what waits; it opens the cards in 🌱 Pending.
     click '🌱 2 pending'
-    check_view 'New rule' 'refs' 'target' 'same target' '✓' '✎' '✗' 'Revoke?' '耗时增加' 'Revoke' 'Keep'
-    if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[✎' '[✗'; fi
+    check_view 'New rule' 'refs' 'target' 'same target' '✓' '📝' '✗' 'Revoke?' '耗时增加' 'Revoke' 'Keep'
+    if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[📝' '[✗'; fi
     if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
     # The settings have one row for the rules, which opens 🌱 Active.
     click '🔧'
     check_view '🌱 Rules' 'Msg limit'
-    click 'Open'
+    # Open on the row of the rules: the repo section above has buttons of its own.
+    place="$(t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/evolve-test.mjs" click Open '🌱 Rules')" || fail "no Open for the rules"
+    t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     check_view 'R3' 'trial'
     click 'R3'
     check_view '核对测试范围' 'from' '! Revoke'
@@ -98,7 +100,7 @@ for mode in color NO_COLOR; do
     click '🌱 2 pending'
     wait_sidebar 'New rule'
     if [[ $width == 36 ]]; then
-      click '✎'
+      click '📝'
       wait_sidebar '核对投递时间'
     fi
     if [[ $mode == color ]]; then

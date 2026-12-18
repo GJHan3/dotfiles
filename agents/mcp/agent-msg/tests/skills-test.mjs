@@ -270,7 +270,7 @@ if (phase === "screen") {
   const joined = view.replace(/[│\s]/gu, "");
   assert(joined.includes(command.replace(/\s/g, "")), "the command is cut\n" + view);
   for (const text of ["New skill", "verify", run, "需要用户在终端输入", "check test -d /tmp",
-    "refs #42", "like check", "✓", "✎", "✗"]) {
+    "refs #42", "like check", "✓", "📝", "✗"]) {
     assert(joined.includes(text.replace(/\s/g, "")), text + "\n" + view);
   }
 }
