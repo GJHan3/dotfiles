@@ -31,7 +31,7 @@ export const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r
 // Returns a function that tells whether this program was updated, such as by a git pull. It says so
 // only once the files have stayed the same since the last call, because they are replaced one after
 // the other; "missing" means that they are gone.
-const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "daemon.mjs"];
+const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs"];
 export function watchProgram() {
   const version = () => {
     try {
@@ -53,7 +53,7 @@ export function start() {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   chmodSync(stateDir, 0o700);
   // The daemon outlives the agent that starts it, so do not hand it that agent's environment.
-  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK"];
+  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY"];
   const env = Object.fromEntries(keep.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
   spawn(process.execPath, [join(directory, "daemon.mjs"), "run"], { cwd: "/", env, detached: true, stdio: "ignore" }).unref();
 }
@@ -83,7 +83,8 @@ export async function requestOrStart(body) {
   }
 }
 
-// What the receiving agent reads. The first line says whether an answer is expected.
+// What the receiving agent reads. The first line says whether an answer is expected. A notice
+// from the program itself has "system": true for a choice of the user in the sidebar, or its last line.
 export function compose({ id, type, replyTo, route, body, machine, system }) {
   const title = { question: `提问 #${id}`, reply: `回复 #${id}，回答 #${replyTo}`, notice: `通知 #${id}` }[type];
   const lines = [`[agent-msg ${title}] ${route}　${type === "question" ? "需要回复" : "不用回复"}`, body, ""];
@@ -93,7 +94,7 @@ export function compose({ id, type, replyTo, route, body, machine, system }) {
       `完成后用 agent-msg 的 send_message 工具回复：type=reply，reply_to=${id}。没有这个工具就运行：agent-msg reply ${id} "内容"`,
       "不能回复时，请在这里告诉你的用户原因。",
     );
-  else if (system) lines.push("这是用户在 AI中心里的操作，由程序转达。");
+  else if (system) lines.push(typeof system === "string" ? system : "这是用户在 AI中心里的操作，由程序转达。");
   else lines.push(`发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户。`);
   return lines.join("\n");
 }

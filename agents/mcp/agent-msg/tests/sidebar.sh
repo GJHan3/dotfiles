@@ -276,6 +276,8 @@ client=$(tmux list-clients -F '#{client_name}' | head -n 1)
 tmux switch-client -c "$client" -t three
 wait_count three: 1 "switch-client"
 tmux switch-client -c "$client" -t two
+# Let the asynchronous client-session-changed hook finish before killing the sidebar.
+wait_count two:0 1 "switch-client back to two"
 # Loading the config again keeps the switch as it is, on and off.
 tmux source-file "$CONFIG"
 switch_on || fail "source-file turned the switch off"

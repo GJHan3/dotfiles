@@ -3,44 +3,10 @@
 # and conversations in a private home directory.
 set -euo pipefail
 
-PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TEST_DIR="$(mktemp -d /tmp/agent-restore.XXXXXX)"
-unset TMUX TMUX_PANE CODEX_HOME
-[[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
-NODE="$(node -p process.execPath)"
-NODE_LIB="$(dirname "$(dirname "$NODE")")/lib" # Homebrew's node needs its library
-mkdir -p "${TEST_DIR}/home" "${TEST_DIR}/state" "${TEST_DIR}/config" "${TEST_DIR}/bin" "${TEST_DIR}/项目"
-export HOME="${TEST_DIR}/home" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_CHECK=2 AGENT_MSG_SELF_CHECK=0
-t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
-cleanup() {
-  t kill-server 2>/dev/null || true
-  node "${PROGRAM_DIR}/daemon.mjs" stop >/dev/null 2>&1 || true
-  rm -rf "$TEST_DIR"
-}
-trap cleanup EXIT
-fail() {
-  echo "restore test failed: $*" >&2
-  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg restore test::%s\n' "${*//$'\n'/%0A}"
-  exit 1
-}
-expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
-msg() { TMUX="$(t display-message -p '#{socket_path},#{pid},0')" "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
-for agent in claude codex; do
-  cp "$NODE" "${TEST_DIR}/bin/${agent}"
-  printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${HOME}/.bashrc"
-done
-start_tmux() { # <session>: with a claude
-  t -f /dev/null new-session -d -s "$1" -x 200 -y 50 -c "${TEST_DIR}/项目" "exec /bin/bash -ic claude"
-  t set-option -g default-shell /bin/bash
-}
-wait_list() { # wait until the list has a text
-  local i
-  for ((i = 0; i < 100; i++)); do
-    [[ "$(msg list --all)" != *"$1"* ]] || return 0
-    sleep 0.2
-  done
-  fail "'$1' is not in: $(msg list --all)"
-}
+# CI runs this script on both platforms, including tmux versions without modal panes.
+"$(dirname "$0")/layout.sh"
+source "$(dirname "$0")/team-fixture.bash"
+
 # The program behind a pane, and its arguments.
 process_of() { pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1; }
 arguments_of() { ps -ww -o args= -p "$(process_of "$1")"; }
@@ -57,6 +23,8 @@ printf '{"team":"贪吃蛇","members":[{"name":"架构","expert":"架构","type"
   "${TEST_DIR}/项目" "${TEST_DIR}/项目" "${TEST_DIR}/项目" | msg team --from "$button" open 1
 wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
+
+check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
 
 # Claude keeps the conversation of each process, and Codex a file that begins with the briefing.
 mkdir -p "${HOME}/.claude/sessions" "${HOME}/.claude/projects/x" "${HOME}/.codex/sessions/2026/12/14"
@@ -98,6 +66,7 @@ wait_list 'role: 只写核心代码'
 wait_list 'leader of: 贪吃蛇'
 expect "session" "$(t display-message -p -t "$restored" '#{session_name}')" '工作'
 sleep 1
+check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
 expect "the leader goes on" "$(arguments_of "$restored")" "--resume ${leader}"
 expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--resume ${lead}"
 expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"

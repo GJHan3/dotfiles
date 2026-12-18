@@ -7,6 +7,7 @@
 // questions, and collects the answers. The other machine cannot start a conversation here.
 // common.mjs has the shared helpers, store.mjs the saved state, ssh.mjs the connections, and
 // remote.mjs the work with other machines.
+import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -14,6 +15,7 @@ import { cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, request, requ
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
 import { createStore } from "./store.mjs";
+import { followServers } from "./size.mjs";
 
 const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
@@ -24,14 +26,82 @@ const SSH_REPLY_MS = 20000; // like REPLY_MS, for another machine
 const SELF_CHECK_MS = 10 * 60 * 1000;
 const VISIT_MS = 10000; // how long a lookup waits for the machines behind ssh panes; only connecting takes long
 
+// Exit statuses of "agent-msg.sh deliver" and "submit-left" for a message that was not submitted:
+// it is in the input box, or it could not be seen there after pasting.
+const STUCK = 76;
+const STUCK_UNSEEN = 77;
+const STUCK_RETRY_MS = Number(process.env.AGENT_MSG_STUCK_RETRY || 15) * 1000; // how often Enter is tried again
+const STUCK_NOTIFY_MS = Number(process.env.AGENT_MSG_STUCK_NOTIFY || 30) * 1000; // when the sender and the leader are told
+
+// Runs tmux on the server of a job, for what agent-msg.sh has no command for.
+const tmuxOf = (job, ...args) =>
+  new Promise((resolve) => {
+    const env = { ...process.env, TMUX: job.tmux };
+    delete env.TMUX_PANE;
+    execFile("tmux", args, { env, timeout: 10000 }, (error, stdout) => resolve(error ? "" : stdout.replace(/\n$/, "")));
+  });
+
 // Types messages into the panes, in order for each target, and reminds the user of questions
-// without an answer.
-function createDelivery({ state, save, runScript, finish }, remote) {
+// without an answer. A message that stays in the input box keeps its place at the head of the
+// queue: Enter is tried again now and then, and the sender and the leader are told once.
+function createDelivery({ state, waiting, save, record, runScript, finish }, remote, notify) {
   const busy = new Set(); // targets being delivered to right now
+  const becomeStuck = (job, code, text) => {
+    const now = Date.now();
+    job.stuck = { since: job.stuck?.since ?? now, last: now, detail: text || "Enter did nothing", tries: (job.stuck?.tries ?? 0) + 1, notified: job.stuck?.notified, seen: code === STUCK || Boolean(job.stuck?.seen) };
+    save();
+    // The sender learns at once why it is not delivered yet.
+    const answer = waiting.get(job.id);
+    if (!answer) return;
+    waiting.delete(job.id);
+    record(job, "queued", job.stuck.detail);
+    answer({ status: "queued", detail: `stuck: ${job.stuck.detail}` });
+  };
+  // Tell the sender and the leader of the target's team, once, through the queue like all others.
+  const tellStuck = async (job) => {
+    job.stuck.notified = Date.now();
+    save();
+    const after = state.jobs.filter((other) => other.key === job.key && other !== job).length;
+    const text = `${job.to}（${job.target}）的输入框里有消息 #${job.id} 没有提交（${job.stuck.detail}），它之后的 ${after} 条消息在排队。`;
+    runScript(job, ["notice", `message ${job.id} → ${job.to} is stuck in the input box; press Enter in ${job.target}`]);
+    if (job.system) return; // a notice about a notice would only add to the queue
+    const body = `${text}\n处理：在那个面板按回车；面板太小时先 tmux resize-pane -Z -t ${job.target} 放大再按回车。agent-msg 会继续每 ${STUCK_RETRY_MS / 1000} 秒重试。`;
+    const lead = await tmuxOf(job, "display-message", "-p", "-t", job.target, "#{@agent_lead}");
+    const told = new Set([job.target]);
+    for (const pane of [job.sender, lead]) {
+      if (!/^%\d+$/.test(pane ?? "") || told.has(pane)) continue;
+      told.add(pane);
+      const name = await tmuxOf(job, "display-message", "-p", "-t", pane, "#{?#{@pane_name},#{@pane_name},#{@agent_name}}");
+      if (!(await tmuxOf(job, "display-message", "-p", "-t", pane, "#{pane_id}"))) continue; // closed meanwhile
+      notify({ action: "submit", type: "notice", system: "这是 agent-msg 程序自动发出的通知。", sender: "", target: pane, from: "agent-msg", to: name || pane, route: `agent-msg → ${name || pane}`, body, tmux: job.tmux });
+    }
+  };
+  // A message that was not submitted: press Enter again now and then, while it is still ours.
+  const retry = async (job) => {
+    const now = Date.now();
+    if (now - job.stuck.since > EXPIRE_MS) return finish(job, "failed", `stayed in the input box of ${job.to} (${job.target}): ${job.stuck.detail}`);
+    if (!job.stuck.notified && now - job.stuck.since >= STUCK_NOTIFY_MS) await tellStuck(job);
+    if (now - job.stuck.last < STUCK_RETRY_MS) return;
+    const { code, text } = await runScript(job, ["submit-left", job.target], job.text);
+    if (code === STUCK || code === STUCK_UNSEEN) return becomeStuck(job, STUCK, text);
+    if (code !== 0) return finish(job, "failed", text);
+    if (job.stuck.seen) return finish(job, "delivered", `submitted after ${job.stuck.tries + 1} tries`);
+    // It was never seen in the box, and is not there now. With an empty box it was not typed in:
+    // type it once more, and give up the second time.
+    if ((await runScript(job, ["ready", job.target])).code !== 0) {
+      job.stuck.last = Date.now();
+      return save();
+    }
+    if (job.retyped) return finish(job, "failed", `the text never appeared in the input box of ${job.to} (${job.target})`);
+    job.retyped = true;
+    delete job.stuck;
+    save();
+  };
   const deliver = async (job) => {
     busy.add(job.key);
     try {
       if (job.host) return await remote.deliver(job);
+      if (job.stuck) return await retry(job);
       let { code, text } = await runScript(job, ["ready", job.target]);
       if (code === 0 && job.via)
         ({ code, text } = await remote.prepareVisitor(job).catch((error) => ({ code: error.fatal ? 1 : NOT_READY, text: error.message })));
@@ -43,6 +113,7 @@ function createDelivery({ state, save, runScript, finish }, remote) {
         job.delivering = false;
       }
       if (code === 0) finish(job, "delivered", "");
+      else if (code === STUCK || code === STUCK_UNSEEN) becomeStuck(job, code, text);
       else if (code !== NOT_READY) finish(job, "failed", text);
       else if (Date.now() - job.created > EXPIRE_MS) finish(job, "expired", "the agent never had an empty input box");
       else save();
@@ -106,6 +177,7 @@ function createSubmit({ state, waiting, save, record, useServer }, tick) {
     }
     const job = { id: state.next++, created: Date.now(), key: host ? `ssh ${host}` : `${tmux} ${target}`, type, replyTo, sender, target, from, to, body, tmux, host, address, remote, via, route: via && route };
     if (raw) job.type = "user";
+    if (system) job.system = true;
     job.text = raw ? body : compose({ ...job, route, machine: remote?.machine, system });
     if (job.type === "question") state.questions.push({ id: job.id, created: job.created, sender, target, from, to, tmux, host: host ?? via, remote });
     state.jobs.push(job);
@@ -158,8 +230,9 @@ async function runDaemon() {
   const store = createStore();
   const { state, waiting, save, runScript, finish, useServer } = store;
   const remote = createRemote(store);
-  const { tick, remind, busy } = createDelivery(store, remote);
-  const submit = createSubmit(store, tick);
+  let submit;
+  const { tick, remind, busy } = createDelivery(store, remote, (request) => submit(request, () => {}));
+  submit = createSubmit(store, tick);
   let socketInode;
 
   const stop = () => {
@@ -238,6 +311,7 @@ async function runDaemon() {
     }
     tick();
     remind();
+    followServers(state.servers); // team windows that were sized without a client
   }, TICK_MS);
   let checked = Date.now();
   setInterval(async () => {
@@ -288,6 +362,8 @@ async function main([action, ...args]) {
     if (host && result.status === "delivered") return console.log(`${name} #${result.id} sent to ${to}${result.detail ? `, ${result.detail}` : ""}. ${wait}`);
     if (host && result.status === "queued") return console.log(`${name} #${result.id} queued: ${host} cannot be reached yet (${result.detail}). It is sent automatically, so do not send it again. ${wait}`);
     if (result.status === "delivered") return console.log(`${name} #${result.id} sent to ${to} (${target}). ${wait}`);
+    if (result.status === "queued" && result.detail?.startsWith("stuck: "))
+      return console.log(`${name} #${result.id} is in the input box of ${to} (${target}) but was not submitted (${result.detail.slice(7)}). agent-msg keeps pressing Enter, and tells you and the leader if it stays there, so do not send it again. ${wait}`);
     if (result.status === "queued")
       return console.log(`${name} #${result.id} queued: ${to} (${target}) is busy, in a dialog, or the user is typing there. It is delivered automatically, so do not send it again. ${wait}`);
     throw new Error(`not sent: ${result.detail}`);
@@ -312,7 +388,8 @@ async function main([action, ...args]) {
   if (!result) return console.log("The daemon is not running; the next message starts it.");
   if (action === "stop") return console.log(`Daemon stopped.${result.queued ? ` ${result.queued} queued message(s) are kept for the next start.` : ""}`);
   console.log(`Daemon running: pid ${result.pid}, since ${time(result.started)}, ${result.jobs.length} message(s) queued.`);
-  for (const job of result.jobs) console.log(`  #${job.id} ${job.type}  ${job.from} → ${job.to}  since ${time(job.created)}`);
+  for (const job of result.jobs)
+    console.log(`  #${job.id} ${job.type}  ${job.from} → ${job.to}  ${job.stuck ? `stuck since ${time(job.stuck.since)}: ${job.stuck.detail}` : `since ${time(job.created)}`}`);
   const open = result.questions.filter((question) => question.delivered && !question.answered);
   console.log(`${open.length} question(s) waiting for an answer.`);
   for (const question of open) console.log(`  #${question.id}  ${question.from} → ${question.to}  for ${Math.floor((Date.now() - question.delivered) / 60000)} min`);

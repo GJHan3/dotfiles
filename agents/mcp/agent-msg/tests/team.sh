@@ -286,6 +286,10 @@ named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "
 first="$(t list-panes -t 登录组 -F '#{pane_id} #{@pane_name}' | awk '$2 ~ /^开发/ { print $1 }')"
 second="$(named 登录组:架构)"
 reviewer="$(named 登录组:审查)"
+# The client is already attached. Members follow its usable dimensions immediately.
+dimensions='#{window_width}x#{window_height}:#{@agent_msg_fixed_size}'
+[[ "$(t display-message -pt "$reviewer" "$dimensions")" == "$(t display-message -pt %0 "$dimensions")" &&
+   -z "$(t display-message -pt "$reviewer" '#{@agent_msg_fixed_size}')" ]] || fail "team did not follow the attached client"
 expect "changed directory" "$(t display-message -p -t "$second" '#{pane_current_path}')" '项目 1/接口#(touch ran)'
 expect "directory" "$(t display-message -p -t "$first" '#{pane_current_path}')|" '项目 1|'
 [[ -z "$(find "$TEST_DIR" "$HOME/ran" -name ran 2>/dev/null)" ]] || fail "a directory ran a command"

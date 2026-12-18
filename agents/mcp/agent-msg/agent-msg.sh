@@ -17,6 +17,9 @@ HOSTS_FILE="${XDG_CONFIG_HOME:-${HOME}/.config}/agent-msg/hosts" # SSH names, on
 # Agents may start this with a short PATH.
 PATH="${PATH}:/opt/homebrew/bin:/usr/local/bin:${HOME}/.local/bin"
 NOT_READY=75 # tells the daemon to try again later
+STUCK=76 # the text is in the input box, but was not submitted
+STUCK_UNSEEN=77 # the text could not be seen in the input box after pasting; Enter was not pressed
+ENTER_WAITS='0.2 1 2' # seconds before each Enter, until the text has left the input box
 
 # tmux replaces the prompt characters with "_" unless the locale is UTF-8.
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
@@ -398,7 +401,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -738,9 +741,10 @@ in_input_box() {
   [[ "$BOX" == '›'* || "$BELOW" =~ ^$'\n'' '*──── || "$BELOW" =~ ^$'\n'' '*$'\n'' '*──── ]]
 }
 
-# Type a finished message (stdin) into a pane. Only the daemon calls this.
+# Type a finished message (stdin) into a pane. Only the daemon calls this. It checks the end of
+# the message, not its start: in a low pane the start of a long text scrolls out of the box.
 deliver() {
-  local sender=$1 target=$2 text buffer="agent-msg-$$" i
+  local sender=$1 target=$2 text buffer="agent-msg-$$" i wait
   text=$(cat)
   check_ready "$target"
 
@@ -749,47 +753,119 @@ deliver() {
   # Press Enter only once the text is in the box, never into something else.
   for ((i = 0; i < 20; i++)); do
     sleep 0.2
-    is_ready "$target" || break
+    read_screen "$target" && holds "$text" && break
   done
   if ((i == 20)); then
-    notice "a message may be left in the input box of $(label "$target"); check that pane"
-    die "the text was not accepted by $target; the user was told to check that pane"
-  fi
-  if [[ "$text" == '[agent-msg '* ]]; then
-    tmux capture-pane -p -t "$target" | grep -qE 'agent-msg|Pasted|pasted' ||
-      die "the text was not accepted by $target; check that pane"
+    echo "the text did not show up in the input box after pasting, so Enter was not pressed"
+    exit "$STUCK_UNSEEN"
   fi
   if [[ -n "$(ssh_host "$target")" ]]; then
-    read_screen "$target"
     in_input_box || [[ "$ABOVE" == *$'\n''› [agent-msg '* || "$ABOVE" == *$'\n''› [Pasted'* ]] ||
       die "the text is not in the input box of $target, so it was not sent; check that pane"
   fi
-  tmux send-keys -t "$target" Enter
-  # Some agents ignore Enter at times, and the text stays in the box. Try once more, and else
-  # tell the user rather than leave it there unnoticed.
-  if ! left_box "$target" "$text"; then
-    tmux send-keys -t "$target" Enter
-    if ! left_box "$target" "$text"; then
-      notice "a message stayed in the input box of $(label "$target"); check that pane"
-      die "the message stayed in the input box of $(label "$target"), so it was not sent; the user was told to check that pane"
+  # An agent can still be busy with the paste. Enter itself works then too, but is tried again.
+  for wait in $ENTER_WAITS; do
+    sleep "$wait"
+    if press_enter "$target" "$text"; then
+      # The target may be in a session the user is not looking at.
+      [[ "$(show "$sender" '#{session_id}' 2>/dev/null)" == "$(show "$target" '#{session_id}')" ]] ||
+        notice "$(label "$sender") → $(label "$target")"
+      return 0
     fi
-  fi
-  # The target may be in a session the user is not looking at.
-  [[ "$(show "$sender" '#{session_id}' 2>/dev/null)" == "$(show "$target" '#{session_id}')" ]] ||
-    notice "$(label "$sender") → $(label "$target")"
+  done
+  stuck_reason "$target"
+  exit "$STUCK"
 }
 
-# Whether a text left the input box after Enter, within 3 seconds: the box is empty, or the
-# end of the text is no longer where the cursor is. A long text is shown as "[Pasted ...]".
-left_box() {
-  local end=${2##*$'\n'} i
-  end=${end: -6}
+# For a message that was left in the input box: press Enter once more, but only while the box
+# still ends with that message (stdin), so never on what the user types. Exits 0 once it is
+# no longer there, else with STUCK.
+submit_left() {
+  local target=$1 text
+  text=$(cat)
+  same_server || die "tmux was restarted"
+  read_screen "$target" || die "the agent in $target is gone"
+  holds "$text" || exit 0
+  press_enter "$target" "$text" && exit 0
+  stuck_reason "$target"
+  exit "$STUCK"
+}
+
+# One line for the daemon about a message that stays in the box. After read_screen.
+stuck_reason() {
+  if screen_working; then
+    echo "the text is in the input box of $(label "$1") while it works; Enter did nothing"
+  else
+    echo "the text is in the input box of $(label "$1"); Enter did nothing"
+  fi
+}
+
+# Press Enter and tell whether the text left the input box within 3 seconds. Only while the box
+# still ends with the text: the user may have typed after it meanwhile, and then it is no longer
+# ours to submit, so it counts as gone.
+press_enter() {
+  read_screen "$1" || return 0
+  holds "$2" || return 0
+  tmux send-keys -t "$1" Enter
+  submitted "$1" "$2"
+}
+submitted() {
+  local i
   for ((i = 0; i < 15; i++)); do
     read_screen "$1" || return 0
-    screen_ready || [[ "$BOX" != *"$end"* && "$BOX" != *'[Pasted'* ]] && return 0
+    screen_ready || ! holds "$2" && return 0
     sleep 0.2
   done
   return 1
+}
+
+# What the input box holds, after read_screen, without any white space or prompt character, so
+# that wrapped lines and indents do not matter: the lines between the borders above and below
+# the cursor; without them, the line of the cursor and the lines next to it up to an empty one.
+box_text() {
+  local rest=${ABOVE//[!$'\n']/} text
+  text=$(printf '%s\n%s%s\n' "$ABOVE" "$BOX" "$BELOW" | awk -v cursor=$((${#rest} + 2)) '
+    { line[NR] = $0 }
+    END {
+      for (i = cursor - 1; i >= 2; i--) if (index(line[i], "────")) { top = i; break }
+      for (i = cursor + 1; i <= NR; i++) if (index(line[i], "────")) { bottom = i; break }
+      if (top && bottom) { first = top + 1; last = bottom - 1 }
+      else {
+        first = last = cursor
+        while (first > 2 && cursor - first < 20 && line[first - 1] ~ /[^ \t]/) first--
+        while (last < NR && last - cursor < 20 && line[last + 1] ~ /[^ \t]/) last++
+      }
+      for (i = first; i <= last; i++) print line[i]
+    }')
+  squeeze "$text"
+}
+# A text without white space, prompt characters, and the arrows that Codex shows in a box
+# that scrolls.
+squeeze() {
+  local text=${1//[[:space:]]/}
+  text=${text//$'\xc2\xa0'/}
+  text=${text//❯/}
+  text=${text//›/}
+  text=${text//↑/}
+  text=${text//↓/}
+  printf '%s' "${text//>/}"
+}
+# The last characters of a message, as box_text shows them.
+tail_key() {
+  local text
+  text=$(squeeze "$1")
+  ((${#text} <= 16)) || text=${text: -16}
+  printf '%s' "$text"
+}
+# Whether the input box still holds a message, after read_screen: it ends with the message,
+# or shows only what Claude and Codex make of a long paste.
+holds() {
+  local box key
+  box=$(box_text)
+  key=$(tail_key "$1")
+  [[ -n "$key" && "$box" == *"$key" ]] && return 0
+  local pasted='^\[[Pp]asted[^]]*\]$'
+  [[ "$box" =~ $pasted ]]
 }
 
 same_server() {
@@ -899,6 +975,7 @@ DAEMON="${PROGRAM_DIR}/daemon.mjs"
 case ${1:-} in
   ready) check_ready "$2"; exit ;;
   deliver) deliver "$2" "$3"; exit ;;
+  submit-left) submit_left "$2"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
   visitors) visitors; exit ;;

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Opt-in integration test. Sends five small prompts per agent using the signed-in accounts.
+# Run from a directory already trusted by both CLIs. No trust dialogs are accepted here.
+set -euo pipefail
+skip() { echo "SKIP: $*"; exit 0; }
+for tool in codex claude curl tmux; do
+  command -v "$tool" >/dev/null || skip "missing $tool"
+done
+unset TMUX TMUX_PANE
+program="$(cd "$(dirname "$0")/.." && pwd)"
+dir="$(mktemp -d /tmp/agent-real.XXXXXX)"
+export TMUX_TMPDIR="$dir" XDG_CONFIG_HOME="$dir/config" AGENT_MSG_STATE_DIR="$dir/state" AGENT_MSG_SELF_CHECK=0
+t() { tmux -L real -f /dev/null "$@"; }
+cleanup() {
+  t kill-server 2>/dev/null || true
+  rm -rf "$dir"
+}
+trap cleanup EXIT
+codex login status >/dev/null 2>&1 || skip "Codex is not signed in"
+claude auth status >/dev/null 2>&1 || skip "Claude is not signed in"
+for host in api.openai.com api.anthropic.com; do
+  curl -sI --retry 1 --max-time 8 "https://$host" >/dev/null || skip "cannot reach $host"
+done
+body='[agent-msg 通知 #305] 测试 → 接收者
+这是一条复现测试消息，用来检查小面板下的投递。
+第二行：请不要执行任何命令，也不要修改任何文件。
+第三行：这里放一些和真实通知长度相近的内容，包含路径 /home/user/dotfiles/agents/tools/test.sh 和中文标点，确保会自动换行。
+第四行：请只回复“收到”。'
+ready() { "$program/agent-msg.sh" ready "$1" 2>/dev/null; }
+check() {
+  local pane=$1 i dimensions
+  dimensions="$(t display-message -pt "$pane" '#{pane_width}x#{pane_height}')"
+  for ((i=0; i<150; i++)); do
+    ready "$pane" && break
+    sleep 0.2
+  done
+  if ((i == 150)); then
+    if t capture-pane -pt "$pane" | grep -Ei 'trust|sign in|log in|login|network|connect|安全检查|信任|登录' >/dev/null; then
+      skip "$agent needs login, a trusted directory or a connection"
+    fi
+    echo "$agent $dimensions never ready" >&2
+    exit 1
+  fi
+  # Check the actual box separately from deliver's exit code (a split tail used to fool it).
+  if ! "$program/agent-msg.sh" deliver "$pane" "$pane" <<<"$body" || ! ready "$pane"; then
+    echo "$agent $dimensions failed to submit" >&2
+    exit 1
+  fi
+  echo "$agent $dimensions submitted"
+}
+for agent in codex claude; do
+  command_line="exec codex -s read-only -c check_for_update_on_startup=false"
+  if [[ $agent == claude ]]; then command_line="exec claude --tools ''"; fi
+  t new-session -d -x 80 -y 24 -s "$agent" "$command_line"
+  t set-option -wt "$agent:" pane-border-status top
+  for _ in 1 2; do t split-window -dt "$agent:" "$command_line"; done
+  t select-layout -t "$agent:" tiled >/dev/null
+  export TMUX="$(t display-message -p '#{socket_path},#{pid},0')"
+  [[ "$TMUX" == "$dir/"* ]] || exit 1
+  for pane in $(t list-panes -t "$agent:" -F '#{pane_id}'); do check "$pane"; done
+  for size in 30x8 40x10; do
+    pane="$(t new-session -dP -F '#{pane_id}' -x "${size%x*}" -y "${size#*x}" -s "$agent-$size" "$command_line")"
+    check "$pane"
+  done
+done
+echo "agent-msg real agent tests passed"

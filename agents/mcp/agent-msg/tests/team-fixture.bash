@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Shared private tmux, daemon and fake CLI setup for restore.sh and layout.sh.
+PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEST_DIR="$(mktemp -d /tmp/agent-team-test.XXXXXX)"
+unset TMUX TMUX_PANE CODEX_HOME
+[[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
+NODE="$(node -p process.execPath)"
+NODE_LIB="$(dirname "$(dirname "$NODE")")/lib" # Homebrew's node needs its library
+mkdir -p "${TEST_DIR}/home" "${TEST_DIR}/state" "${TEST_DIR}/config" "${TEST_DIR}/bin" "${TEST_DIR}/项目"
+export HOME="${TEST_DIR}/home" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" AGENT_MSG_CHECK=2 AGENT_MSG_SELF_CHECK=0
+t() { tmux -u -S "${TEST_DIR}/socket" "$@"; }
+cleanup() {
+  tmux -S "$TEST_DIR/client" kill-server 2>/dev/null || true
+  t kill-server 2>/dev/null || true
+  node "${PROGRAM_DIR}/daemon.mjs" stop >/dev/null 2>&1 || true
+  rm -rf "$TEST_DIR"
+}
+trap cleanup EXIT
+fail() {
+  echo "${0##*/} failed: $*" >&2
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg team test::%s\n' "${*//$'\n'/%0A}"
+  exit 1
+}
+expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
+msg() { TMUX="$(t display-message -p '#{socket_path},#{pid},0')" "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
+for agent in claude codex; do
+  cp "$NODE" "${TEST_DIR}/bin/${agent}"
+  printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${HOME}/.bashrc"
+done
+start_tmux() { # <session>: with a claude
+  t -f /dev/null new-session -d -s "$1" -x 80 -y 24 -c "${TEST_DIR}/项目" "exec /bin/bash -ic claude"
+  t set-option -g default-shell /bin/bash
+  t set-option -gw pane-border-status top
+}
+wait_list() { # wait until the list has a text
+  local i
+  for ((i = 0; i < 100; i++)); do
+    [[ "$(msg list --all)" != *"$1"* ]] || return 0
+    sleep 0.2
+  done
+  fail "'$1' is not in: $(msg list --all)"
+}
+# A grid of equal content rectangles, ignoring a full-height sidebar on the right.
+grid_matches() { # pane, member count, width x height, attached/detached, optional sidebar width
+  local format='#{pane_left} #{pane_top} #{pane_width} #{pane_height} #{@agent_msg_sidebar}#{@team_name}'
+  local size
+  size="$(t display-message -pt "$1" '#{window_width}x#{window_height}:#{session_attached}:#{@agent_msg_fixed_size}')"
+  if [[ "$4" == detached ]]; then
+    [[ "$size" == "$3:0:1" ]] || return 1
+  else
+    [[ "$size" == "$3:1:" ]] || return 1
+  fi
+  t list-panes -t "$1" -F "$format" | awk -v n="$2" -v w="${3%x*}" -v h="${3#*x}" -v side="${5:-0}" -v mode="$4" '
+    $5 == "1" {
+      if ($1+$3 != w || $2 != 1 || $3 != side || $4 != h-1) bad=1
+      bars++; next
+    }
+    {
+      members++
+      if (members == 1 || $3 < minw) minw=$3
+      if ($3 > maxw) maxw=$3
+      if (members == 1 || $4 < minh) minh=$4
+      if ($4 > maxh) maxh=$4
+      if (!xs[$1]++) cols++
+      if (!ys[$2]++) rows++
+    }
+    END {
+      if (mode == "detached" && (minw < 60 || minh < 20)) bad=1
+      if (members != n || bars != (side > 0) || cols != (n == 4 ? 2 : n) || cols*rows != n) bad=1
+      exit (bad || maxw-minw > 1 || maxh-minh > 1)
+    }'
+}
+check_grid() {
+  grid_matches "$@" || fail "expected grid $*: $(t list-panes -t "$1" -F '#{window_width}x#{window_height} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} fixed=#{@agent_msg_fixed_size} sidebar=#{@agent_msg_sidebar}')"
+}
