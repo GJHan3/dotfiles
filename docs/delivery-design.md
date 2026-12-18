@@ -115,6 +115,48 @@ for try in 1..3:
 - `daemon.mjs`：tick 里调用 `followServers(state.servers)`。
 - `agent-msg.sh` 的 `PROGRAM_FILES` 加 `size.mjs`。
 
+## 第五部分：团队窗口的排版（领导 #323 补充，研发）
+
+现状：`team.mjs` 的 `openMembers` 每开一个成员就 `select-layout`，宽度/人数 < 80 时用 `tiled`，3 个成员排成 2+1，
+大小不一，无客户端时只有十来行高。
+
+### 规则
+
+- 只排“成员面板”：窗口里 `@agent_msg_sidebar` 为 1 的 AI中心 面板不参与网格，保持在最右、整高、原宽度。
+  因此不用 tmux 内置的 `even-horizontal`/`tiled`（它们会把 AI中心 也排进去），而是自己生成 tmux 布局字符串
+  （含 tmux 的 16 位校验和）后 `select-layout <字符串>`。
+- 网格只用“能整除”的 c 列 × r 行（c×r = 人数），这样所有成员面板一样大（相差至多 1 格），不会出现 2+1：
+  1 人 1×1；2 人 2×1、1×2；3 人 3×1、1×3；4 人 2×2、4×1、1×4（成员上限是 4，见 team.mjs MAX_MEMBERS；更多人时同理枚举因数）。
+- 最小可用尺寸：`MIN_WIDTH = 80`、`MIN_HEIGHT = 20`（面板内容区，不含边框和标签行；复现里 Codex 80x12 已能正常投递，
+  20 行留出余量）。
+- 有客户端时：窗口跟随客户端，不改窗口尺寸；在所有可能的网格里选 `min(面板宽/80, 面板高/20)` 最大的，平手取列数多的。
+  装不下最小尺寸时仍取这个最好的、大小一致的网格（客户端多大是用户的事），不排得更碎。
+- 无客户端时：默认网格是 人数 ≤3 时 n×1，4 人 2×2；窗口尺寸取 `max(200, 刚好装下默认网格的宽)` ×
+  `max(50, 刚好装下的高)`（3 人约 242×50），即 `fitTeamWindow` 按“本次开完后的成员总数”计算尺寸，而不再是固定 200×50。
+
+### 何时重排，何时不碰
+
+窗口选项（都在团队窗口上）：
+- `@agent_msg_team_window 1`：openMembers 新建的团队窗口。只有带这个标记的窗口会被自动重排。
+- `@agent_msg_arranged`：上次排版后的“情境 + 布局”，格式 `<窗口宽>x<窗口高> <按序的面板 id 列表> <window_layout>`。
+- `@agent_msg_user_layout 1`：用户手动调整过，之后永不自动重排（成员增减时 openMembers 仍会重排一次，并清除此标记）。
+
+`arrangeTeam(tmux, window, { force })`（size.mjs）：
+1. 读窗口尺寸、面板列表、`#{window_layout}`。
+2. 若 `force`（openMembers 调用时）→ 排版，记 `@agent_msg_arranged`，清 `@agent_msg_user_layout`，返回。
+3. 若有 `@agent_msg_user_layout` → 返回。
+4. 情境（尺寸 + 面板列表）与 `@agent_msg_arranged` 相同，但 `window_layout` 不同 → 用户拖过边框：设 `@agent_msg_user_layout 1`，返回。
+5. 情境不同（客户端换了尺寸、连上了客户端、AI中心 开关、面板增减）→ 重新排版并记录；情境和布局都相同 → 什么都不做。
+6. 面板里有既不是成员（无 `@team_name`）也不是 AI中心 的面板（用户自己分出来的）→ 视同用户调整，设标记返回。
+
+调用点：
+- `team.mjs` `openMembers`：开第一个成员前，按总人数调用 `fitTeamWindow(tmux, pane, count)`；每开一个成员后只在需要时
+  `select-layout tiled` 腾出空间（防止 split 报“no space”），全部开完后 `arrangeTeam(..., { force: true })` 一次。删掉原来的
+  `width / count >= 80` 那行。新窗口设 `@agent_msg_team_window 1`。
+- `daemon.mjs` 的 `followServers`（节流 3 秒）：先对已连客户端的固定窗口解除固定（不变），再对每个 `@agent_msg_team_window`
+  窗口调用 `arrangeTeam(tmux, window)`（不 force）。客户端尺寸变化最多 3 秒后恢复一致。
+- 已知取舍：用户在客户端改尺寸后 3 秒内拖边框，拖动可能被重排覆盖一次；之后再拖就会被识别并保留。
+
 ## 接口小结
 
 | 名称 | 位置 | 说明 |
@@ -123,7 +165,8 @@ for try in 1..3:
 | `agent-msg.sh submit-left <pane>` | agent-msg.sh | stdin 为消息全文；只按 Enter |
 | `box_text`、`tail_key`、`holds`、`submitted` | agent-msg.sh | 屏幕判断，供 deliver 和 submit-left 用 |
 | `job.stuck = {since, detail, tries, notified}` | queue.json | 卡住状态，重启后保留 |
-| `fitTeamWindow`、`followClients`、`followServers` | size.mjs | 窗口尺寸 |
+| `fitTeamWindow(tmux, pane, count)`、`followClients`、`followServers`、`arrangeTeam(tmux, window, {force})`、`MIN_WIDTH=80`、`MIN_HEIGHT=20` | size.mjs | 窗口尺寸与排版 |
+| `@agent_msg_team_window`、`@agent_msg_arranged`、`@agent_msg_user_layout` | tmux 窗口选项 | 排版状态 |
 | 环境变量 `AGENT_MSG_STUCK_RETRY`、`AGENT_MSG_STUCK_NOTIFY`（秒） | daemon.mjs | 测试用，缩短等待 |
 
 ## 分工（同一文件只有一人改）
@@ -142,7 +185,10 @@ for try in 1..3:
   ④矮面板。对应测试：①重试后送达，状态 delivered；②发送者和领导各收到一次通知，状态栏 notice，后续消息在卡住解除
   （手动 Enter 或文字被提交）后自动送达；③送达；④30x8、40x10、80x12 下送达。
 - 用户在输入框打了别的字时：不粘贴、不按 Enter（已有测试保持通过，新增“卡住期间用户改了输入框”不被按 Enter）。
-- 无客户端时开团队窗口：窗口 ≥200x50，成员面板高度 ≥15；有客户端时开团队窗口尺寸跟随客户端；客户端连上后固定尺寸解除。
+- 排版：无客户端、有客户端（如 200x50、120x40 的客户端）两种情况下，3 个和 4 个成员面板大小一致（相差 ≤1），
+  无客户端时每个面板 ≥80x20；有 AI中心 面板时它仍在最右整高；用户拖过边框后，等待超过 3 秒不被重排；
+  客户端换尺寸后 3 秒内恢复一致。
+- 无客户端时开团队窗口：窗口 ≥200x50；有客户端时开团队窗口尺寸跟随客户端；客户端连上后固定尺寸解除。
 - 真实 Codex/Claude 复现脚本 `tests/real-agents.sh`：没有 codex/claude 命令、未登录或无网络时打印 `SKIP: <原因>` 并退出 0。
 - `./bootstrap/tests/syntax.sh`、tests 下 `test.sh`、`sidebar.sh`、`team.sh`、`restore.sh` 及新增脚本全部通过；
   `git diff --check` 无输出；`docs/agent-msg.md` 写明卡住时的行为、通知内容和手动处理办法、无客户端时的窗口尺寸。
