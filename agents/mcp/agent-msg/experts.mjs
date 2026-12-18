@@ -49,6 +49,7 @@ export function experts() {
         role: text(settings.role, 300),
         model: /^[\w.:\[\]-]{1,64}$/.test(settings.model ?? "") ? settings.model : "",
         access: LEVELS.includes(settings.access) ? settings.access : "",
+        architect: settings.architect === true,
       });
     }
   return [...found.values()];

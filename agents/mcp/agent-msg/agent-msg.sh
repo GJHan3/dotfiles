@@ -411,7 +411,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -725,6 +725,11 @@ send() {
       "$(label "$SELF")" "$(label "$target")" \
       "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）" \
       '' '' "$(ssh_host "$target")" || exit $?
+  # The lead of an isolated team reported to its leader: register its branch with the integration
+  # team (integration.mjs). It must never make the reply fail.
+  if [[ "$type" == reply && "$(show "$SELF" '#{@team_lead}')" == 1 && "$target" == "$(show "$SELF" '#{@agent_lead}')" && -n "$(show "$SELF" '#{@team_worktree}')" ]]; then
+    printf '%s' "$text" | AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" done "$SELF" >/dev/null 2>&1 || true
+  fi
   local saved
   saved=$(show "$SELF" '#{?#{@team_lead},#{?#{==:#{@agent_type},claude},hook,#{@plan_saved}},hook}')
   if [[ "$saved" != hook ]] && (($(date +%s) - ${saved:-0} > 120)); then
