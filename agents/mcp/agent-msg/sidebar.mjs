@@ -787,7 +787,7 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     browse(draft.picker);
   };
   const note = draft.isolate
-    ? `团队在独立的 repo 工作区同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
+    ? `独立 repo 工作区，分支 team/${clean(draft.team)}，同步完才打开成员。`
     : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
   const rows = [
     { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "repo 工作区"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
