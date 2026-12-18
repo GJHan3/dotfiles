@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { clean, color, line, markdown, preview, widthOf, wrap } from "./markdown.mjs";
+import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
 import { checkMirror, loadJobs } from "./repo.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
@@ -18,20 +18,125 @@ const REFRESH_MS = 1000;
 const QUIT_ROUNDS = 3; // rounds in a row that must say the sidebar is not needed
 const SIDEBAR_WIDTH = 36; // as in agent-msg.sh
 const MACHINES_MS = 10000; // how often to read the chosen machines, which rarely change
+// Every emoji of the sidebar; only these, because each of them is 2 columns wide everywhere
+// (Emoji_Presentation). Words say the rest, so that it reads without colors, too.
+const ICONS = {
+  session: "💼", currentSession: "🚀", window: "🪟", hereWindow: "📍", team: "👥",
+  idle: "🟢", work: "⏳", wait: "🔔", unknown: "❔",
+  plan: "📋", todo: "⬜", doing: "⏳", done: "✅", blocked: "⛔",
+  git: "🌿", dir: "📂", subdir: "📁", up: "🔼", role: "🎯", expert: "🎓",
+  machine: "💻", on: "🟢", off: "⚪", connecting: "⏳", error: "❌",
+  sent: "✅", queued: "⏳", expired: "⌛", failed: "❌",
+  question: "❓", reply: "💬", notice: "📢", user: "👤",
+  settings: "🔧", add: "➕", remove: "➖", back: "🔙", copy: "📎", edit: "📝",
+  reset: "🔄", resume: "🔁", refuse: "🚫", open: "🚀",
+  ask: "🔒", auto: "🤖", full: "🔓",
+  lead: "⭐", arch: "📐", owner: "👑",
+  proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
+  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖",
+};
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
-const states = { ready: ["good", "●", "dim", "idle"], working: ["question", "◐", "question", "work"], busy: ["wait", "○", "wait", "wait"] };
+const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
 
 Object.assign(color, {
   on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
   onButton: "1;38;2;27;29;43;48;2;79;214;190", warnButton: "1;38;2;27;29;43;48;2;255;199;119", offButton: "38;2;160;170;210;48;2;59;66;97",
-  claude: "38;2;255;150;108", codex: "38;2;79;214;190", agy: "38;2;192;153;255",
+  dangerButton: "1;38;2;27;29;43;48;2;255;117;127",
+  claude: "38;2;255;150;108", codex: "38;2;100;200;230", agy: "38;2;192;153;255",
   question: "38;2;134;225;252", reply: "38;2;195;232;141", notice: "38;2;130;139;184", user: "38;2;192;153;255",
   // Depth comes from the layers behind the text, from the darkest up: the floor of the pane, bars
   // for headings and the window you are in, cards (see markdown.mjs), and warm rows that need you.
   // A shadow is a dark half block under a card.
-  floor: "48;2;26;27;38", bar: "48;2;36;40;64", here: "48;2;34;48;66", alert: "48;2;58;49;40", shadow: "38;2;12;13;21",
+  floor: "48;2;26;27;38", bar: "48;2;36;40;64", here: "48;2;30;54;72", alert: "48;2;58;49;40", shadow: "38;2;12;13;21", dangerCard: "48;2;60;34;44",
 });
+if (plain) plainColors();
 const typeNames = { question: "提问", reply: "回复", notice: "通知", user: "用户" };
+const typeLabel = (type) => (type in typeNames ? `${ICONS[type]} ${typeNames[type]}` : "消息");
+
+// When a row does not fit, its parts with a "step" give way in the order of that step: 1 the
+// time, 3 the words of titles, 4 current and here, 5 the machine, 7 the words of secondary
+// buttons and of the levels that are not chosen, 8 what a card can do without. A part with
+// "short" is shown so instead, without it it goes. Names are cut last: a part marked with
+// "name" is cut where it is, so that what comes after it stays; others lose their end.
+const giving = (part, step, short) => Object.assign(part, { step, short });
+const named = (part) => Object.assign(part, { name: true });
+function compact(row, width) {
+  let { parts = [], right = [] } = row;
+  const over = () => widthOf(parts) + widthOf(right) - width;
+  for (let step = 1; step <= 8 && over() > 0; step++) {
+    const give = (list) => list.flatMap((part) => (part.step !== step ? [part] : part.short === undefined ? [] : [[part[0], part.short, ...part.slice(2)]]));
+    [parts, right] = [give(parts), give(right)];
+  }
+  const at = parts.findIndex((part) => part.name);
+  if (over() > 0 && at >= 0) {
+    const [style, text, ...rest] = parts[at];
+    const first = widthOf([["text", [...text][0] ?? ""]]) + 1; // its first character stays
+    parts = parts.map((part, index) => (index === at ? [style, cut(text, Math.max(widthOf([part]) - over(), first)), ...rest] : part));
+  }
+  return { ...row, parts, right };
+}
+
+// kind: primary, secondary, danger (its label starts with "! "), warn, or on and off for a switch.
+// "act" is what a click on the button does, when a row has more than one; see the mouse below.
+const BUTTONS = { primary: "onButton", secondary: "offButton", danger: "dangerButton", warn: "warnButton", on: "onButton", off: "offButton" };
+const BUTTON_STYLES = Object.fromEntries(Object.values(BUTTONS).map((style) => [style, true]));
+const button = (kind, label, { icon = "", act } = {}) => {
+  const shown = (text) => (plain ? `[${text}]` : ` ${text} `);
+  const part = [BUTTONS[kind], shown(`${icon && `${icon} `}${label}`), ...(act ? [act] : [])];
+  // Narrow, a secondary button keeps its icon, and a primary one its first word.
+  if (icon && kind === "secondary") giving(part, 7, shown(icon));
+  else if (icon && kind === "primary" && label.includes(" ")) giving(part, 7, shown(`${icon} ${label.split(" ")[0]}`));
+  return part;
+};
+// The width of the pane, as the builders below get it, from which on it counts as wide.
+const isWide = (width) => width + 1 >= 50;
+// Notes are not wider than this, so that they stay easy to read in a wide pane.
+const noteWidth = (width) => Math.min(width, 56);
+// A text cut to a width, with "…" where it was cut.
+function cut(text, width) {
+  const size = (part) => widthOf([["text", part]]);
+  if (size(text) <= width) return text;
+  let shown = "";
+  for (const char of text) {
+    if (size(`${shown}${char}…`) > width) break;
+    shown += char;
+  }
+  return `${shown}…`;
+}
+// At most "count" lines; the last one then holds the rest, which line() cuts with "…".
+// Wrapped lines lost the space between two words, so it comes back there.
+const clip = (lines, count) => (lines.length <= count ? lines : [...lines.slice(0, count - 1), lines.slice(count - 1).reduce((all, text) => {
+  const next = text.trimStart();
+  return `${all}${/[!-~]$/.test(all) && /^[!-~]/.test(next) ? " " : ""}${next}`;
+})]);
+// A path in lines that break after a "/", and inside a name only when it is too long.
+function wrapPath(path, width) {
+  const out = [""];
+  for (const name of path.split(/(?<=\/)/)) {
+    if (widthOf([["text", out.at(-1) + name]]) <= width) out[out.length - 1] += name;
+    else if (widthOf([["text", name]]) <= width) out.push(name);
+    else out.push(...wrap(name, width).filter((text, index) => index === 0 || text));
+  }
+  return out.filter((text, index) => index === 0 || text);
+}
+// A directory on one line: ~ for the home directory, and the middle left out where needed.
+function shortPath(dir, width) {
+  const path = clean(home(dir));
+  const size = (text) => widthOf([["text", text]]);
+  if (size(path) <= width) return path;
+  // As many of the last names as fit.
+  const names = path.split("/");
+  for (let keep = names.length - 2; keep >= 1; keep--) {
+    const middle = `${names[0]}/…/${names.slice(-keep).join("/")}`;
+    if (size(middle) <= width) return middle;
+  }
+  let end = "";
+  for (const char of [...path].reverse()) {
+    if (size(`…${char}${end}`) > width) break;
+    end = char + end;
+  }
+  return `…${end}`;
+}
 
 // The daemon asks the other machines for us, so "list" need not do that each time.
 const run = (command, args) => new Promise((resolve) => execFile(command, args, { timeout: 20000, env: { ...process.env, AGENT_MSG_CACHED: "1" } }, (error, stdout) => resolve(error ? null : stdout)));
@@ -61,8 +166,13 @@ const parse = (text, fallback) => {
 // "machine/session:name" -> "machine:name", and "session:name" -> "name".
 const withoutSession = (label) => label.match(/^(?:([^/:]+)\/)?(?:[^:]*:)?(.*)$/).slice(1).filter(Boolean).join(":");
 const kindOf = (label) => label.match(/(?:^|:)(claude|codex|agy)(?:-\d+)?$/)?.[1] ?? "text";
-// What an agent is in its team, after its name.
-const titles = ({ lead, architect, leader }) => [lead && " ★", architect && " 🏛", leader && " ♛ Leader"].filter(Boolean).join("");
+// What an agent is in its team, after its name: emoji, and in a wide pane their words.
+const titles = ({ lead, architect, leader }, width) => {
+  const found = [lead && [ICONS.lead, "lead"], architect && [ICONS.arch, "arch"], leader && [ICONS.owner, "owner"]].filter(Boolean);
+  const short = found.length ? ` ${found.map(([icon]) => icon).join("")}` : "";
+  if (!found.length || width + 1 < 44) return ["dim", short];
+  return giving(["dim", ` ${found.map(([icon, word]) => icon + word).join(" ")}`], 3, short);
+};
 // "session:name" with a quiet session and the color of the agent.
 const colored = (label, kind = kindOf(label)) => {
   const at = label.indexOf(":") + 1;
@@ -145,7 +255,7 @@ async function loadMachines() {
 async function switchMachine(name, on) {
   asking = "";
   trouble.delete(name);
-  working.set(name, on ? "正在连接…" : "正在停用…");
+  working.set(name, on ? "connecting" : "stopping");
   draw();
   const error = await new Promise((resolve) => execFile(script, ["hosts", on ? "on" : "off", name], { timeout: 90000 }, (error, stdout, stderr) => resolve(error && (clean(stderr).replace(/^agent-msg: /, "") || "超时"))));
   working.delete(name);
@@ -162,55 +272,69 @@ function explain(text, width) {
   else if (text.includes("Permission denied")) text = "SSH 密钥登录失败";
   else if (text.includes("Host key verification failed")) text = "请先手动 ssh 登录一次";
   else if (/timed out/i.test(text)) text = "SSH 连接超时";
-  return text ? wrap(text, width) : [];
+  return text ? wrapText(text, width) : [];
 }
 
-const heading = (title, count, right = []) => ({ base: "bar", parts: [["title", ` ◆ ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], right: right.length ? [["text", " "], ...right, ["text", " "]] : [] });
-const back = { parts: [["button", " ← 返回 "]] };
+// The title of a section or page, on a bar that starts with a stripe.
+// A button on the right ends with its own space.
+const heading = (title, count, right = []) => ({
+  base: "bar",
+  parts: [["title", "▌"], ["title", title], ["dim", count ? ` ${count}` : ""], ["text", " "]],
+  right: right.length ? [["text", " "], ...right, ...(right.at(-1)[0] in BUTTON_STYLES ? [] : [["text", " "]])] : [],
+});
+const back = { parts: [button("secondary", "Back", { icon: ICONS.back })] };
+// The hint at the top of a page that is longer than the pane.
+const moreHint = (more) => [["dim", more ? "v more " : "^ top "]];
 
 // A frame around rows; a click anywhere on it does "act", unless the row has its own.
 const frame = (rows, style, base, act) => [
   { base, act, parts: [[style, "╭"]], right: [[style, "╮"]], fill: "─", fillStyle: style },
   ...rows.map(({ parts = [], right = [], ...row }) => ({ base, act, ...row, parts: [[style, "│ "], ...parts], right: [...right, [style, " │"]] })),
   { base, act, parts: [[style, "╰"]], right: [[style, "╯"]], fill: "─", fillStyle: style },
-  { parts: [["text", " "]], right: [["text", " "]], fill: "▀", fillStyle: "shadow" }, // the card stands on the floor
+  // The card stands on the floor; without colors, a shadow would be a bright line.
+  plain ? {} : { parts: [["text", " "]], right: [["text", " "]], fill: "▀", fillStyle: "shadow" },
 ];
 
-function machineCard({ name, on }, width) {
+// One row for a machine, with its switch; why it failed below it, and a card while it asks.
+function machineRows({ name, on }, width) {
   const busy = working.get(name);
-  const problem = explain(trouble.get(name) ?? "", width - 6);
+  const problem = explain(trouble.get(name) ?? "", noteWidth(width) - 4);
   const confirm = asking === name;
-  const style = busy || confirm ? "wait" : problem.length ? "bad" : on ? "on" : "rule";
-  const rows = [
-    {
-      parts: [[style === "rule" ? "dim" : style, "\uf233 "], [on || busy || confirm ? "bold" : "text", clean(name)]],
-      right: [["text", " "], busy ? ["wait", busy] : on ? ["onButton", " ✓ 已启用 "] : ["offButton", confirm ? " 确认？ " : " 未启用 "]],
-    },
-    ...problem.map((text) => ({ parts: [["bad", `   ${text}`]] })),
-  ];
-  if (confirm) {
-    rows.push({}, { parts: [["text", "需要时会在那里安装 agent-msg"]] }, {});
-    rows.push({ parts: [["offButton", "   取消   "]], right: [["onButton", "   确定连接   "]], rightAct: () => switchMachine(name, true) });
-  }
   const act = busy ? undefined : on ? () => switchMachine(name, false) : () => (asking = confirm ? "" : name);
-  return frame(rows, style, on ? "onCard" : confirm || busy ? "card" : undefined, act);
+  if (confirm) {
+    const rows = [
+      { parts: [["bold", `连接 ${ICONS.machine} `], named(["bold", clean(name)]), ["bold", "？"]] },
+      { parts: [["dim", "需要时会在那里安装 agent-msg"]] },
+      { parts: [button("secondary", "Cancel")], right: [button("primary", "Connect")], rightAct: () => switchMachine(name, true) },
+    ];
+    return frame(rows, "wait", "card", act);
+  }
+  const state = busy
+    ? ["wait", ` ${ICONS.connecting} ${busy} `]
+    : problem.length
+      ? ["bad", ` ${ICONS.error} error `]
+      : button(on ? "on" : "off", on ? "on" : "off", { icon: on ? ICONS.on : ICONS.off });
+  return [
+    { act, parts: [["text", ` ${ICONS.machine} `], [on || busy ? "bold" : "text", clean(name)]], right: [["text", " "], state] },
+    ...problem.map((text) => ({ act, parts: [["bad", `    ${text}`]] })),
+  ];
 }
 
 function buildMachines(height, width) {
-  const cards = machines.flatMap((machine) => machineCard(machine, width));
+  const cards = machines.flatMap((machine) => machineRows(machine, width));
   if (!cards.length) cards.push({ parts: [["dim", "  没有找到机器"]] });
   const top = [
     { ...back, act: () => ((choosing = false), (asking = "")) },
     {},
-    heading("选择要互联的机器", 0, [["onCount", `${machines.filter(({ on }) => on).length}`], ["dim", ` / ${machines.length} `]]),
-    { parts: [["dim", "  来自 ~/.ssh/config，点击卡片切换"]] },
+    heading(`${ICONS.machine} 选择要互联的机器`, 0, [["onCount", `${machines.filter(({ on }) => on).length}`], ["dim", ` / ${machines.length}`]]),
+    { parts: [["dim", "  来自 ~/.ssh/config，点一行切换"]] },
     {},
   ];
   const room = Math.max(height - top.length, 1);
   const last = Math.max(cards.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
-  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  if (last) top[0] = { ...top[0], right: moreHint(scrolled < last) };
   return [...top, ...cards.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
@@ -232,51 +356,56 @@ async function loadOpenTeams() {
 
 // --- plans of teams, see update_team_plan in mcp.mjs ---
 
-const PLAN_MARKS = { todo: ["dim", "○"], doing: ["question", "◐"], done: ["good", "✓"], blocked: ["bad", "⚠"] };
+const PLAN_MARKS = { todo: ["dim", ICONS.todo], doing: ["question", ICONS.doing], done: ["good", ICONS.done], blocked: ["bad", ICONS.blocked] };
 const STALE_MS = 30 * 60000;
 const plans = () => parse(read("plans.json"), {});
 const updatedAgo = (time) => (ago(time) === "now" ? "just now" : `${ago(time)} ago`);
 const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
 
-// The rows below a team in the list: its progress and what happens now. A click shows the plan.
-function planRows(id, indent, width) {
+// The progress of a team below it, or in a wide pane on its row ("inline"), and what happens now.
+// A click shows the plan.
+function planRows(id, indent, width, inline) {
   const plan = plans()[id];
   const act = () => ((planning = id), (scrolled = 0));
-  if (!plan) return [{ act, parts: [["rule", indent], ["dim", "📋 组长还没写计划"]] }];
+  const start = inline ? [["text", " "]] : [["rule", indent]];
+  if (!plan) return { progress: { act, parts: [...start, ["dim", `${ICONS.plan} 组长还没写计划`]] }, rows: [] };
   const { steps, updated } = plan;
   const done = steps.filter(({ status }) => status === "done").length;
   const blocked = steps.some(({ status }) => status === "blocked");
   const stale = done < steps.length && Date.now() - updated > STALE_MS;
   const current = steps.find(({ status }) => status === "blocked") ?? steps.find(({ status }) => status === "doing");
-  const rows = [{ act, parts: [["rule", indent], ["text", "📋 "], [blocked ? "bad" : "good", progressBar(done, steps.length)], ["text", ` ${done}/${steps.length}`]], right: [blocked ? ["bad", " ⚠ blocked "] : stale ? ["wait", " stale "] : ["dim", ` ${updatedAgo(updated)} `]] }];
-  const text = current ? `${PLAN_MARKS[current.status][1]} ${clean(current.step)}` : done === steps.length ? "✓ 全部完成" : clean(plan.now);
-  if (text) rows.push({ act, parts: [["rule", indent], [current ? PLAN_MARKS[current.status][0] : "dim", `   ${wrap(text, width - indent.length - 4)[0] ?? ""}`]] });
-  return rows;
+  // A narrow pane leaves out the time first, and then the step below.
+  const state = blocked ? ["bad", " blocked "] : stale ? ["wait", " stale "] : width + 1 >= 30 ? giving(["dim", ` ${updatedAgo(updated)} `], 1) : ["dim", ""];
+  const progress = { act, parts: [...start, ["text", `${ICONS.plan} `], [blocked ? "bad" : "good", progressBar(done, steps.length)], ["text", ` ${done}/${steps.length}`], ...(inline ? [state] : [])], right: inline ? [] : [state] };
+  const rows = [];
+  const text = current ? `${PLAN_MARKS[current.status][1]} ${clean(current.step)}` : done === steps.length ? `${ICONS.done} 全部完成` : clean(plan.now);
+  if (text && width + 1 >= 24) rows.push({ act, parts: [["rule", indent], [current ? PLAN_MARKS[current.status][0] : "dim", `   ${text}`]] });
+  return { progress, rows };
 }
 
 function buildPlan(height, width) {
   const plan = plans()[planning];
   const saved = parse(read("teams.json"), []).find(({ id }) => id === planning);
   const name = plan?.team ?? saved?.team ?? "";
-  const top = [{ ...back, act: () => (planning = "") }, {}, heading(clean(name), 0, plan ? [["dim", `${updatedAgo(plan.updated)} `]] : [])];
+  const top = [{ ...back, act: () => (planning = "") }, {}, heading(`${ICONS.plan} ${clean(name)}`, 0, plan ? [giving(["dim", updatedAgo(plan.updated)], 1)] : [])];
   const list = [];
-  const field = (title, text, style = "text") => wrap(clean(text), width - 7).forEach((line, index) => list.push({ parts: [["dim", index ? "       " : `  ${title} `], [style, line]] }));
+  const field = (title, text, style = "text") => wrapText(clean(text), noteWidth(width) - 7).forEach((line, index) => list.push({ parts: [["dim", index ? "       " : `  ${title} `], [style, line]] }));
   if (saved?.goal) field("目标", saved.goal);
   if (plan?.now) field("当前", plan.now);
   list.push({});
-  if (!plan) list.push(...wrap("组长还没写计划。接到任务后它会写下步骤，每完成或卡住一步就更新", width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })));
+  if (!plan) list.push(...wrapText("组长还没写计划。接到任务后它会写下步骤，每完成或卡住一步就更新", noteWidth(width) - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })));
   for (const { step, owner, status, why } of plan?.steps ?? []) {
-    const [style, mark] = PLAN_MARKS[status] ?? ["dim", "·"];
-    const lines = wrap(clean(step), width - 6 - (owner ? widthOf([["text", clean(owner)]]) + 1 : 0));
-    lines.forEach((text, index) => list.push({ parts: [[style, index ? "    " : `  ${mark} `], [status === "done" ? "dim" : "text", text]], right: index ? [] : [["dim", owner ? ` ${clean(owner)} ` : " "]] }));
-    if (why) list.push(...wrap(clean(why), width - 6).map((text) => ({ parts: [["bad", `    ${text}`]] })));
+    const [style, mark] = PLAN_MARKS[status] ?? ["dim", ICONS.unknown];
+    const lines = wrapText(clean(step), width - 6 - (owner ? widthOf([["text", clean(owner)]]) + 1 : 0));
+    lines.forEach((text, index) => list.push({ parts: [[style, index ? "     " : `  ${mark} `], [status === "done" ? "dim" : "text", text]], right: index ? [] : [["dim", owner ? ` ${clean(owner)} ` : " "]] }));
+    if (why) list.push(...wrapText(clean(why), noteWidth(width) - 5).map((text) => ({ parts: [["bad", `     ${text}`]] })));
   }
   if (plan && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
   const room = Math.max(height - top.length, 1);
   const last = Math.max(list.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
-  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  if (last) top[0] = { ...top[0], right: moreHint(scrolled < last) };
   return [...top, ...list.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
@@ -309,11 +438,11 @@ function pauseRows(team, inside, width) {
   const active = inside.filter(({ state }) => state !== "ready").length;
   const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在“可恢复的团队”里恢复`;
   const rows = [
-    { parts: [["bold", `暂停「${clean(team)}」？`]] },
-    ...wrap(text, width - 6).map((part) => ({ parts: [[paused && !busy ? "bad" : active && !busy ? "wait" : "dim", part]] })),
-    ...(busy ? [] : [{ parts: [["offButton", " 取消 "]], act: () => (pausing = ""), right: [["onButton", "   暂停   "]], rightAct: () => pauseTeam(inside[0].pane) }]),
+    { parts: [["text", `${ICONS.team} `], ["bold", `暂停「${clean(team)}」？`]] },
+    ...wrapText(text, noteWidth(width) - 4).map((part) => ({ parts: [[paused && !busy ? "bad" : active && !busy ? "wait" : "dim", part]] })),
+    ...(busy ? [] : [{ parts: [button("secondary", "Cancel")], act: () => (pausing = ""), right: [button("danger", "! Pause")], rightAct: () => pauseTeam(inside[0].pane) }]),
   ];
-  return frame(rows, "wait", "card");
+  return frame(rows, "wait", "dangerCard");
 }
 
 async function forgetTeam({ id }) {
@@ -330,13 +459,13 @@ function closedTeamRows(team, width) {
     if (revived.startsWith("正在")) return;
     [reviving, revived, forgetting] = [isOpen ? "" : id, "", false];
   };
-  if (!isOpen) return [{ act: toggle, parts: [["text", " 👥 "], ["bold", clean(name)], ["dim", ` 领导 + ${members.length} 人`]], right: [["button", " 恢复 "], ["text", " "]] }];
+  if (!isOpen) return [{ act: toggle, parts: [["text", ` ${ICONS.team} `], ["bold", clean(name)], ["dim", ` ${ICONS.owner} + ${members.length} 人`]], right: [["text", " "], button("secondary", "Resume", { icon: ICONS.resume })] }];
   const busy = revived.startsWith("正在");
   const rows = [
-    { parts: [["bold", clean(name)]], right: [["dim", ` ${team.paused ? "暂停于 " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`]] },
-    ...members.map(({ name, lead, architect, type, conversation }) => ({ parts: [[type, clean(name)], ["wait", titles({ lead, architect })]], right: [["dim", conversation ? "" : " 重新开始"]] })),
-    ...wrap(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", width - 6).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
-    ...(busy ? [] : [{ parts: [["offButton", forgetting ? " 确认删除？ " : " 删除 "]], act: () => forgetTeam(team), right: [["onButton", "   恢复   "]], rightAct: () => revive(team) }]),
+    { parts: [["text", `${ICONS.team} `], ["bold", clean(name)]], right: [giving(["dim", ` ${team.paused ? "paused " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`], 1)] },
+    ...members.map(({ name, lead, architect, type, conversation }) => ({ parts: [[type, clean(name)], titles({ lead, architect }, width)], right: [["dim", conversation ? "" : " new"]] })),
+    ...wrapText(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", noteWidth(width) - 4).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
+    ...(busy ? [] : [{ parts: [button("danger", forgetting ? "! Delete?" : "! Delete")], act: () => forgetTeam(team), right: [button("primary", "Resume", { icon: ICONS.resume })], rightAct: () => revive(team) }]),
   ];
   return frame(rows, "on", "card", toggle);
 }
@@ -349,14 +478,18 @@ let installed = ["claude", "codex"]; // what the user's shell can start, of the 
 const drafts = new Map(); // proposal id -> { team, members } as the user changed them, until the decision
 // How much new members may do without asking, as this user chose on this machine. Agents
 // propose a team, but never this. Keep in step with ACCESS in team.mjs.
-const LEVELS = { ask: ["dim", "✋", "询问", "照常询问"], auto: ["question", "🤖", "自动", "多数直接做，有风险时才问"], full: ["wait", "🔓", "完全", "什么都不问，能改任何文件"] };
+const LEVELS = { ask: ["dim", ICONS.ask, "ask", "照常询问"], auto: ["question", ICONS.auto, "auto", "多数直接做，有风险时才问"], full: ["wait", ICONS.full, "full", "什么都不问，能改任何文件"] };
 // The three levels side by side; a click on one chooses it. The third element of a part is
 // what a click on it does.
-const choices = (chosen, choose, gap = " ") =>
-  Object.entries(LEVELS).flatMap(([level, [, icon, name]], index) => [
-    ...(index && gap ? [["text", gap]] : []),
-    [level !== chosen ? "offButton" : level === "full" ? "warnButton" : "onButton", ` ${icon} ${name} `, () => choose(level)],
-  ]);
+// Without colors, only the chosen one has brackets, and they part it from the others.
+const choices = (chosen, choose) =>
+  Object.entries(LEVELS).flatMap(([level, [, icon, name]], index) => {
+    const part = button(level !== chosen ? "secondary" : level === "full" ? "warn" : "primary", name, { icon, act: () => choose(level) });
+    if (plain && level !== chosen) part[1] = ` ${icon} ${name} `;
+    // Narrow, the others keep only their icon; all three can still be clicked.
+    const shown = level === chosen ? [part[0], part[1], part[2]] : giving([part[0], part[1], part[2]], 7, ` ${icon} `);
+    return [...(index && !plain ? [["text", " "]] : []), shown];
+  });
 const levelsOf = () => ["ask", "auto", "full"];
 const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
 const settings = () => parse(read2(settingsFile), {});
@@ -493,25 +626,25 @@ function buildBrowser(project, height, width) {
   const top = [
     { ...back, act: () => endBrowsing() },
     {},
-    heading(`${member.name} 的工作目录`),
-    { parts: [["button", " 领导的目录 "]], act: go(project), right: [["button", " 主目录 "], ["text", " "]], rightAct: go(homedir()) },
+    heading(member.title ?? `${ICONS.dir} ${member.name} 的工作目录`),
+    { parts: [button("secondary", "Leader dir")], act: go(project), right: [button("secondary", "Home")], rightAct: go(homedir()) },
     {},
-    ...wrap(clean(home(dir)), width - 2).map((text) => ({ parts: [["bold", `  ${text}`]] })),
+    ...wrapPath(clean(home(dir)), width - 2).map((text) => ({ parts: [["bold", `  ${text}`]] })),
   ];
   const list = [
-    ...(dirname(dir) === dir ? [] : [{ parts: [["link", "  ↑ 上一级"]], act: go(dirname(dir)) }]),
-    ...names.map((name) => ({ parts: [["text", `  📁 ${clean(name)}`]], act: go(join(dir, name)) })),
+    ...(dirname(dir) === dir ? [] : [{ parts: [["text", `  ${ICONS.up} `], ["link", ".."]], act: go(dirname(dir)) }]),
+    ...names.map((name) => ({ parts: [["text", `  ${ICONS.subdir} ${clean(name)}`]], act: go(join(dir, name)) })),
     ...(names.length ? [] : [{ parts: [["dim", `  ${problem || "没有子目录"}`]] }]),
   ];
   const bottom = [
-    ...wrap(note, width - 2).filter(Boolean).slice(0, 3).map((text) => ({ parts: [["bad", `  ${text}`]] })),
-    { parts: [["offButton", " ✎ 输入路径 "]], act: type, right: [["onButton", "   选这里   "]], rightAct: () => endBrowsing(dir) },
+    ...wrapText(note, width - 2).filter(Boolean).slice(0, 3).map((text) => ({ parts: [["bad", `  ${text}`]] })),
+    { parts: [button("secondary", "Type path", { icon: ICONS.edit })], act: type, right: [button("primary", "Use this")], rightAct: () => endBrowsing(dir) },
   ];
   const room = Math.max(height - top.length - bottom.length - 1, 1);
   const last = Math.max(list.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
-  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  if (last) top[0] = { ...top[0], right: moreHint(scrolled < last) };
   return [...top, ...list.slice(scrolled, scrolled + room), {}, ...bottom].slice(0, height);
 }
 
@@ -536,14 +669,17 @@ function pickExpert(member, chosen) {
 
 function buildExperts(height, width) {
   const { member } = picking;
-  const top = [{ ...back, act: () => pickExpert(member, expertList.find(({ name }) => name === member.expert)) }, {}, heading(`${member.name} 用哪个专家`, expertList.length)];
+  const top = [{ ...back, act: () => pickExpert(member, expertList.find(({ name }) => name === member.expert)) }, {}, heading(`${ICONS.expert} ${member.name} 用哪个专家`, expertList.length)];
   const list = [
-    { parts: [["text", "  不用专家"]], right: [["dim", member.expert ? "" : " ✓ "]], act: () => pickExpert(member) },
+    { base: member.expert ? undefined : "onCard", parts: [["text", "  none"]], right: [["text", member.expert ? "" : ` ${ICONS.checked} `]], act: () => pickExpert(member) },
     {},
-    ...expertList.filter(({ name }) => !BUILT_IN.includes(name)).flatMap((item) => [
-      { parts: [["text", "  🎓 "], [item.type, item.name]], right: [["dim", item.name === member.expert ? " ✓ " : ` ${item.type} `]], act: () => pickExpert(member, item) },
-      ...wrap(item.description, width - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: () => pickExpert(member, item) })),
-    ]),
+    ...expertList.filter(({ name }) => !BUILT_IN.includes(name)).flatMap((item) => {
+      const base = item.name === member.expert ? "onCard" : undefined;
+      return [
+        { base, parts: [["text", `  ${ICONS.expert} `], [item.type, item.name]], right: [item.name === member.expert ? ["text", ` ${ICONS.checked} `] : ["dim", ` ${item.type} `]], act: () => pickExpert(member, item) },
+        ...wrapText(item.description, noteWidth(width) - 5).map((text) => ({ base, parts: [["dim", `     ${text}`]], act: () => pickExpert(member, item) })),
+      ];
+    }),
     ...(expertList.length ? [] : [{ parts: [["dim", "  还没有专家，见 agents/experts/README.md"]] }]),
   ];
   const room = Math.max(height - top.length, 1);
@@ -558,53 +694,65 @@ function memberCard(member, width, remove) {
   const { name, type, role, on, dir, lead, architect, coordinator } = member;
   const builtIn = architect || coordinator;
   const access = accessFor(type, member.access);
-  const levels = levelsOf(type);
   const [style, , , text] = LEVELS[access];
+  const inside = width - 4; // between the sides of the frame
 
   const change = (field) => (row) => changeText(member, field, row);
   const nextType = () => {
     member.type = installed[(installed.indexOf(type) + 1) % installed.length];
     if (!builtIn) delete member.expert; // an expert has its type, but the built-in roles run as either
   };
+  // The role on two rows at most; line() ends a longer one with "…".
+  const roleLines = clip(wrapText(`${ICONS.role} ${role || "点这里填写职责"}`, inside, 3), 2);
+  const pick = () => (picking = { member, back: scrolled });
+  // Narrow, the type loses its ">" first, and then the card its titles; the name is cut last,
+  // and its pencil stays.
+  const typeButton = button("secondary", `${typeLabels[type] ?? type} >`);
+  giving(typeButton, 7, plain ? `[${typeLabels[type] ?? type}]` : ` ${typeLabels[type] ?? type} `);
+  const title = titles({ lead, architect }, width);
+  if (!title.step) giving(title, 8);
   const rows = [
-    { parts: [[on ? "on" : "dim", on ? "✓ " : "  "], [on ? "bold" : "dim", name], ["wait", titles({ lead, architect })]], right: [["text", " "], [on ? "button" : "offButton", ` ${typeLabels[type] ?? type} ⇄ `]], act: builtIn ? undefined : () => (member.on = !on), rightAct: nextType },
-    ...wrap(`✎ ${role || "点这里填写职责"}`, width - 6).map((text) => ({ parts: [[on ? "text" : "dim", text]], act: change("role") })),
-    ...wrap(`📂 ${clean(home(dir))}`, width - 6).map((text) => ({ parts: [[isDirectory(dir) ? "dim" : "bad", text]], act: () => browse(member) })),
+    {
+      parts: [["text", `${on ? ICONS.checked : ICONS.unchecked} `], named([on ? "bold" : "dim", name]), title, ["text", " "], ["text", ICONS.edit, change("name")]],
+      right: [["text", " "], typeButton],
+      act: builtIn ? undefined : () => (member.on = !on),
+      rightAct: nextType,
+    },
+    ...roleLines.map((text) => ({ parts: [[role && on ? "text" : "dim", text]], act: change("role") })),
+    { parts: [["text", `${ICONS.dir} `], [isDirectory(dir) ? "dim" : "bad", shortPath(dir, inside - 3)]], act: () => browse(member) },
     ...(!builtIn && (expertList.length || member.expert)
-      ? [{ parts: [[member.expert ? "wait" : "dim", member.expert ? `🎓 ${clean(member.expert)}` : "🎓 不用专家"]], right: [["offButton", member.expert ? " 更换 " : " 选专家 "]], act: () => (picking = { member, back: scrolled }), rightAct: () => (picking = { member, back: scrolled }) }]
+      ? [{ parts: [["text", `${ICONS.expert} `], [member.expert ? "wait" : "dim", member.expert ? clean(member.expert) : "none"]], right: [button("secondary", member.expert ? "Change" : "Pick")], act: pick, rightAct: pick }]
       : []),
     { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
     { parts: [[style, text]] },
-    {},
-    { parts: [["offButton", " 改名字 "]], act: change("name") },
   ];
   if (builtIn) rows.splice(1, 0, { parts: [["dim", architect ? "团队自带，不能删除" : "删除后由架构兼任组长"]] });
   const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
-  return [{ ...first, right: [...(remove ? [["bad", " ✕ "]] : []), ...first.right], rightAct: remove }, ...rest];
+  return [{ ...first, right: [...(remove ? [[on ? "on" : "rule", ` ${ICONS.remove} `]] : []), ...first.right], rightAct: remove }, ...rest];
 }
 
 // In a git repository the team can work in a work tree of its own, on a branch of its own.
 function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) {
-  if (worktree) return wrap(`🌿 独立工作区 ${clean(worktree.split("‖")[2])}`, width - 2).map((text) => ({ parts: [["on", `  ${text}`]] }));
+  if (worktree) return wrapText(`${ICONS.git} 独立工作区 ${clean(worktree.split("‖")[2])}`, width - 2, 3).map((text) => ({ parts: [["on", `  ${text}`]] }));
   if (!repo || there.length) return [];
   const toggle = () => (draft.isolate = !draft.isolate);
   const note = draft.isolate
     ? `团队在独立的工作区里，分支 team/${clean(draft.team)}，从当前提交开始；不会动你的目录。${dirty ? "你有没提交的改动，不会带过去。" : ""}`
     : `团队和领导共用这个目录。${shared ? "别的团队也在这个仓库里，建议隔离。" : ""}`;
   return [
-    { parts: [["dim", "  🌿 "], [draft.isolate ? "on" : "text", "git 隔离"]], right: [[draft.isolate ? "onButton" : "offButton", draft.isolate ? " ✓ 已隔离 " : " 隔离 "], ["text", " "]], act: toggle, rightAct: toggle },
-    ...wrap(note, width - 4).map((text) => ({ parts: [["dim", `    ${text}`]], act: toggle })),
+    { parts: [["text", `  ${ICONS.git} `], [draft.isolate ? "on" : "text", "git 独立工作区"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
+    ...wrapText(note, noteWidth(width) - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: toggle })),
   ];
 }
 
 // In a repo workspace the team can work in a repo workspace of its own, made with a mirror that
 // the user downloaded; see repo.mjs. draft.mirror is the chosen one, "" for none.
 function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width) {
-  if (worktree) return wrap(`📦 repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2).map((text) => ({ parts: [["on", `  ${text}`]] }));
+  if (worktree) return wrapText(`${ICONS.repo} repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2, 3).map((text) => ({ parts: [["on", `  ${text}`]] }));
   if (there.length) return [];
   if (workspace.problem) {
     draft.isolate = false;
-    return wrap(`读不出 repo 工作区：${clean(workspace.problem)}`, width - 2).map((text) => ({ parts: [["bad", `  ${text}`]] }));
+    return wrapText(`${ICONS.error} 读不出 repo 工作区：${clean(workspace.problem)}`, width - 2, 3).map((text) => ({ parts: [["bad", `  ${text}`]] }));
   }
   const { url, branch, manifest } = workspace;
   const saved = settings();
@@ -627,6 +775,7 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     // browse() starts at dir, and sets it only when the user chooses one; going back sets nothing.
     draft.picker = {
       name: "repo 镜像",
+      title: `${ICONS.mirror} 选 repo 镜像`,
       picked: undefined,
       get dir() {
         return from;
@@ -638,11 +787,13 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     browse(draft.picker);
   };
   const note = draft.isolate
-    ? `团队在独立的 repo 工作区里，按领导工作区的 manifest（${clean(url)} ${clean(branch)} ${clean(manifest)}）同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
+    ? `独立 repo 工作区，分支 team/${clean(draft.team)}，同步完才打开成员。`
     : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
   const rows = [
-    { parts: [["dim", "  📦 "], [draft.isolate ? "on" : "text", "repo 工作区隔离"]], right: [[draft.isolate ? "onButton" : "offButton", draft.isolate ? " ✓ 已隔离 " : " 隔离 "], ["text", " "]], act: toggle, rightAct: toggle },
-    ...wrap(note, width - 4).map((text) => ({ parts: [["dim", `    ${text}`]], act: toggle })),
+    { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "repo 工作区"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
+    ...wrapText(note, noteWidth(width) - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: toggle })),
+    // Which manifest the workspace follows, on one line; the URL is left out.
+    ...(draft.isolate ? [{ parts: [["dim", `     ${cut(`${clean(manifest)} @ ${clean(branch)}`, noteWidth(width) - 5)}`]], act: toggle }] : []),
   ];
   draft.badMirror = false;
   if (!draft.isolate) return rows;
@@ -650,10 +801,16 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
   draft.badMirror = !ok;
   const hint = mirror ? why : "没选镜像：从服务器完整下载，更慢、更占空间";
+  // The path takes what the icon and the button leave; the word stays while 20 are left for it.
+  const right = [["text", " "], button("secondary", mirror ? "Clear" : "Pick")];
+  const room = width - widthOf([["text", `  ${ICONS.mirror} `], ...right]);
+  const word = room - 5 >= 20 ? [["dim", "镜像 "]] : [];
+  const label = [["text", `  ${ICONS.mirror} `], ...word];
+  const shown = mirror ? [ok ? "text" : "bad", shortPath(mirror, Math.max(room - widthOf(word), 4))] : ["dim", "none"];
   return [
     ...rows,
-    { parts: [["dim", "    镜像 "], [mirror ? (ok ? "text" : "bad") : "dim", mirror ? clean(home(mirror)) : "未选择"]], right: [["offButton", mirror ? " 不用镜像 " : " 选择 "], ["text", " "]], act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
-    ...wrap(hint, width - 6).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `      ${text}`]], act: pick })),
+    { parts: [...label, shown], right, act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
+    ...wrapText(hint, noteWidth(width) - 5).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `     ${text}`]], act: pick })),
   ];
 }
 
@@ -665,20 +822,25 @@ async function syncAction(id) {
   syncStatus.set(id, await withInput(["team", "cancel", id], ""));
   draw();
 }
+// Why a sync failed, without what the card says already: "repo sync 失败：", "error:" and the like.
+const reason = (error) => clean(error).replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, "");
 function syncRows(width) {
-  const STEPS = { init: "初始化", sync: "同步", start: "开分支", open: "打开成员" };
+  const STEPS = { init: "init", sync: "sync", start: "branch", open: "open" };
+  const inside = noteWidth(width) - 4;
   return loadJobs(server).flatMap(({ id, team, status, step, progress, error, path, log }) => {
     const done = status === "failed" || status === "canceled";
     const said = syncStatus.get(id);
+    const lines = (text, style) => wrapText(text, inside, 3).map((line) => ({ parts: [[style, line]] }));
     const rows = [
-      status === "syncing"
-        ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", `同步工作区 ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`]], right: [["offButton", " 取消 "]], rightAct: () => syncAction(id) }
-        : status === "opening"
-          ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", "正在打开成员"]] }
-          : { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`]], right: [["offButton", " 关闭 "]], rightAct: () => syncAction(id) },
-      ...(done ? wrap(status === "canceled" ? "已取消" : `同步失败：${clean(error)}`, width - 6).map((text) => ({ parts: [["bad", text]] })) : []),
-      ...(done ? wrap(`工作区 ${clean(home(path))}，日志 ${clean(home(log))}`, width - 6).map((text) => ({ parts: [["dim", text]] })) : []),
-      ...(said ? wrap(said, width - 6).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+      { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
+      ...(status === "syncing" ? lines(`${ICONS.sync} ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`.trimEnd(), "wait") : []),
+      ...(status === "opening" ? lines(`${ICONS.work} 正在打开成员`, "wait") : []),
+      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error)}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
+      ...(status === "canceled" ? lines(`${ICONS.refuse} 已取消`, "bad") : []),
+      { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
+      ...(done ? [{ parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] }] : []),
+      ...(said ? wrapText(said, inside).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+      ...(status === "syncing" || done ? [{ right: [button("secondary", done ? "Close" : "Cancel")], rightAct: () => syncAction(id) }] : []),
     ];
     return frame(rows, done ? "bad" : "wait", "card");
   });
@@ -700,45 +862,55 @@ function buildTeam(proposal, height, width) {
     members.splice(at, 0, { name: COORDINATOR, expert: COORDINATOR, coordinator: true, type: installed.includes(builtIn.type) ? builtIn.type : installed[0], role: builtIn.role, dir, on: true, access: builtIn.access || defaultAccess() });
   };
   const busy = teamStatus.startsWith("正在");
-  const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(there.length ? "团队加人申请" : "组队申请", 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人 `]])];
+  const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(`${ICONS.proposal} ${there.length ? "团队加人申请" : "组队申请"}`, 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人`]])];
+  const addMember = () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() });
+  const adding = [
+    ...(members.length + there.length < 4 ? [button("secondary", "Member", { icon: ICONS.add, act: addMember })] : []),
+    ...(!there.length && !coordinator && builtIn && members.length < 4 ? [button("secondary", "Lead", { icon: ICONS.add, act: addCoordinator })] : []),
+  ];
   const body = [
     there.length
-      ? { parts: [["text", "  团队 "], ["bold", team]] }
-      : { parts: [["text", "  团队 "], ["bold", team]], right: [["offButton", " 改团队名 "], ["text", " "]], act: (row) => changeText(draft, "team", row), rightAct: (row) => changeText(draft, "team", row) },
-    ...(there.length ? wrap(`已有 ${there.map(clean).join("、")}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })) : []),
-    { parts: [["dim", "  领导 "], ["text", withoutSession(clean(proposal.from))]] },
+      ? { parts: [["text", `  ${ICONS.team} `], ["bold", team]] }
+      : { parts: [["text", `  ${ICONS.team} `], ["bold", team]], right: [["text", " "], button("secondary", "Rename", { icon: ICONS.edit })], act: (row) => changeText(draft, "team", row), rightAct: (row) => changeText(draft, "team", row) },
+    ...(there.length ? wrapText(`已有 ${there.map(clean).join("、")}`, width - 5).map((text) => ({ parts: [["dim", `     ${text}`]] })) : []),
+    { parts: [["text", `  ${ICONS.owner} `], ["text", withoutSession(clean(proposal.from))]] },
     {
       // The new default applies to this proposal, too.
-      parts: [["dim", "  默认 "], ...choices(defaultAccess(), (level) => {
+      parts: [giving(["dim", "  默认 "], 8, " 默认 "), ...choices(defaultAccess(), (level) => {
         setDefaultAccess(level);
         for (const member of members) member.access = level;
-      }, "")],
+      })],
     },
-    ...wrap(`目录 ${clean(home(dir))}`, width - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })),
+    { parts: [["text", `  ${ICONS.dir} `], ["dim", shortPath(dir, width - 5)]] },
     ...(proposal.workspace ? repoIsolation(proposal, draft, width) : isolation(proposal, draft, width)),
-    ...wrap(clean(proposal.goal), width - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
+    ...wrapText(clean(proposal.goal), noteWidth(width) - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
     ...members.flatMap((member) => memberCard(member, width, member.architect ? undefined : () => members.splice(members.indexOf(member), 1))),
-    ...(!there.length && !coordinator && builtIn && members.length < 4 ? [{ parts: [["button", " ＋ 加专门的组长 "]], act: addCoordinator }] : []),
-    ...(members.length + there.length < 4 ? [{ parts: [["button", " ＋ 加一个成员 "]], act: () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() }) }] : []),
+    ...(adding.length ? [{ parts: adding.flatMap((part, index) => [...(index ? [["text", "  "]] : []), part]) }] : []),
   ];
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : draft.badMirror ? "镜像不对，点镜像行重选或点‘不用镜像’" : "";
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : draft.badMirror ? "镜像不对，点镜像行重选或点 Clear" : "";
   const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
-  const status = teamStatus || missing || "点名字选择或取消，点 ✕ 删除。每个成员都会消耗额度";
+  const status = teamStatus || missing || `点名字选择或取消，点 ${ICONS.remove} 删除。每个成员都会消耗额度`;
+  const ready = chosen.length && !missing;
   const bottom = [
-    ...wrap(status, width - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
+    ...wrapText(status, noteWidth(width) - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
     busy
       ? {}
-      : { parts: [["offButton", "   拒绝   "]], act: () => settle(proposal.id, "refuse"), right: chosen.length && !missing ? [["onButton", `   打开 ${chosen.length} 个   `]] : [["offButton", "   打开   "]], rightAct: () => chosen.length && !missing && settle(proposal.id, "open", draft) },
+      : {
+          parts: [button("secondary", "Refuse", { icon: ICONS.refuse })],
+          act: () => settle(proposal.id, "refuse"),
+          right: [ready ? button("primary", `Open ${chosen.length}`, { icon: ICONS.open }) : Object.assign(button("secondary", "Open", { icon: ICONS.open }), { step: undefined })],
+          rightAct: () => ready && settle(proposal.id, "open", draft),
+        },
   ];
   const room = Math.max(height - top.length - bottom.length - 1, 1);
   const last = Math.max(body.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
-  if (last) top[0] = { ...top[0], right: [["dim", scrolled < last ? "滚轮查看更多 ↓ " : "↑ "]] };
+  if (last) top[0] = { ...top[0], right: moreHint(scrolled < last) };
   return [...top, ...body.slice(scrolled, scrolled + room), {}, ...bottom].slice(0, height);
 }
 async function changeLimit(key, row) {
@@ -760,27 +932,28 @@ async function clearCounts() {
 
 function buildSettings(height, width) {
   const { minutes, teamMessages, messages } = limits();
-  const most = (count) => (count ? `${count} 条 ` : "不限制 ");
-  const limit = (title, value, key) => ({ parts: [["text", `  ${title}`]], right: [["bold", value], ["offButton", " 改 "]], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) });
+  const most = (count) => (count ? `${count} 条` : "不限制");
+  const rows = [["计数时长", `${minutes} 分钟`, "minutes"], ["同一团队", most(teamMessages), "teamMessages"], ["其他", most(messages), "messages"]];
+  // The three Edit buttons are shortened together, when one of the rows needs it.
+  const edit = button("secondary", "Edit", { icon: ICONS.edit });
+  const short = rows.some(([title, value]) => widthOf([["text", `  ${title} ${value} `], edit]) > width);
+  const limit = ([title, value, key]) => ({ parts: [["text", `  ${title}`]], right: [["bold", value], ["text", " "], short ? [edit[0], edit.short] : [edit[0], edit[1]]], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) });
   const [style, , , text] = LEVELS[defaultAccess()];
+  const failed = /失败|要填/.test(settingStatus);
   const list = [
     { ...back, act: () => ((configuring = false), (settingStatus = "")) },
     {},
-    heading("设置", 0),
+    heading(`${ICONS.settings} 设置`, 0),
     {},
-    { parts: [["bold", "  消息上限"]] },
-    ...wrap("两个 agent 之间，一段时间内最多互发几条消息。Team：同一团队，含领导；Other：其余", width - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
+    { parts: [["text", `  ${ICONS.limit} `], ["bold", "消息上限"]] },
+    ...wrapText("两个 agent 之间，一段时间内最多互发几条消息。0 表示不限制", noteWidth(width) - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
+    ...rows.map(limit),
     {},
-    limit("计数时长", `${minutes} 分钟 `, "minutes"),
-    limit("Team", most(teamMessages), "teamMessages"),
-    limit("Other", most(messages), "messages"),
-    { parts: [["dim", "  填 0 表示不限制"]] },
+    { parts: [["text", "  正在计数 "], ["bold", String(counted)], ["text", " 对"]], right: [button("secondary", "Reset", { icon: ICONS.reset })], rightAct: clearCounts },
+    ...(limited ? [...wrapText(`${ICONS.blocked} ${limited} 已到上限`, width - 2, 3), "点 Reset 后才能继续"].map((line) => ({ parts: [["bad", `  ${line}`]] })) : []),
+    ...(settingStatus ? wrapText(`${failed ? ICONS.error : ICONS.checked} ${settingStatus}`, width - 2, 3).map((line) => ({ parts: [[failed ? "bad" : "good", `  ${line}`]] })) : []),
     {},
-    { parts: [["text", "  正在计数 "], ["bold", String(counted)], ["text", " 对"]], right: [["offButton", " 清零 "]], rightAct: clearCounts },
-    ...(limited ? [...wrap(`⚠ ${limited} 已到上限`, width - 2), "清零后才能继续"].map((line) => ({ parts: [["bad", `  ${line}`]] })) : []),
-    ...(settingStatus ? wrap(settingStatus, width - 2).map((line) => ({ parts: [[/失败|要填/.test(settingStatus) ? "bad" : "good", `  ${line}`]] })) : []),
-    {},
-    { parts: [["bold", "  组队默认权限"]] },
+    { parts: [["text", `  ${ICONS.team} `], ["bold", "组队默认权限"]] },
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     { parts: [[style, `  ${text}`]] },
   ];
@@ -814,14 +987,14 @@ function loadHistory() {
   }
 }
 
-const statusOf = (entry) => ({ delivered: ["good", "✓", "sent"], queued: ["wait", "…", "queued"], expired: ["bad", "✗", "expired"] })[entry.status] ?? ["bad", "✗", "failed"];
+const statusOf = (entry) => ({ delivered: ["good", ICONS.sent, "sent"], queued: ["wait", ICONS.queued, "queued"], expired: ["bad", ICONS.expired, "expired"] })[entry.status] ?? ["bad", ICONS.failed, "failed"];
 
 // Copy the message as it was sent, without the line breaks of this narrow pane. tmux passes it
 // on to the clipboard of the terminal, also over SSH.
 function copyMessage(text) {
   const child = spawn("tmux", ["load-buffer", "-w", "-"], { stdio: ["pipe", "ignore", "ignore"] });
   const done = (ok) => {
-    copied = ok ? " ✓ 已复制 " : " ✗ 复制失败 ";
+    copied = ok ? "ok" : "failed";
     draw();
     setTimeout(() => ((copied = ""), draw()), 2000);
   };
@@ -836,11 +1009,11 @@ function buildMessage(height, width) {
   const [style, mark, status] = statusOf(entry);
   const bar = [entry.type in typeNames ? entry.type : "text", "▎"];
   const top = [
-    { parts: [bar, ["title", `${typeNames[entry.type] ?? "消息"} #${entry.id}`], ["dim", entry.replyTo ? `  回答 #${entry.replyTo}` : ""]], right: [[style, `${mark} ${status} `]] },
+    { parts: [bar, ["title", `${typeLabel(entry.type)} #${entry.id}`], ["dim", entry.replyTo ? `  回答 #${entry.replyTo}` : ""]], right: [[style, `${mark} ${status} `]] },
     { parts: [bar, ["dim", "从 "], ...colored(clean(entry.from))] },
     { parts: [bar, ["dim", "到 "], ...colored(clean(entry.to))] },
     { parts: [bar, ["dim", new Date(entry.time).toLocaleString("sv-SE")]] },
-    ...(entry.detail ? wrap(clean(entry.detail), width - 1).map((text) => ({ parts: [bar, ["bad", text]] })) : []),
+    ...(entry.detail ? wrapText(clean(entry.detail), width - 1).map((text) => ({ parts: [bar, ["bad", text]] })) : []),
   ];
   const lines = [...top.map((row) => ({ ...row, base: "card" })), {}, ...markdown(String(entry.body ?? "").trimEnd(), width - 1)];
   const room = Math.max(height - 2, 1);
@@ -848,7 +1021,8 @@ function buildMessage(height, width) {
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
   const more = last ? `${scrolled + 1}-${Math.min(scrolled + room, lines.length)}/${lines.length} 行` : "";
-  return [{ parts: [...back.parts, ["dim", ` ${more}`]], right: [["button", copied || " 复制全文 "]], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
+  const copy = copied === "ok" ? button("secondary", "Copied", { icon: ICONS.checked }) : copied ? button("secondary", "Copy failed", { icon: ICONS.error }) : button("secondary", "Copy", { icon: ICONS.copy });
+  return [{ parts: [...back.parts, giving(["dim", ` ${more}`], 1)], right: [copy], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
 function build(height, width) {
@@ -874,57 +1048,81 @@ function build(height, width) {
     out.push({ ...heading(title, count, right), act });
   };
   // Agents below their session and window. Those of another machine cannot be clicked.
-  // A session that is open in a pane here through SSH leads to that pane.
+  // A session that is open in a pane here through SSH leads to that pane. A wide pane fills the
+  // rows with dots, and has roles and the progress of a team on the rows of their owners.
+  const wide = isWide(width);
+  const dots = wide ? { fill: "·", fillStyle: "dim" } : {};
   const tree = (list, indent, doors) => {
     const local = !doors;
     for (const group of new Set(list.map((agent) => agent.session))) {
       const members = list.filter((agent) => agent.session === group);
       const current = local && group === session;
       const door = doors?.get(group);
-      out.push({ pane: door?.pane, parts: [["rule", indent], ["text", current ? "🚀 " : "📁 "], [current ? "bold" : "text", group]], right: door ? [["link", `↗ 窗口 ${door.window} 面板 ${door.index}`], ["text", " "]] : [["dim", current ? " current " : ""]] });
+      out.push({
+        pane: door?.pane,
+        parts: [["rule", indent], ["text", `${current ? ICONS.currentSession : ICONS.session} `], named([current ? "bold" : "text", group]), ["text", " "]],
+        fill: "─",
+        right: door ? [["rule", "─ "], ["link", `-> ${door.window}.${door.index}`], ["text", " "]] : current ? [["rule", "──"], giving(["dim", " current "], 4)] : [["rule", "──"]],
+      });
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
           const { pane, state, kind, name, host, role, leader } = agent;
-          const [style, mark, quiet, text] = states[state] ?? ["dim", "·", "dim", state]; // another machine may have a newer version
+          const [, mark, quiet, text] = states[state] ?? ["dim", ICONS.unknown, "dim", "?"]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
-          out.push({ base: state === "busy" ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [["rule", `${indent}${branch}`], [style, `${mark} `], [kind, name], ["wait", titles(agent)], ["dim", host ? ` · ${clean(host)}` : ""]], right: [[quiet, ` ${text} `]] });
-          if (role || (leader && local)) out.push({ act: local ? (row) => changeRole(agent, row) : undefined, parts: [["rule", `${indent}${index === agents.length - 1 ? "  " : "│ "}  `], ["dim", role || "✎ 写职责，例如听谁安排"]] });
+          const below = `${indent}${index === agents.length - 1 ? "  " : "│ "}   `; // under the name
+          const changing = local ? (row) => changeRole(agent, row) : undefined;
+          const roleText = role || (leader && local ? "+ role" : "");
+          const roleStyle = role ? "dim" : "link";
+          const parts = [["rule", `${indent}${branch}`], ["text", `${mark} `], [kind, name], titles(agent, width), giving(["dim", host ? ` · ${clean(host)}` : ""], 5)];
+          const right = [[quiet, ` ${text} `]];
+          // In a wide pane the role is cut before anything else, and some dots stay.
+          const room = width - widthOf(parts) - widthOf(right) - 8;
+          if (wide && roleText && room > 4) parts.push([roleStyle, `  ${cut(roleText, room)}`, ...(changing ? [changing] : [])]);
+          out.push({ base: state === "busy" ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [...parts, ["text", " "]], ...dots, right });
+          if (!(wide && parts.length > 5) && roleText) out.push({ act: changing, parts: [["rule", below], [roleStyle, roleText]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];
       windows.forEach((window, index) => {
         const inside = members.filter((agent) => agent.window === window).sort((a, b) => Boolean(b.lead) - Boolean(a.lead)); // the team lead first
         if (window === undefined) return rows(inside, indent);
         const last = index === windows.length - 1;
+        const under = `${indent}${last ? "  " : "│ "}`;
         const here = current && window.startsWith(`${ownWindow}:`);
         const { team } = inside[0];
         const isTeam = Boolean(team) && inside.every((agent) => agent.team === team);
         const key = `${group} ${team}`;
-        const pause = local && isTeam && { right: [["dim", here ? " here" : ""], ["link", " 暂停 "]], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
-        out.push({ base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", isTeam ? "👥 " : "🪟 "], [here ? "bold" : "text", window]], right: [["dim", here ? " here " : ""]], ...pause });
+        const hereWord = here ? [giving(["dim", " here "], 4)] : [];
+        const pause = local && isTeam && { right: [...hereWord, button("secondary", "Pause")], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
+        const plan = local && isTeam && teamIds.has(team) ? planRows(teamIds.get(team), under, width, wide) : undefined;
+        const icon = isTeam ? ICONS.team : here ? ICONS.hereWindow : ICONS.window;
+        const row = { base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", `${icon} `], [here ? "bold" : "text", window], ["text", " "]], right: hereWord, ...(here && !pause ? dots : {}), ...pause };
+        // In a wide pane the progress is on the row of the team, and a click on it shows the plan.
+        if (plan && wide) row.parts.push(...plan.progress.parts.map((part) => Object.assign([...part.slice(0, 2), plan.progress.act], { step: part.step, short: part.short })));
+        out.push(row);
         if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
+        if (plan) out.push(...(wide ? [] : [plan.progress]), ...plan.rows);
         // Nobody works and nobody waits for the user: say so, because then only the user can go on.
-        if (pause && inside.every((agent) => agent.state === "ready")) out.push({ parts: [["rule", `${indent}${last ? "  " : "│ "}`], ["wait", "💤 全队待命，等你派任务"]] });
-        if (local && isTeam && teamIds.has(team)) out.push(...planRows(teamIds.get(team), `${indent}${last ? "  " : "│ "}`, width));
-        rows(inside, `${indent}${last ? "  " : "│ "}`);
+        if (pause && inside.every((agent) => agent.state === "ready")) out.push({ parts: [["rule", under], ["wait", `${ICONS.idleTeam} 全队待命，等你派任务`]] });
+        rows(inside, under);
       });
     }
   };
   const card = (entry, time, late) => [
-    { base: "card", pane: entry.target, parts: [["wait", `▎#${entry.id} `], ...route(entry)], right: [[late ? "bad" : "dim", ` ${ago(time)} `]] },
+    { base: "card", pane: entry.target, parts: [["wait", "▎"], ["text", `${entry.type in typeNames ? ICONS[entry.type] : ICONS.question} #${entry.id} `], ...route(entry)], right: [giving([late ? "bad" : "dim", ` ${ago(time)} `], 1)] },
     { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
   ];
 
   out.push(...syncRows(width));
   for (const { id, from, goal, team, there, members } of proposals()) {
     const rows = [
-      { parts: [["wait", there?.length ? "团队加人 " : "组队申请 "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length} 人`]] },
-      ...wrap(clean(goal), width - 6).slice(0, 2).map((text) => ({ parts: [["text", text]] })),
-      { right: [["onButton", " 查看并决定 "]] },
+      { parts: [["text", `${ICONS.proposal} `], ["wait", there?.length ? "团队加人 " : "组队申请 "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length} 人`]] },
+      ...clip(wrapText(clean(goal), noteWidth(width) - 4), 2).map((text) => ({ parts: [["text", text]] })),
+      { right: [button("primary", "Review")] },
     ];
     out.push(...frame(rows, "wait", "card", () => showTeam(id)));
   }
   const openSettings = () => ((configuring = true), (scrolled = 0));
-  section("Agent", agents.length, [["button", " ⚙ 设置 "]]);
+  section("Agent", agents.length, [button("secondary", "Settings", { icon: ICONS.settings })]);
   out[out.length - 1].rightAct = openSettings;
   if (!agents.length) out.push({ parts: [["dim", "  没有打开的 agent"]] });
   tree(agents, " ");
@@ -937,7 +1135,7 @@ function build(height, width) {
   }
 
   const allowed = machines.filter(({ on }) => on);
-  section("其他机器", allowed.length, [["button", " ＋ 选择机器 "]], () => {
+  section("其他机器", allowed.length, [button("secondary", "Machine", { icon: ICONS.add })], () => {
     choosing = true;
     scrolled = 0;
     trouble.clear();
@@ -947,12 +1145,12 @@ function build(height, width) {
     const { list, problem } = remote[host] ?? {};
     const there = parseAgents(list ?? "");
     const known = list !== undefined;
-    out.push({ parts: [["text", " 💻 "], ["bold", clean(host)]], right: [problem ? ["bad", " off "] : !known ? ["wait", " … "] : ["good", there.length ? " on " : " 没有 agent "]] });
-    if (problem) for (const text of explain(clean(problem), width - 4).slice(0, 3)) out.push({ parts: [["dim", `   ${text}`]] });
+    out.push({ parts: [["text", ` ${ICONS.machine} `], ["bold", clean(host)]], right: [problem ? ["bad", " error "] : !known ? ["wait", " … "] : there.length ? ["good", " on "] : ["dim", " no agents "]] });
+    if (problem) for (const text of explain(clean(problem), noteWidth(width) - 4).slice(0, 3)) out.push({ parts: [["dim", `    ${text}`]] });
     else tree(there, "   ", doorsTo(host));
   }
 
-  section("等待回复", questions.length, questions.length ? [] : [["dim", "没有 "]]);
+  section("等待回复", questions.length, questions.length ? [] : [["dim", "none"]]);
   for (const question of questions) out.push(...card(question, question.delivered, question.reminded));
 
   if (jobs.length) {
@@ -962,17 +1160,18 @@ function build(height, width) {
 
   // Leave room for at least one message below the parts that stay in place.
   // Folded, keep the title and the hint about the limit, so that no failure is hidden.
-  const reserve = messagesOpen ? (history.size ? 5 : 0) : 2 + (limited ? wrap(`⚠ ${limited} 已到消息上限`, width - 2).length + 1 : 0);
+  const warning = limited ? wrapText(`${ICONS.blocked} ${limited} 已到消息上限`, width - 2, 3) : [];
+  const reserve = messagesOpen ? (history.size ? 5 : 0) : 2 + (limited ? warning.length + 1 : 0);
   if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
   const entries = [...history.values()].reverse();
   const page = Math.max(Math.floor((height - out.length - 1) / 4), 1);
   const last = Math.max(entries.length - page, 0);
   const start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
   const failed = entries.slice(0, 20).filter(({ status }) => status === "failed" || status === "expired").length;
-  const right = [...(failed ? [["bad", ` ✗ ${failed} `]] : []), ["dim", messagesOpen ? " ▾ " : " ▸ "]];
+  const right = [...(failed ? [["bad", `${ICONS.failed} ${failed} `]] : []), ["dim", messagesOpen ? " ▾" : " ▸"]];
   section("最近消息", history.size, right, () => ((messagesOpen = !messagesOpen), (first = undefined)));
-  if (messagesOpen && start) out[out.length - 1].parts.push(["wait", `↑ ${start} 条更新的 `, () => (first = undefined)]);
-  if (limited) out.push(...[...wrap(`⚠ ${limited} 已到消息上限`, width - 2), "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
+  if (messagesOpen && start) out[out.length - 1].parts.push(["wait", `^ ${start} new `, () => (first = undefined)]);
+  if (limited) out.push(...[...warning, "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
   if (!messagesOpen) return out.slice(0, height);
   scroll = (step) => {
     const next = Math.min(Math.max(start + step, 0), last);
@@ -981,7 +1180,7 @@ function build(height, width) {
   if (!history.size) out.push({ parts: [["dim", "  还没有消息"]] });
   for (const entry of entries.slice(start)) {
     if (out.length >= height) break;
-    const [style, mark] = statusOf(entry);
+    const [, mark] = statusOf(entry);
     const failed = entry.status === "failed" || entry.status === "expired";
     const bar = [failed ? "bad" : entry.type in typeNames ? entry.type : "text", "▎"];
     const time = new Date(entry.time).toLocaleString("sv-SE");
@@ -991,7 +1190,7 @@ function build(height, width) {
       scrolled = 0;
     };
     out.push(
-      { base: "card", act, parts: [bar, [style, `${mark} `], ["text", `#${entry.id} `], [bar[0], typeNames[entry.type] ?? "消息"]], right: [["dim", ` ${today ? time.slice(11, 16) : time.slice(5, 16)} `]] },
+      { base: "card", act, parts: [bar, ["text", `${mark} #${entry.id} `], [bar[0], typeLabel(entry.type)]], right: [giving(["dim", ` ${today ? time.slice(11, 16) : time.slice(5, 16)} `], 1)] },
       { base: "card", act, parts: [bar, ...route(entry)], right: [["dim", " "]] },
       { base: "card", act, parts: [bar, [failed ? "bad" : "dim", failed ? clean(entry.detail) : preview(entry.body)]], right: [["dim", " "]] },
       {},
@@ -1010,16 +1209,23 @@ async function loadCounts() {
 }
 
 let shown = "";
+// The width that the pages are laid out in: no wider than 80 columns, so that in a wide pane,
+// such as one that fills its window alone, buttons stay near what they belong to. The floor
+// fills the rest.
+let layoutWidth = 35;
 function draw() {
   const { columns = 36, rows: height = 24 } = process.stdout;
+  const width = Math.min(columns - 1, 79);
+  layoutWidth = width;
   loadHistory();
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
   if (!proposal) deciding = browsing = picking = undefined;
-  rows = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, columns - 1);
-  const floor = `\x1b[${color.floor}m`; // also behind the last column and below the rows
-  const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
+  const built = picking ? buildExperts(height, width) : browsing ? buildBrowser(proposal.dir, height, width) : proposal ? buildTeam(proposal, height, width) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, width);
+  rows = built.map((row) => compact(row, width));
+  const floor = color.floor ? `\x1b[${color.floor}m` : ""; // also behind the last column and below the rows
+  const screen = `\x1b[H${rows.map((row) => `${line(row, width)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
 }
@@ -1066,7 +1272,7 @@ async function shouldQuit(info) {
 let wasAlone = false;
 async function markAlone(alone) {
   if (alone === wasAlone) return;
-  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? "🤖 AI中心 · q 收起" : "🤖 AI中心"]);
+  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? `${ICONS.center} AI中心 · q hide` : `${ICONS.center} AI中心`]);
   if (done !== null) wasAlone = alone; // else the next round tries again
 }
 
@@ -1148,12 +1354,12 @@ process.stdin.on("data", (data) => {
   for (const [style, text, choose] of row.parts ?? []) {
     const width = widthOf([[style, text]]);
     if (choose && click[1] >= column && click[1] < column + width) {
-      choose();
+      choose(click[2] - 1);
       return draw();
     }
     column += width;
   }
-  if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) {
+  if (row.rightAct && click[1] > layoutWidth - widthOf(row.right) && click[1] <= layoutWidth) {
     row.rightAct(click[2] - 1);
     return draw();
   }
