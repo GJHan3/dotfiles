@@ -1330,7 +1330,7 @@ function build(height, width) {
   out.push(...syncRows(width));
   for (const { id, from, goal, team, there, members } of proposals()) {
     const rows = [
-      { parts: [["text", `${ICONS.proposal} `], ["wait", there?.length ? "Add members " : "New team "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length}`], giving(["wait", " members"], 3), ["text", " "]] },
+      { parts: [["text", `${ICONS.proposal} `], ["wait", there?.length ? "Add members " : "New team "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length}`], giving(["wait", " members"], 3)] },
       ...clip(wrapText(clean(goal), noteWidth(width) - 4), 2).map((text) => ({ parts: [["text", text]] })),
       { right: [button("primary", "Review")] },
     ];
