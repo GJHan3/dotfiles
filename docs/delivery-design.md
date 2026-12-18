@@ -521,3 +521,12 @@ bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR
 - 测试：第一步核实（先做），然后第五步，只改 tests/。
 - 研发：agent-msg.sh、common.mjs、daemon.mjs、mcp.mjs、sidebar.mjs（上述几处）、docs/agent-msg.md（新状态、通知、开关）。
 - 完成标准：test.sh、sidebar.sh、team.sh、delivery.sh、waiting.sh、real-agents.sh 和新测试在最终提交上通过；git diff --check 无输出。
+
+实现（#835）：f407632。与设计的出入（架构认可）：
+- `not-ready` 的原因在 browsing 时多带两个词：`not-ready browsing <claude|codex> <键>`（键可能为空），daemon 靠它写界面名称和该按的键；其余原因仍是一个词。
+  `typed` 的条件是光标在提示符后 x>2 且后面有字（Codex 空框里有灰色占位文字）。
+- 一条消息过期后，`blocked` 转给同一面板的下一条：不重复发“停在”的通知、计时不从头算、也不会第二次自动按键。
+- `undeliverable` 的键是 job.key（`<tmux> <面板>`，不同 tmux 服务器的面板号会重复）；没有排队时每 10 秒重新读屏，不再是 browsing/asks 就删。
+- 设置：common.mjs 的 `settingsFile`/`readSettings` 是唯一读写入口（daemon、侧边栏设置页、prompts.mjs 共用），daemon 启动时带上
+  XDG_CONFIG_HOME（测试 #855 发现关掉开关后仍按键，就是读错了文件）。
+- 显示：📖 browse 状态；成员行「收不到 · 浏览界面|确认框」，窄面板只留「收不到」；团队行 ⛔N；设置页「📖 自动离开浏览界面」On/Off。
