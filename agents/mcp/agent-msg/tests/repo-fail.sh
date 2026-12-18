@@ -44,7 +44,7 @@ check_failed() {
     t resize-pane -t "$sidebar" -x 26
     sleep 1
     reason="$(view | awk '/❌ / {show=1} /📂 / {show=0} show {print}')"
-    [[ "$reason" == *'…'* ]] || problem "truncation not marked: $reason"
+    tail -n 1 <<<"$reason" | grep -Eq '… *│$' || problem "truncation not marked at end: $reason"
     t resize-pane -t "$sidebar" -x 112
   fi
   for ((i=0; i<150; i++)); do
