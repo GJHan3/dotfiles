@@ -570,6 +570,31 @@ status 和 clean 找演示建的工作区时，查三处：当前生效根目录
 - problem 非空时路径行变成 bad：`     ❌ 工作区根目录不能用：<原因>，在 Settings 里改`。不在页面上挡 Open：批准时 team.mjs 会因 workspacePath 抛错而失败并报出同一原因。
 - 计算放在每次绘制里；`previewWorkspace` 不建目录，statfs 很快。
 
+#### 14.5.1 用目录浏览器选根目录（#1005 补充）
+
+复用现有的 `browse()` / `buildBrowser()`（成员目录、镜像用的同一个页面）。给传进 `browse()` 的对象加三个可选字段，现有调用不传就和原来一样：
+- `check(dir) => string`：非空就是不能选的原因。显示在页面底部（bad），`Use this` 点了不生效（按钮用 offButton 样式）；`Type path` 输入的目录也先过 check，不合格写进 note、不结束浏览。
+- `hint: string`：底部一行 dim 说明。
+- `free: true`：在路径下面一行 dim 显示 `可用 <N> GB`（`freeSpace(dir)`，读不到就不显示）。
+- `global: true`：不依赖申请。现在没有申请时 `browsing` 会被清掉、也不会画浏览页（render 里 `if (!proposal) deciding = browsing = picking = undefined;` 和下一行）；改成 `browsing?.member.global` 时保留并画，`project` 用 `proposal?.dir ?? homedir()`。
+
+repo.mjs 多导出 `freeSpace(dir): number | null`（最近的已存在上级所在文件系统的可用字节，previewWorkspace 也用它）。
+
+sidebar.mjs 新函数 `browseWorkspaceRoot()`（放在 workspaceRows 旁边）：
+- 起点：生效根目录，不存在就往上找到存在的那一级。
+- title `📦 repo 工作区放在哪`；hint `以后新建的团队工作区都放这里，已有的不动`；free: true；global: true。
+- check：`checkWorkspaceRoot(dir).ok ? "" : note`。
+- 选中（setter）：`checkWorkspaceRoot(dir, { create: true })` 合格就 `saveSettings({ repoWorkspaces: home(dir) })`，settingStatus 写“已改成 …”；不合格写“没改：<原因>”。
+
+入口：
+- 设置页值行：右边按钮是 `📂 Browse` 和 `📝 Edit`（来源是 set 时还有 `🔄 Reset`）；窄宽度下按钮一起缩成图标。
+- 来源是 env 时：三个按钮都不显示，值行下一行 dim `由环境变量 AGENT_MSG_REPO_WORKSPACES 决定`，点击值行也不打开浏览。
+- 申请页的 `📂 <路径>` 行：点它打开同一个浏览器（env 时不可点）；返回后申请页按新设置重算路径。
+
+测试补充：浏览选中合法目录后设置生效、申请页路径随之改变；非法目录（git 仓库里、$HOME）在浏览页显示原因、Use this 不生效；env 覆盖时设置页没有 Browse/Edit/Reset、申请页路径行点了不进浏览页；浏览页显示可用空间。
+
+sidebar.mjs 改动位置（汇报给集成团队用）：buildSettings 一行、failed 正则、新函数 workspaceRows 和 browseWorkspaceRoot、repoIsolation()、buildBrowser()、render 里画浏览页的两行。
+
 界面文字：短标签英文（Workspaces、Edit、env/set/default），讲后果的整句中文，符合界面重设计的英文化原则。
 
 ### 14.6 文档（研发）
