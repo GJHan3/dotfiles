@@ -331,3 +331,15 @@ smoke.sh 新用例全部通过：
 - 让 zsh 不可用（PATH 只含不带 zsh 的临时目录，或 command 包装）时 `set_default_shell_to_zsh` 输出含 WARN 和安装命令、返回 0；
 - 收尾提示：没有 tailscale 时输出 `[INFO]` 而不是 WARN。
 另跑：syntax.sh、`./bootstrap.sh --list`、`--dry-run --only tailscale`（本机和 BOOTSTRAP_OS_OVERRIDE=ubuntu/macos）、git diff --check。全部由测试成员跑，注明提交。
+
+## 追加（领导通知 #774，同一任务）
+A. 不再半路退出（扩大第 2 项）：
+- `links.sh` 的 `link_dotfiles`：每次 `link_managed` 失败都 `record_install_failure "Link <目标>" "<原因>"` 并 `print_warning`（写明目标、原因和手动修法，如检查目录属主 `ls -ld <父目录>`），继续建其余链接；`--link` 模式最后照常 `print_bootstrap_result`，有失败返回非零。
+- `installers/npm.sh` 的 `ensure_npm_user_prefix`：mkdir 等失败时记失败、返回 0，不让主流程退出。
+- `main()` 里每个直接调用（refresh_command_paths、ensure_npm_user_prefix、ask_user_first、install_packages_*、install_manifest_npm_tools、install_lark_skills、link_dotfiles、configure_git_identity、set_default_shell_to_zsh、print_post_install_notes、warn_*、print_phase_timings）逐个确认，会退出的改为记失败、继续、汇总。
+B. 不再静默跳过：
+- `ask_git_identity`：git 不可用（含 macOS 没装命令行工具）时不问，打印一行说明会跳过、之后用 `git config --global user.name ...` 设；`configure_git_identity` 仍保留第 2 项的保护。
+- `ensure_npm_user_prefix` 没有 npm 时：确认之后选中的 npm CLI 会 record_install_failure；若不会，补提示。
+- `link_dotfiles` 里 yazi 插件：`tool_selected yazi` 但没有 `ya` 时 print_warning（插件没装、装好 yazi 后重跑 `./bootstrap.sh --link`）；没选 yazi 时仍静默。
+- grep 全部 `|| return 0` 一类前提不满足就跳过的地方：凡是“用户选了这个工具却没装上/没配置上”的，都要 record_install_failure 或 print_warning，在汇总里看得到；没选的工具照旧静默。研发在回复中逐项列出。
+- 测试（smoke.sh，BOOTSTRAP_SOURCE_ONLY=1 + 函数替身）：link_managed 对某个目标失败时 link_dotfiles 返回 0、其余链接照建、失败计数增加；ensure_npm_user_prefix 的 mkdir 失败不退出且记失败；git 不可用时 ask_git_identity 不读输入并打印跳过说明；选了 yazi 但没有 ya 时有 WARN。
