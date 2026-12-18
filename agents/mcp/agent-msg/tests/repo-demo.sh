@@ -150,7 +150,11 @@ done
 
 config="$XDG_CONFIG_HOME/agent-msg"
 before="$(fingerprint "$tree" "$canceled" "$config")"
+cat "$REPO_DEMO_DIR/.setup.log" >>"$output"
+echo keep >"$REPO_DEMO_DIR/my notes.txt"
 refused clean
+grep -Eq 'my notes[.]txt.*（不是演示建的）' "$TEST_DIR/result" || fail "clean did not identify the user's file"
+[[ "$(cat "$REPO_DEMO_DIR/my notes.txt")" == keep ]] || fail "clean removed the user's file without confirmation"
 [[ -d "$workspace" && -d "$demo_mirror" ]] || fail "cleaned without --yes"
 demo clean --yes
 [[ ! -e "$REPO_DEMO_DIR" ]] || fail "demo remains"
