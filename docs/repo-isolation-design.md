@@ -452,6 +452,7 @@ export function sweepClaudeTrust(): { removed: string[], notes: string[] }
 - 已知的残余风险：读到 rename 之间（毫秒级）另一个 Claude 写入，会被我们覆盖；rename 前的再读把窗口缩到最小，但不能消除，因为拿不到 Claude 的锁。文档写明。
 - **什么时候写**：`build()` 里同步完成、打开成员之前；`restore()` 里团队工作区存在时；`launch()` 给已有 repo 团队加人时。只有成员里有 Claude 时才写。失败不影响打开成员（照旧弹框），给领导的通知里加一句“没能预先信任 Claude 成员的工作区：原因；成员会弹信任框”。
 - **什么时候删**：`forget()`（在 AI中心里删掉存档的团队）删这个团队的工作区根；`restore()` 发现工作区不在了时删；`sweepClaudeTrust()` 在 `open()`、`restore()`、`forget()` 开头各跑一次，并由 `repo-demo.sh clean` 调用（`node team.mjs claude-trust-sweep`）。暂停不删。
+- **实现时核实的**（claude 2.1.352）：配置目录是 `$CLAUDE_CONFIG_DIR`，否则 `~/.claude`；里面有非空的旧版 `.config.json` 时 Claude 用它，我们不改、只返回原因；否则改 `${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json`，不存在就不创建；是符号链接时改它指向的文件。`CLAUDE_CONFIG_DIR` 取的是 team.mjs 进程的环境：用户只在交互 shell 的 rc 里设它时，成员用的文件可能和我们写的不同，结果只是照旧弹框。
 - **手动撤销**：在 `~/.claude.json` 的 `projects` 里删掉键为 `…/agent-msg/workspaces/…` 的条目；或运行 `node ~/dotfiles/agents/mcp/agent-msg/team.mjs claude-trust-sweep`（只删已不存在的）。
 - **测试**（测试成员，`tests/repo-trust.sh`，一律 `HOME=临时目录`）：只多一个键、其余逐字节不变；已有键不动；条目存在但没有键；没有 projects；文件不存在；不在 workspaces 下的路径被拒绝；读到 rename 之间被另一进程改动时放弃且不丢它的改动；读回不等于我们写的时不恢复备份；`forget`、工作区被删后的 `restore`、sweep 都删记录；暂停恢复不重复写（文件 mtime 不变）。
 
