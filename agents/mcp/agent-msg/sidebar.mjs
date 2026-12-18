@@ -62,7 +62,8 @@ const typeNames = { question: "question", reply: "reply", notice: "notice", user
 const typeLabel = (type) => (type in typeNames ? `${ICONS[type]} ${typeNames[type]}` : "message");
 
 // When a row does not fit, its parts with a "step" give way in the order of that step: 1 the
-// time, 3 the words of titles, 4 current and here, 5 the machine, 7 the words of secondary
+// time, 3 the words of titles, 4 current and here, 5 the machine, 6 "Default" before the levels
+// of access on the page of a proposal, 7 the words of secondary
 // buttons, of the levels and of the tabs that are not chosen, 8 what a card can do without and
 // the words of the chosen tab, 9 numbers above 9 in tabs, as "9+", 10 the spaces inside tabs,
 // 11 without colors the number of failed messages in a tab. A part with "short" is shown so
@@ -927,7 +928,7 @@ function buildTeam(proposal, height, width) {
     { parts: [["text", `  ${ICONS.owner} `], ["text", withoutSession(clean(proposal.from))]] },
     {
       // The new default applies to this proposal, too.
-      parts: [giving(["dim", "  Default "], 8, " "), ...choices(defaultAccess(), (level) => {
+      parts: [giving(["dim", "  Default "], 6, " "), ...choices(defaultAccess(), (level) => {
         setDefaultAccess(level);
         for (const member of members) member.access = level;
       })],
