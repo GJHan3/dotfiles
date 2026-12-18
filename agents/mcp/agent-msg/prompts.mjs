@@ -220,7 +220,11 @@ export async function classify(tmux, pane, found, choice) {
     // Every absolute path in the box: "/" at the start of a line, or after a space, a quote, a
     // bracket, a colon or "=", up to a space, a quote or a closing bracket. One cut by a line break
     // is not in the work tree, so the answer is "other" then: when in doubt, "other".
-    const paths = [...text.matchAll(/(?:^|[\s"'“‘(（\[:：=])(\/[^\s"'”’)）\]]*)/gm)].map((match) => ({ at: match.index, path: match[1].replace(/[.,;:。，；：]+$/, "") }));
+    // Claude often shows them from "~": that is the home folder, checked the same way.
+    const paths = [...text.matchAll(/(?:^|[\s"'“‘(（\[:：=])((?:\/|~(?=$|[\s"'”’)）\]/.,;:。，；：]))[^\s"'”’)）\]]*)/gm)].map((match) => {
+      const path = match[1].replace(/[.,;:。，；：]+$/, "");
+      return { at: match.index, path: path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path };
+    });
     // Trust that applies to the repository root is fine when the root is in the work tree too, as a
     // project of a repo workspace is: the first path after those words, checked on its own too.
     const mention = /repository root|will apply to/i.exec(text);
