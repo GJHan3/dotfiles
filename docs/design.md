@@ -473,3 +473,18 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 防回归：syntax.sh 新增检查：agents/ 下的 bash 脚本里，`awk -v 变量=…` 且程序里有 `== 变量` 或 `!= 变量` 的行，必须带 `LC_ALL=C`。
 - 相关检查：syntax.sh、plans.sh、layout.sh、restore.sh、integration.sh、git diff --check。
 - 定案（测试 #1220 后）：检查不收窄。awk 用 `-v` 变量做 `==`/`!=` 比较的行一律加 `LC_ALL=C`，ASCII 值逐字节比较结果不变，而值会不会是中文从脚本上看不出来。所以另外 7 处也加：产品 agent-msg.sh:96、100、765、1192（研发）；tests/background.sh:8、browse.sh:15、repo-demo.sh:62（测试）。tests/repo.sh:125（中文标题）同类，接受。
+
+# 设计：macOS 上 restore.sh “the archive is complete: got undefined 3”（领导 #1249，run 50373528191）
+- 现象：restore.sh:127 暂停团队后 `sleep 3` 再读 teams.json，`paused` 没有，成员仍是 3 个。
+- 根因（产品，丢失更新）：teams.json 的读改写没有互斥。`saveTeams`（archive.mjs:124，daemon 每分钟经 `team.mjs save` 调用，开团队等也调用）先 `loadArchive()`，再花时间 `ps`、找对话，最后按当时看到的 pane 重建整条团队记录（不带 `paused`）并写回。`pause`（team.mjs:~800）的顺序是 saveTeams → 写 `paused: true` → kill 成员。一个在 pause 之前开始、在它之后写回的 saveTeams（或 pause 写完、kill 之前开始的那次）会用没有 `paused` 的记录覆盖它。macOS 慢，时间窗更大，所以只在 macOS 出现；Ubuntu 也可能偶发。和模型功能无关（模型只是在 describe 里多了两个字段）。
+- 修法（产品，研发）：
+  1. archive.mjs 加 `withArchiveLock(fn)`：用 `teams.json.lock` 目录（mkdir 原子；超过 30 秒的旧锁视为残留并清掉），等锁最多 10 秒，超时抛错。导出它。
+  2. `saveTeams` 的整个读、算、写放在锁里（锁内重新 `loadArchive()`，不用锁外读到的旧值）。
+  3. `pause`：锁内 saveTeams 的逻辑完成后**先 kill 成员**，再在锁内读 archive、给这条加 `paused: true` 写回。成员不在了，之后的 saveTeams 看不到这个团队的 pane，只会原样保留记录（old 里的条目），不会再丢掉 `paused`。保持“一次 tmux 命令 kill 全部成员”。
+     - 为避免 saveTeams 自己拿锁造成重入，抽出不加锁的内部函数 `saveTeamsLocked`，`saveTeams = () => withArchiveLock(saveTeamsLocked)`；pause 在一次 withArchiveLock 里调用 saveTeamsLocked 和检查，锁外 kill，再一次 withArchiveLock 写 `paused`。
+  4. `forget`、`restore` 里对 archive 的读改写同样放进 withArchiveLock。
+  - 告诉领导的消息、清掉计划标记、drop 请求的顺序不变。
+- 测试（测试成员）：
+  - restore.sh:127 的断言不放宽；把 `sleep 3` 换成按条件等待：等 teams.json 里 **id 为这个团队**的记录 `paused === true`（现在用 `const [team]` 取第一条，改成按 id 找），最多 20 秒。
+  - 新增回归用例：暂停的同时在后台反复跑 `team.mjs save`（如 10 次、每次间隔 0.1 秒），暂停后这条记录仍是 `paused: true` 且成员 3 个。先在旧代码上确认会失败（或至少能复现覆盖；Linux 上若复现不了，在 saveTeams 里不能加延迟——就照实说明）。
+- 相关检查：syntax.sh、restore.sh、team.sh、test.sh、git diff --check。
