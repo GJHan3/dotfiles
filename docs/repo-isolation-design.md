@@ -503,3 +503,426 @@ team.sh 的失败（§11 之后的复核）暴露出一个真问题：`tmux/.tmu
 - **不受影响**：已经打开的团队、可恢复的团队（不经过申请页）。
 - **测试**（测试成员，加在 `tests/repo-screens.sh`，或新文件 `tests/repo-default.sh`，由测试成员定）：repo 工作区申请页默认 on；有可用镜像时默认带上；没有镜像时 on，镜像提示行是 wait 色且有 🔔；点 off 后 Open，团队和领导共用目录、没有同步卡片；有 `workspace.problem` 时仍不能开；git 工作区申请默认值不变。26/36/60 列和 NO_COLOR 下对齐。修之前会失败。
 - **文档**：docs/agent-msg.md 的 repo 一节写默认 on 和没镜像的提示；“怎么试”第 3 步去掉手动打开开关的说法。
+
+## 14. repo 工作区放在哪（#998）
+
+> 设置键、申请页的入口和 Buildroot 以第 15 节最终版为准；本节的校验规则、清单、信任范围和恢复路径仍然有效。
+
+目标：用户可以指定 repo 团队工作区的根目录，不必连整个状态目录一起挪。默认值不变：`<stateDir>/workspaces`。
+
+不做：搬动已有的工作区；删除团队时自动删工作区目录（仍是手动 `rm -rf`，见文档）；改 git 团队的 worktree 位置。
+
+### 14.1 生效值和来源（repo.mjs，研发）
+
+```js
+export const REPO_WORKSPACES_ENV = "AGENT_MSG_REPO_WORKSPACES";
+export const LOW_SPACE = 20 * 2 ** 30; // 字节，低于它就提醒
+// 当前生效的根目录。env 非空时用 env，否则设置文件 team.json 的 repoWorkspaces，否则默认。
+// path 已展开 ~、是绝对路径；problem 是 checkWorkspaceRoot 的原因（不合格时）。不合格时不退回默认：
+// 用户指定了位置，悄悄换地方放上百 GB 的 Buildroot 输出更糟。
+export function workspaceRoot(): { path: string, source: "env" | "settings" | "default", problem: string }
+// 校验一个用户输入。create=true 时（设置页保存）会 mkdir -p（0700）来确认能创建；
+// 预览时 create=false，只检查最近的已存在上级目录可写。
+export function checkWorkspaceRoot(input: string, { create = false } = {}): { ok: boolean, path: string, note: string }
+// 申请页预览：这条申请批准后会建在哪；不建目录。free 是最近的已存在上级目录所在文件系统的可用字节（statfsSync）。
+export function previewWorkspace(leaderRoot: string, team: string): { path: string, free: number | null, problem: string }
+// 我们建过的全部团队工作区路径（realpath），去重。
+export function recordedWorkspaces(): string[]
+```
+
+校验规则（`checkWorkspaceRoot`），每条不合格都给中文原因：
+- 必须是绝对路径或 `~`/`~/` 开头；空字符串在设置页表示“恢复默认”，不走校验。
+- 不能是 `/`，也不能是 `$HOME` 本身（realpath 比较）。
+- 不能在 git 或 repo 工作区里面：从该路径（不存在时从最近的已存在上级）一路往上到 `/`，任何一层有 `.git`（文件或目录）或 `.repo` 目录就拒绝。
+- 已存在时必须是目录且可写（`accessSync W_OK`）；不存在时 create=true 就建出来，create=false 就要求最近的已存在上级可写。
+
+`workspacePath(root, team)` 改用 `workspaceRoot().path` 代替 `file("workspaces")`，命名不变（`<领导工作区名>-<sha1前8位>/<团队>`）。`problem` 非空就抛出 `Error(problem)`，team.mjs 现有的错误路径会把原因显示在申请页并告诉领导。建好目录后把 `realpath(path)` 追加一行到 `<stateDir>/repo-workspaces.list`（`appendFileSync`，一行一个路径；追加是原子的，两个团队同时批准也不会丢）。这个清单只增不删，一个团队一行，量很小。
+
+环境变量要在 tmux 服务器的环境里才对侧边栏和 team.mjs 生效（`tmux set-environment -g` 或在启动 tmux 前设置），文档里写明。
+
+### 14.2 只影响新建的工作区
+
+已核实：恢复（team.mjs restore）和删除（forget）用的是团队记录里的 `@team_worktree`（`root‖path‖branch‖repo`），是绝对路径，不重新计算；archive.mjs 原样保存它。Low risk 代答（prompts.mjs classify）比较的是这个 pane 自己的 `@team_worktree` 路径，不看状态目录，所以不用改。
+
+### 14.3 Claude 信任的范围（claude-trust.mjs，研发）
+
+原来只认 `<state>/workspaces/` 下的路径。改为：一个路径（realpath）可以被 trust/untrust/sweep，当且仅当
+- 它在旧的默认目录 `<state>/workspaces/` 下（兼容已有团队），或
+- 它等于 `recordedWorkspaces()` 里的某一项，或在某一项下面。
+
+不认“当前生效根目录下的任何路径”：根目录可能是用户自己的目录（例如 `~/work`），里面别的项目的信任键不归我们管。清单里只有我们自己建的工作区，所以范围没有放宽到任意目录。拒绝时的原因写“不是 agent-msg 建的团队工作区”。sweep 只清理满足上述条件且目录已不存在的键；仍然没有要删的就只读不写。
+
+### 14.4 repo-demo.sh（研发）
+
+status 和 clean 找演示建的工作区时，查三处：当前生效根目录下的 `workspace-<sha8>`、默认目录下的同名目录、`repo-workspaces.list` 里父目录名是 `workspace-<sha8>` 的条目。为此 team.mjs 加子命令 `node team.mjs repo-workspaces <领导工作区根>`，每行打印一个属于这个领导工作区的团队工作区路径（存在的）。clean 的安全策略不变：团队工作区**不自动删**（可能还有团队在用），只列出它们和 `rm -rf -- '<路径>' '<路径>.sync.log'` 命令，由用户自己删；clean 只删演示目录，然后照旧 sweep。这次只是让它在新根目录下也能找到并列出这些工作区。
+
+### 14.5 界面（sidebar.mjs，研发；界面重设计团队也在改这个文件，改动只放两处）
+
+设置页（`buildSettings`）：在 `...leaveRows(width),` 后加一行 `...workspaceRows(width),`，新函数 `workspaceRows` 放在 `leaveRows` 旁边：
+- 标题行 `  📦 Workspaces`。
+- 值行：左边 `shortPath(生效路径)`，右边来源（`env`、`set`、`default` 之一，dim）和 `📝 Edit` 按钮。
+- 来源是 env 时多一行 dim：`由 AGENT_MSG_REPO_WORKSPACES 指定，设置页的值不生效`。
+- problem 非空时一行 bad：`❌ <原因>`。
+- 一行 dim：`只影响以后新建的团队工作区，已有的不动`。
+- Edit 用现有的 `edit(text, row)` 输入框，初值是设置文件里的值（没有就是默认路径）。`edit()` 对空输入返回 null（不改），所以不靠清空来恢复默认：来源是 `set` 时值行右边多一个 `🔄 Reset` 按钮，点了删掉 `repoWorkspaces`、恢复默认，settingStatus 写“已恢复默认 …”。`edit()` 不改。Edit 得到输入后 `checkWorkspaceRoot(input, { create: true })`，合格就 `saveSettings({ repoWorkspaces: input })`（存用户写的原样，保留 ~），`settingStatus` 显示“已改成 …”；不合格 settingStatus 写“没改：<原因>”（含“没改”二字，让现有的失败判断显示成红色：把 `failed` 的正则加上“没改”）。
+
+申请页（`repoIsolation()`，只在开关是 on 时）：在 manifest 那一行后面加
+- `     📂 <路径>`：`previewWorkspace(workspace.root, draft.team)` 的路径，宽度不够时用 `shortPath` 截断中间（dim）。
+- free 不为 null 且低于 `LOW_SPACE` 时一行 wait 色：`     🔔 只剩 <N> GB，Buildroot 的输出可能放不下`（N 取整数）。NO_COLOR 下靠 🔔 区分。
+- problem 非空时路径行变成 bad：`     ❌ 工作区根目录不能用：<原因>，在 Settings 里改`。不在页面上挡 Open：批准时 team.mjs 会因 workspacePath 抛错而失败并报出同一原因。
+- 计算放在每次绘制里；`previewWorkspace` 不建目录，statfs 很快。
+
+#### 14.5.1 用目录浏览器选根目录（#1005 补充）
+
+复用现有的 `browse()` / `buildBrowser()`（成员目录、镜像用的同一个页面）。给传进 `browse()` 的对象加三个可选字段，现有调用不传就和原来一样：
+- `check(dir) => string`：非空就是不能选的原因。显示在页面底部（bad），`Use this` 点了不生效（按钮用 offButton 样式）；`Type path` 输入的目录也先过 check，不合格写进 note、不结束浏览。
+- `hint: string`：底部一行 dim 说明。
+- `free: true`：在路径下面一行 dim 显示 `可用 <N> GB`（`freeSpace(dir)`，读不到就不显示）。
+- `global: true`：不依赖申请。现在没有申请时 `browsing` 会被清掉、也不会画浏览页（render 里 `if (!proposal) deciding = browsing = picking = undefined;` 和下一行）；改成 `browsing?.member.global` 时保留并画，`project` 用 `proposal?.dir ?? homedir()`。
+
+repo.mjs 多导出 `freeSpace(dir): number | null`（最近的已存在上级所在文件系统的可用字节，previewWorkspace 也用它）。
+
+sidebar.mjs 新函数 `browseWorkspaceRoot()`（放在 workspaceRows 旁边）：
+- 起点：生效根目录，不存在就往上找到存在的那一级。
+- title `📦 repo 工作区放在哪`；hint `以后新建的团队工作区都放这里，已有的不动`；free: true；global: true。
+- check：`checkWorkspaceRoot(dir).ok ? "" : note`。
+- 选中（setter）：`checkWorkspaceRoot(dir, { create: true })` 合格就 `saveSettings({ repoWorkspaces: home(dir) })`，settingStatus 写“已改成 …”；不合格写“没改：<原因>”。
+
+入口：
+- 设置页值行：右边按钮是 `📂 Browse` 和 `📝 Edit`（来源是 set 时还有 `🔄 Reset`）；窄宽度下按钮一起缩成图标。
+- 来源是 env 时：三个按钮都不显示，值行下一行 dim `由环境变量 AGENT_MSG_REPO_WORKSPACES 决定`，点击值行也不打开浏览。
+- 申请页的 `📂 <路径>` 行：点它打开同一个浏览器（env 时不可点）；返回后申请页按新设置重算路径。
+
+测试补充：浏览选中合法目录后设置生效、申请页路径随之改变；非法目录（git 仓库里、$HOME）在浏览页显示原因、Use this 不生效；env 覆盖时设置页没有 Browse/Edit/Reset、申请页路径行点了不进浏览页；浏览页显示可用空间。
+
+sidebar.mjs 改动位置（汇报给集成团队用）：buildSettings 一行、failed 正则、新函数 workspaceRows 和 browseWorkspaceRoot、repoIsolation()、buildBrowser()、render 里画浏览页的两行。
+
+界面文字：短标签英文（Workspaces、Edit、env/set/default），讲后果的整句中文，符合界面重设计的英文化原则。
+
+### 14.6 文档（研发）
+
+docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings → Workspaces 改、或用 `AGENT_MSG_REPO_WORKSPACES`（要在 tmux 环境里）；只影响以后新建的，已有和恢复的团队仍用原路径；删除方法（在 AI Hub 删掉团队后 `rm -rf <路径> <路径>.sync.log`，或演示用 `repo-demo.sh clean`）；信任键只给 agent-msg 建的工作区。
+
+### 14.7 测试（测试成员；先在旧代码上失败）
+
+新文件 `tests/repo-root.sh`（CI 两个平台已加），临时 HOME、临时状态目录和 XDG_CONFIG_HOME：
+- 默认值仍是 `<state>/workspaces`；设置文件的 repoWorkspaces 生效（新团队建在那里，`~` 被展开）；环境变量优先于设置。
+- 非法路径各被拒并给出原因：相对路径、`/`、`$HOME`、git 仓库里、`.repo` 工作区里、不可写的目录。
+- 设置改了之后，暂停再恢复的旧团队仍在原路径。
+- repo-workspaces.list 记下新路径；两个团队同时批准两行都在。
+扩展 `tests/repo-trust.sh`：新根目录下的团队工作区能 trust、forget 时 untrust、sweep 清理已删除的；新根目录下但不在清单里的键（用户自己的）不被 trust 也不被 sweep；旧默认目录下的仍可。
+扩展 `tests/repo-screens.sh`：申请页显示 📂 路径（26/36/60 列截断中间、对齐，NO_COLOR 下也对齐）；可用空间低时 🔔 提示（用一个很小的阈值环境不好造时，允许测试用 `AGENT_MSG_LOW_SPACE` 字节数覆盖 LOW_SPACE，只供测试，文档不写）；根目录不合格时 ❌ 行；设置页 Workspaces 行、Edit 成功和失败、Reset 恢复默认。
+扩展 `tests/repo-demo.sh`：设置了新根目录时 status 和 clean 都能列出新根目录下的演示工作区及删除命令；clean 仍不删团队工作区。
+相关测试（按新规则只跑这些）：syntax.sh、repo.sh、repo-root.sh、repo-trust.sh、repo-screens.sh、repo-demo.sh、restore.sh、sidebar.sh，加 `git diff --check`。
+
+### 14.8 分工
+
+| 文件 | 谁 |
+|---|---|
+| repo.mjs、claude-trust.mjs、team.mjs、sidebar.mjs、repo-demo.sh、docs/agent-msg.md | 研发 |
+| tests/repo-root.sh、tests/repo-trust.sh、tests/repo-screens.sh、tests/repo-demo.sh、tests/repo-fixture.bash | 测试 |
+| 本文、CI | 架构 |
+
+## 15. repo 配置统一（最终版；#1013、#1033、#1039、#1056、#1060、#1066、#1069、#1074）
+
+用户觉得 repo 相关的配置太散，要“统一一下”。最终做法：
+- 用户只在 🔧 Settings 页的 `📦 Repo` 小节里看和改 repo 的全局配置。
+- 申请页只显示“这次会怎么做”，镜像就近选。
+
+本节取代第 14 节里与它不同的部分：设置键、申请页的浏览入口、Buildroot。
+
+不做：
+- 搬动已有的工作区、镜像或缓存；
+- 自动删工作区；
+- 新建、init 或 sync 镜像，也不替用户执行任何命令；
+- 把隔离默认值放进设置：仍然固定默认 on（#799），申请页可以只关这一次；
+- 改 git 团队的 worktree。
+
+### 15.1 实证
+
+**普通工作区作 `--reference`（#1010，测试成员，离线，repo c306084，Git 2.34.1）。** 3 个项目，各两版 1 MiB 随机 blob。不借用时团队工作区 34020 KiB。A–E 的 `repo sync`、`repo start` 都成功，每个项目 `git fsck --full` 都是 0。
+
+| 参考目录 | 团队工作区 | 借的是 |
+|---|---|---|
+| A 普通 `repo init` + sync | 27572 KiB | `<ref>/.repo/project-objects/<name>.git/objects` |
+| B `repo init --worktree` | 27588 KiB | `<ref>/.repo/worktrees/<name>.git/objects` |
+| C `--partial-clone --clone-filter=blob:none` | 30668 KiB | 同 A；缺的 blob 从服务器取 |
+| D `--depth=1` | 30808 KiB | 同 A；参考端是 shallow |
+| E `--mirror` | 27584 KiB | `<ref>/<name>.git/objects` |
+
+这与 repo 源码 project.py:5005-5040 的查找顺序一致。
+
+风险：
+- 参考端删分支、清 reflog 后执行 `gc --prune=now`，团队工作区 fsck 失败。
+- `repo sync --auto-gc` 遇到两周前的不可达对象时会 prune，团队工作区同样 fsck 失败。
+- 参考目录移走后，团队工作区报 bad object。
+
+用户据此决定（#1069）：团队工作区只借 `--mirror` 镜像，普通工作区直接拒绝。普通工作区可以作 `--reference` 的这条结论，用在下面的 How to mirror：用它快速建出一个正规镜像。
+
+**从普通工作区建 `--mirror` 镜像（#1066 第 2 条，#1067）：** 能用，对象全从本地借，`--dissociate` 后不依赖原工作区；partial 或 depth 工作区借不到。详见 15.5 末尾。`--dissociate` 是 repo v1.13.0（2018，提交 09f0abb）加的。
+
+### 15.2 Settings 页的 `📦 Repo` 小节
+
+放在界面重设计的新设置页（docs/evolve-tab-design.md 图 E）里，`📖 Auto-leave browse` 之后、`🌱 Rules & skills` 之前。草图见 15.10 的图 R1、R2。
+
+**Workspaces**（团队工作区根目录，只在这里改）：
+- 来源（`env`、`set` 或 `default`）、📂 Browse、📝 Edit；来源是 `set` 时多一个 🔄 Reset。放不下时先省掉来源，再把按钮一起缩成图标，不能截掉按钮。
+- 下面几行依次是：
+  - 路径，太长时截断中间；
+  - 可用空间，低于 20 GB 时用 wait 色写 `🔔 只剩 N G`；
+  - `buildroot dl, ccache 也在这里`；
+  - `只影响以后新建的团队工作区`。
+- 环境变量 `AGENT_MSG_REPO_WORKSPACES` 决定时：三个按钮都不显示，写“由 AGENT_MSG_REPO_WORKSPACES 决定”。
+- 校验规则见 14.1。浏览用 buildBrowser，传 check、hint、free、global（14.5.1）。Edit 用 `edit()`；`edit()` 本身不改。
+
+**Mirrors**：显示个数和失效个数，按钮 Open 进镜像列表页（图 R3）。
+- 每个 manifest 一组：路径、✅ 或 ❌ 加原因，按钮 Change（打开镜像浏览）、Clear。
+- 以前记住的普通工作区标 ❌“不是 --mirror 镜像”，并有 How to mirror。
+- 有失效的时候，标题栏有 `Clear bad`，一次清掉全部失效的。
+
+### 15.3 镜像规则
+
+- 只接受 `repo init --mirror` 建的、已经 sync 过的镜像：`checkMirror` 要求 `repo.mirror = true`，并且至少有一个项目。
+- 拒绝时的原因：
+  - 没有 `.repo` 的目录：“不是 repo 镜像”；
+  - 有 `.repo` 但不是 mirror：“这是普通 repo 工作区，不能当镜像”，这包括 `--worktree`、partial、depth 工作区；
+  - 是 mirror 但没有项目：“镜像里还没有项目，请先 repo sync”。
+- 镜像浏览用 buildBrowser 的 `check`：不合格时底部写原因，Use this 不生效，Type path 也一样。是普通工作区时，原因行右边有 How to mirror。
+- browse 对象可选字段 `mark(dir)`：镜像浏览传 `looksLikeMirror`，给合格的子目录加 🪞。
+  - `looksLikeMirror` 只用 stat：`.repo/manifests.git` 存在，并且顶层至少有一个 `*.git` 目录。真正的判断仍以 `checkMirror` 为准。
+  - 每个列表最多查前 200 个子目录。
+- 镜像跟着 manifest 走，在申请页就近选。选中合格的镜像会记到这个 manifest（`repo.mirrors[url]`）和 `repo.last`。
+- 不新建镜像，也不自动选。上次记住、而且仍然有效的镜像照旧自动带上。
+
+### 15.4 申请页（只改 repoIsolation() 那一段）
+
+图 R4。repo 部分固定三行，必要时多出提示：
+1. `📦 Repo workspace  🟢 on`：点了只改这一次。
+2. `📂 <工作区会建在哪>`：只显示路径，没有浏览入口。
+   - 点了跳到 Settings 页，并定位到 📦 Repo 小节：设 `configuring = true` 和一次性的 `settingsFocus = "repo"`。
+   - render 分派是 `browsing`、`picking` 优先，然后 `configuring` 优先于 `proposal`。
+   - Settings 的 🔙 Back 回到原来的申请页，草稿在 `drafts` 里不变；每次绘制都重算路径，所以 Settings 里的改动马上显示出来。
+   - 根目录不合格时，这一行变成 bad：“工作区根目录不能用：<原因>，在 Settings 里改”。批准时 team.mjs 同样报这个原因。
+   - 可用空间低时，下面一行 🔔。
+3. `🪞 <路径>` 加 Clear，或 `🪞 none` 加 Pick。点了打开镜像浏览，hint 写“以后用 <manifest> 的团队都用它”。Clear 只清这一次的选择，不动记住的。
+   - none 时下面一行 🔔“会从服务器完整下载，更慢、更占空间”（#799）。
+   - 记住的镜像失效时，镜像行变成 bad，下面是原因；是普通工作区的话再加 How to mirror。
+
+### 15.5 How to mirror 卡片（repo-view.mjs）
+
+图 R5。从三处打开同一页：镜像浏览页的原因行、镜像列表里的普通工作区、申请页失效的镜像。
+- 内容：用这个工作区的真实值填好的命令，一行一条完整命令，前后加中文说明。
+- 标题栏有 `📎 Copy`：用 `tmux load-buffer -w -` 复制全部命令（换行分隔），2 秒内显示 Copied 或 Copy failed。
+- AI Hub 只显示，不执行。
+
+`mirrorRecipe(ws) => { commands: string[], notes: string[] }`（repo.mjs，只读文件，不跑 repo）：
+- `-u`：`<ws>/.repo/manifests.git/config` 的 `remote.origin.url`。
+- `-b`：同一文件的 `branch.default.merge`，去掉 `refs/heads/`。
+- `-m`：`<ws>/.repo/manifest.xml`。新版 repo 里它是 `<include name="X"/>`，取 X；旧版是符号链接，取链接目标的文件名。
+- `-g`：`manifest.groups`，不是 repo 的默认值（空、`default`、`default,platform-<系统>`）时才带上，和工作区一致（实证第 5 条）。
+- 目标目录：`$HOME/mirror/<工作区目录名>`，展开成绝对路径。说明里写“目录名只是建议，可以改”。
+- 每个值都用单引号转义。读不到的值写成 `<url>` 这样的占位符，notes 里写“这一项读不到，请自己填”。
+
+工作区状态检查：写在拒绝原因下面（dim），同样附 How to mirror：
+- `repo.partialclone` 或 `repo.depth`：“这个工作区是 partial/浅克隆，建镜像时借到的对象少，更多要从服务器下载”。
+- `.repo` 下有 `*.lock`（只查 `.repo/repo`、`.repo/manifests.git` 和项目 git 目录的顶层）：“这个工作区可能正在 sync，等它结束再建镜像”。
+- manifest 地址和领导工作区的不同：“manifest 地址和领导的不同，建出的镜像只有同名项目能借”。
+
+**命令实证结论**（#1067、#1076，测试成员，离线，repo c306084，Git 2.34.1；3 个项目，各两版 1 MiB 随机文件，`-m boards/foo.xml`）：
+1. 已同步的普通工作区作 `--reference`，加 `--dissociate`：`repo init --mirror` 和 `repo sync -j8` 都成功。镜像里 manifest 和各项目都没有 alternates，`git fsck --full` 全是 0。
+2. 用 GIT_TRACE_PACKFILE 计数，3 个项目从服务器收到的 pack 从 6,295,752 B 降到 0 B，全部从本地借到。
+3. 移走原工作区后，新镜像 fsck 全是 0。用新镜像建团队工作区（init、sync、start）也正常：alternates 指向 `新镜像/<项目>.git/objects`，fsck 全是 0。
+4. 不带 `--dissociate` 时，镜像的 alternates 指向原工作区的 `.repo/project-objects` 和 `.repo/manifests.git`，仍然依赖原工作区。所以命令必须带它；repo 早于 v1.13.0 时没有这个参数，说明里写先升级 repo。
+5. `-g`：原工作区 `-g chip` 只有 kernel 一个项目。镜像带同样的 `-g` 时只取这一个项目，没有项目 pack；不带 `-g` 时取全部 3 个项目，多下载 4,197,169 B。决定：工作区有非默认 groups 时，命令照样带 `-g`，和工作区一致、下载最少；说明里加一句“去掉 -g 可以建全量镜像，但要从服务器多下载”。
+6. partial clone 的工作区：命令能成功，也没有 alternates，但项目 pack 等于全量，借不到对象。`--depth=1` 的工作区：manifest 有历史时 `repo init` 失败（Failed to traverse parents）。决定：工作区是 partial 或 depth 时，卡片里的命令不带 `--reference` 和 `--dissociate`，说明改成“这个工作区是 partial/浅克隆，借不到对象，镜像要从服务器完整下载”。
+
+所以卡片的命令有两种：
+- 普通工作区：`mkdir -p '<目标>' && cd '<目标>'`，`repo init --mirror -u '<url>' -b '<branch>' -m '<file>' [-g '<groups>'] --reference='<ws>' --dissociate`，`repo sync -j8`。
+- partial 或 depth 工作区：同上，但去掉 `--reference` 和 `--dissociate`。
+
+实证脚本在测试成员的临时目录里，没有提交。
+
+### 15.6 Buildroot 缓存
+
+- 不单独设置。`BR2_DL_DIR` 默认是 `<Workspaces 根目录>/buildroot/dl`，`BR2_CCACHE_DIR` 默认是 `<Workspaces 根目录>/buildroot/ccache`，全部团队共享一份，环境变量优先。
+- `buildrootEnv()`（repo-settings.mjs）在开成员时按当时生效的根目录生成 export 语句。改了根目录后，新开的成员用新位置，已开的不变。根目录不合格时，用默认根目录下的这两个目录。
+- `buildroot` 这个目录名不会和团队工作区重名：团队工作区目录名是 `<领导工作区名>-<sha1前8位>`。
+- 旧位置 `${XDG_CACHE_HOME:-~/.cache}/buildroot/{dl,ccache}` 不自动搬。旧目录非空、新目录为空或不存在时，Workspaces 下多一行 wait 提示（B 类），再显示搬的命令（绝对路径、单引号）和 `📎 Copy`。
+- team.mjs 给成员的 Buildroot 说明、docs 照此写。
+
+### 15.7 存储格式和迁移
+
+现有设置文件（common.mjs 的 `settingsFile`）里的一个对象：
+
+```json
+{ "repo": {
+    "workspaces": "~/work/teams",
+    "mirrors": { "https://h/manifest.git": { "path": "~/mirror/aosp" }, "ssh://h/old.git": { "path": "" } },
+    "last": "~/mirror/aosp" } }
+```
+
+- 每个键都可以没有，没有就是默认值。
+- 路径存用户写的原样，保留 `~`，用的时候再展开。
+- 是否有效每次用时由 `checkMirror` 判断，不存。
+- `"path": ""` 表示用户清掉了这个 manifest 的镜像。
+
+迁移，只读旧键、写新键：
+- 读的时候：`mirrors = { ...旧 repoMirrors 转成 {path}, ...repo.mirrors }`，新键优先；`last = repo.last ?? 旧 repoMirror`。
+- 写的时候：只写整个 `repo` 对象，里面带上合并进来的旧镜像。旧键不删，其他机器上的旧版本照样能读。
+- Clear 一个从旧键来的镜像时写 `"path": ""`，免得它从旧键冒回来。
+- #998 实现里用过的 `repoWorkspaces` 没有发布过，不迁移。
+
+### 15.8 模块和接口
+
+- **repo-settings.mjs**（新）：
+  - `readRepoSettings() => { workspaces: { value, source }, mirrors, last }`，带迁移；
+  - `saveRepoSettings(change)`：读整个文件，只替换 `repo`，写临时文件再 rename；
+  - `buildrootEnv()`；
+  - `oldBuildrootCache() => { from, to, command } | null`。
+- **repo-view.mjs**（新，照 retro-view.mjs 从 sidebar.mjs 取 button、ICONS 等）：`repoRows(width)`（设置页小节）、`buildMirrors(height, width)`（镜像列表页）、`buildRecipe(height, width)`（How to mirror）、`repoProposalRows(proposal, draft, width)`（申请页）。
+- **repo.mjs**：
+  - 已提交：`checkWorkspaceRoot`、`workspaceRoot`（改读 `repo.workspaces`）、`previewWorkspace`、`recordedWorkspaces`、`leaderWorkspaces`、`workspacePath`；
+  - 新增：`defaultWorkspaceRoot`、`freeSpace`、`looksLikeMirror`、`mirrorRecipe`、`workspaceState(ws)`；
+  - `checkMirror` 返回 `{ ok, note, kind }`，其中 kind 是 `mirror`、`workspace` 或 `none`，用来决定是否显示 How to mirror。
+- **team.mjs**：用 `buildrootEnv()`；子命令 `repo-workspaces`（已提交）。
+- **sidebar.mjs**：只有这几处，名字给集成团队对照：
+  - import；
+  - buildSettings 一行 `...repoRows(width)`，加上 `settingsFocus` 定位；
+  - `repoIsolation()` 的函数体换成调用 `repoProposalRows`；
+  - buildBrowser 的可选字段 `check`、`hint`、`free`、`global`、`mark`；
+  - render 分派：configuring 优先于 proposal，加上镜像列表页和卡片页；
+  - draw() 里 global 浏览那两行。
+- **agent-msg.sh**：PROGRAM_FILES 加 repo-settings.mjs、repo-view.mjs。
+
+### 15.9 安全规则
+
+- Claude 信任键的 trust、untrust、sweep，以及 forget 时的清理，只认旧默认目录 `<state>/workspaces/` 和 `repo-workspaces.list` 里记下的、我们自己建的工作区（14.3，c83146b），不认根目录下的任意路径。
+- Low risk 代答比较的是 pane 自己记录的 `@team_worktree`。
+- 恢复、删除团队用团队记录里的绝对路径（14.2）。
+- 所有复制给用户的命令都用绝对路径、单引号转义，AI Hub 不执行任何一条。
+
+### 15.10 草图
+
+用脚本按显示宽度排过；┆ 是面板最后一列，← 后面是注释。
+
+图 R1：36 列 Settings 页的 📦 Repo 小节（在 📖 Auto-leave browse 之后、🌱 Rules & skills 之前）
+```
+  📦 Repo                          ┆ ← bold
+  Workspaces          set 📂 📝 🔄 ┆ ← 来源 dim；Browse/Edit/Reset 缩成图标
+  ~/work/teams                     ┆ ← 路径，太长时中间截断
+  1.2T free                        ┆ ← dim；低于 20G 时 wait：🔔 只剩 12G
+  buildroot dl, ccache 也在这里    ┆ ← dim，B 类；env 时写“由 BR2_DL_DIR 决定”
+  只影响以后新建的团队工作区       ┆ ← dim，B 类
+                                   ┆
+  Mirrors 2 · 1 bad           Open ┆ ← bad 计数 bad 色；Open 进镜像列表页
+```
+
+图 R2：26 列同一小节
+```
+  📦 Repo                ┆
+  Workspaces    📂 📝 🔄 ┆ ← 来源放不下时省掉
+  ~/work/teams           ┆
+  1.2T free              ┆
+  buildroot dl, ccache 也┆
+  在这里                 ┆
+  只影响以后新建的团队工 ┆
+  作区                   ┆
+                         ┆
+  Mirrors 2 · 1     Open ┆
+```
+
+图 R3：36 列镜像列表页
+```
+ 🔙 Back                           ┆
+                                   ┆
+▌🪞 Mirrors 2            Clear bad ┆ ← 有失效的才有 Clear bad
+                                   ┆
+  kernel.xml                       ┆ ← manifest 地址末段，bold
+  ✅ ~/mirror/aosp                 ┆ ← dim
+                     Change  Clear ┆ ← 次要按钮
+  board.xml                        ┆
+  ❌ ~/work/board                  ┆ ← bad
+  不是 --mirror 镜像               ┆ ← bad，B 类
+              How to mirror  Clear ┆ ← How to mirror 打开命令卡片
+```
+
+图 R4：36 列申请页的 repo 部分，三种情况
+```
+  📦 Repo workspace          🟢 on ┆ ← 整行可点，只改这一次
+  📂 ~/work/teams/kernel-1a…/固件  ┆ ← dim；点了跳到 Settings 的 📦 Repo
+  🪞 ~/mirror/aosp           Clear ┆ ← 有镜像；点了打开镜像浏览
+                                   ┆
+  📦 Repo workspace          🟢 on ┆
+  📂 ~/work/teams/kernel-1a…/固件  ┆
+  🪞 none                     Pick ┆ ← 无镜像
+  🔔 会从服务器完整下载，更慢、    ┆ ← wait（#799）
+  更占空间                         ┆
+                                   ┆
+  📦 Repo workspace          🟢 on ┆
+  📂 ~/work/teams/kernel-1a…/固件  ┆
+  🪞 ~/work/board            Clear ┆ ← 记住的镜像失效：bad
+  ❌ 这是普通 repo 工作区，不能当  ┆ ← bad，B 类
+  镜像                             ┆
+                     How to mirror ┆ ← 打开命令卡片
+```
+
+图 R5：36 列 How to mirror 命令卡片（浏览页、镜像列表、申请页三处打开同一页）
+```
+ 🔙 Back                           ┆
+                                   ┆
+▌🪞 How to mirror          📎 Copy ┆ ← Copy 复制全部命令
+                                   ┆
+  用这个工作区建一个 --mirror 镜   ┆ ← B 类说明，dim
+  像：对象从本地借，只从服务器补   ┆
+  缺的；--dissociate 让镜像拷成    ┆
+  自己的，之后原工作区怎么 gc 都   ┆
+  不影响它。                       ┆
+                                   ┆
+  mkdir -p '/home/u/mirror/board'  ┆ ← 命令，bold，按宽度折行
+  && cd '/home/u/mirror/board'     ┆
+  repo init --mirror -u 'ssh://h/  ┆
+  m.git' -b 'main' -m 'board.xml'  ┆
+  --reference='/home/u/work/board' ┆
+  --dissociate                     ┆
+  repo sync -j8                    ┆
+                                   ┆
+  以后在镜像里定期 repo sync；建   ┆ ← B 类
+  好后回申请页点 Pick 选它。repo   ┆
+  太旧（没有 --dissociate）时先    ┆
+  升级 repo。                      ┆
+```
+
+### 15.11 分工
+
+| 文件 | 谁 |
+|---|---|
+| repo-settings.mjs、repo-view.mjs、repo.mjs、team.mjs、sidebar.mjs、agent-msg.sh、repo-demo.sh、claude-trust.mjs、docs/agent-msg.md | 研发 |
+| tests/repo-root.sh、repo-reference.sh、repo-trust.sh、repo-screens.sh、repo-demo.sh、repo.sh、repo-fixture.bash | 测试 |
+| 本文、CI | 架构 |
+
+### 15.12 测试和完成标准
+
+新用例要先在旧代码上失败；全部用临时 HOME、XDG_CONFIG_HOME、状态目录和 CLAUDE_CONFIG_DIR。要覆盖：
+- 根目录：设置生效、环境变量优先、非法路径被拒、旧团队恢复用原路径、两个团队同时建、Settings 页 Browse/Edit/Reset。
+- 申请页 📂 行跳到 Settings 的 Repo 小节，Back 回来草稿不变、路径刷新。
+- Buildroot 两个目录跟着根目录走，环境变量优先；有旧缓存时出现提示和 Copy，复制出的命令能执行，含空格路径也行。
+- 镜像：
+  - `--mirror` 能选，列表里有 🪞；
+  - 空镜像被拒；
+  - 普通工作区（含 `--worktree`、partial、depth）被拒，并出现 How to mirror；
+  - 命令里的值读得对；有非默认 groups 时带 `-g`，默认时不带；partial 或 depth 工作区的命令不带 `--reference` 和 `--dissociate`；
+  - 三种状态提示；
+  - 镜像列表页的 Change、Clear、Clear bad；
+  - 旧键迁移，Clear 能压住旧键。
+- trust 和清理只认我们建的工作区。
+- 26、36、60 列和 NO_COLOR 下都对齐。
+
+最终提交上测试成员只跑：repo*.sh、restore.sh、sidebar.sh、tmux-missing.sh、syntax.sh 和 `git diff --check`。
+
+### 15.13 实现时的偏差（研发 #1083，架构已确认）
+
+1. 隔离关掉时，申请页在开关下面留一行 dim“团队和领导共用这个目录…”（shared 时加“建议隔离”）。15.4 原来说“并进 Open 上方的说明”，但那段代码在 buildTeam，不在这次可以改的范围。
+2. 记住的镜像失效时，这次按“没有镜像”打开，不挡 Open。镜像行是红的，并写出原因。用户自己 Pick 的坏镜像仍然挡 Open。理由：记住的镜像坏了不是用户这一次的操作造成的，不该让申请打不开。
+3. 镜像浏览页的 workspaceState 提示放在 hint（dim）里，在拒绝原因行的上面。
+4. browse 对象多一个可选字段 `action(dir)`：放在拒绝原因行右边的按钮，用来放 How to mirror。sidebar.mjs 另外还改了 codeVersion 的监视列表（加 repo-view.mjs，不然改了它侧边栏不会重载），并在 export 行加了 repo-view.mjs 要用的名字。
+5. `checkWorkspaceRoot` 拒绝含控制字符的路径，因为路径会进成员的启动命令。`workspaceState` 只认 git 自己的 `.lock` 文件名，因为 `.repo/repo` 里本来就有 `run_tests.uv.lock`。
