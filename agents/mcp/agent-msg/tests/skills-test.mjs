@@ -268,9 +268,12 @@ if (phase === "screen") {
   // The command is ASCII without breaks inside its long words: joined without frames and
   // spaces, the screen has it whole.
   const joined = view.replace(/[│\s]/gu, "");
-  assert(joined.includes(command.replace(/\s/g, "")), "the command is cut\n" + view);
-  for (const text of ["New skill", "verify", run, "需要用户在终端输入", "check test -d /tmp",
-    "refs #42", "like check", "✓", "📝", "✗"]) {
+  // A card taller than the tab area is folded in the middle (⋯ N more lines): its head and
+  // its buttons are still shown, the steps between may not be.
+  const folded = /⋯ \d+ more lines/u.test(view);
+  if (!folded) assert(joined.includes(command.replace(/\s/g, "")), "the command is cut\n" + view);
+  for (const text of ["New skill", "verify", ...(folded ? [] : [run, "需要用户在终端输入", "check test -d /tmp",
+    "refs #42", "like check"]), "✓", "📝", "✗"]) {
     assert(joined.includes(text.replace(/\s/g, "")), text + "\n" + view);
   }
 }
