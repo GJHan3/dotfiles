@@ -302,6 +302,27 @@ const back = { parts: [button("secondary", "Back", { icon: ICONS.back })] };
 // The hint at the top of a page that is longer than the pane.
 const moreHint = (more) => [["dim", more ? "v more " : "^ top "]];
 
+// A card taller than the room it has: its start and its end, with "⋯ N more lines" between them.
+// The end starts at the first row marked "tail" (a note that asks for a second click, or the
+// buttons), else at the last row inside the frame, so that the buttons can always be clicked.
+function folded(card, room) {
+  const rows = Object.keys(card.at(-1)).length ? card : card.slice(0, -1);
+  if (rows.length <= room) return rows;
+  const bottom = rows.findLastIndex((row) => row.parts?.[0]?.[1] === "╰");
+  const marked = rows.findIndex((row) => row.tail);
+  const from = marked > 0 ? marked : bottom > 1 ? bottom - 1 : rows.length - 1;
+  const tail = rows.slice(from);
+  const head = room - tail.length - 1;
+  if (head < 0) return tail.slice(0, Math.max(room, 0)); // too low even for that: the buttons first
+  const inside = rows[head - 1]?.parts?.[0]?.[1] === "│ " ? rows[head - 1] : tail[0];
+  const boxed = inside.parts?.[0]?.[1] === "│ ";
+  const hidden = from - head;
+  const fold = boxed
+    ? { base: inside.base, parts: [inside.parts[0], ["dim", `⋯ ${hidden} more lines`]], right: [inside.right.at(-1)] }
+    : { parts: [["dim", `  ⋯ ${hidden} more lines`]] };
+  return [...rows.slice(0, head), fold, ...tail];
+}
+
 // A frame around rows; a click anywhere on it does "act", unless the row has its own.
 const frame = (rows, style, base, act) => [
   { base, act, parts: [[style, "╭"]], right: [[style, "╮"]], fill: "─", fillStyle: style },
@@ -1416,7 +1437,7 @@ function build(height, width) {
     out.push(...body);
     if (spaced && height - out.length > more) out.push({});
   }
-  if (index === start && index < cards.length) out.push(...cards[index++].slice(0, Math.max(height - out.length - 1, 0)));
+  if (index === start && index < cards.length) out.push(...folded(cards[index++], height - out.length - (index < cards.length ? 1 : 0)));
   if (index < cards.length) out.push({ parts: [["dim", `  v ${cards.length - index} more`]] });
   return out.slice(0, height);
 }
