@@ -621,11 +621,20 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 | tests/repo-root.sh、tests/repo-trust.sh、tests/repo-screens.sh、tests/repo-demo.sh、tests/repo-fixture.bash | 测试 |
 | 本文、CI | 架构 |
 
-## 15. repo 配置统一（#1013，等用户确认后再实现）
+## 15. repo 配置统一（#1013；用户已确认，#1033）
 
 用户觉得 repo 相关的配置太散：申请页的隔离开关和镜像、team.json 里的 repoMirrors/repoMirror、只靠环境变量的 Buildroot 缓存、#998 新加的工作区根目录、#1010 的“镜像可以是普通工作区”。本节把它们收到一处：设置页一个 `📦 Repo` 小节看和改全部；申请页只显示“这次会怎么做”，每行点进去用同一套编辑或浏览界面。
 
 不做：搬动已有工作区或镜像；自动删工作区；改 git 团队的 worktree。
+
+### 15.0 用户的决定（#1033）
+
+1. 没有记住的镜像时默认 None；申请页没有镜像时镜像行给一键 `Use leader ws`（领导工作区能当参考时才显示），明确点了才用，点了算“这一次”的选择，同时按选镜像的规则记住到这个 manifest。
+2. 普通工作区当镜像不用二次确认；申请页、镜像列表页和浏览页一直显示 🔔 风险提示。
+3. Buildroot dl、ccache 可以在设置页设，环境变量优先，全局一个值。
+4. 这一版**不加** Isolate 设置：设置页 📦 Repo 小节没有 Isolate 那两行，存储里也没有 `repo.isolate`；隔离仍固定默认 on（#799），申请页可临时关。No mirror 这一项也就只剩 None/Leader 两个选项，保留（用户选了 None 作默认，但仍可在设置页改成 Leader）。
+
+下面 15.2、15.4、15.5、15.6 里关于 Isolate 的行、键和建议以本节为准，作废。
 
 ### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
 
