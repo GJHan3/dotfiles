@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Trust is granted only for the current repo member's project, never for its leader.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 original_home="$HOME"
 unset CLAUDE_CONFIG_DIR
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"

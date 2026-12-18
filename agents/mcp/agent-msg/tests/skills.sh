@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Use only synthetic tool calls and the private HOME from team-fixture.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 source "$(dirname "$0")/team-fixture.bash"
 start_sidebar_team 技能
 lead="$(member 架构)"

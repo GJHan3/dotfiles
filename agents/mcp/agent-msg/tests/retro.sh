@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Exercise the daemon, MCP and sidebar against a private team and state directory.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 source "$(dirname "$0")/team-fixture.bash"
 # The real Edit popup in this private server uses a deterministic editor.
 export EDITOR="$TEST_DIR/bin/edit-rule" VISUAL="$TEST_DIR/bin/edit-rule"
