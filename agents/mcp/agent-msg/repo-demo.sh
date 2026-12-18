@@ -50,10 +50,11 @@ teams() {
   done
   return 0
 }
-# Bare repositories under $1, without .repo and the manifest and git-repo copies of a mirror.
-count_git() {
-  find "$1" -path "$1/.repo" -prune -o -type d -name '*.git' -print -prune 2>/dev/null |
-    grep -cv -e "^$1/manifest\.git\$" -e "^$1/git-repo\.git\$" || true
+# Bare repositories under $1, .repo left out.
+count_git() { find "$1" -path "$1/.repo" -prune -o -type d -name '*.git' -print -prune 2>/dev/null | wc -l | tr -d ' '; }
+# repo list in the leader workspace, with its own launcher: the projects of the manifest.
+ws_list() {
+  (cd "$DEMO_DIR/workspace" && ./.repo/repo/repo list "$@" --all </dev/null 2>/dev/null) || true
 }
 
 git_demo() { git -c user.name=repo-demo -c user.email=repo-demo@example.invalid -c init.defaultBranch=main "$@"; }
@@ -241,15 +242,36 @@ status() {
       continue
     fi
     case "$part" in
-    remotes) printf '  %-10s %s 个项目和 manifest 仓库，%s\n' "$part" "$(count_git "$path")" "$(size "$path")" ;;
-    mirror) printf '  %-10s %s 个项目，%s\n' "$part" "$(count_git "$path")" "$(size "$path")" ;;
+    remotes)
+      local repos
+      repos="$(count_git "$path")"
+      if [[ -d "$path/manifest.git" ]]; then
+        printf '  %-10s %s 个仓库（%s 个项目 + manifest），%s\n' "$part" "$repos" "$((repos - 1))" "$(size "$path")"
+      else
+        printf '  %-10s %s 个仓库，%s\n' "$part" "$repos" "$(size "$path")"
+      fi
+      ;;
+    mirror)
+      local names name mirrored=0
+      names="$(ws_list -n)"
+      if [[ -z "$names" ]]; then
+        printf '  %-10s %s（读不出工作区的项目，没法数）\n' "$part" "$(size "$path")"
+      else
+        while IFS= read -r name; do
+          [[ -d "$path/$name.git" ]] && mirrored=$((mirrored + 1))
+        done <<<"$names"
+        printf '  %-10s %s 个项目，%s\n' "$part" "$mirrored" "$(size "$path")"
+      fi
+      ;;
     workspace)
-      if [[ -f "$path/.repo/project.list" ]]; then
-        printf '  %-10s %s 个项目，%s\n' "$part" "$(wc -l <"$path/.repo/project.list" | tr -d ' ')" "$(size "$path")"
+      local dirs
+      dirs="$(ws_list -p)"
+      if [[ -n "$dirs" ]]; then
+        printf '  %-10s %s 个项目，%s\n' "$part" "$(printf '%s\n' "$dirs" | wc -l | tr -d ' ')" "$(size "$path")"
         while IFS= read -r dir; do
-          branch="$(git -C "$path/$dir" symbolic-ref -q --short HEAD 2>/dev/null || echo "（没有分支，$(git -C "$path/$dir" rev-parse --short HEAD 2>/dev/null || echo ?)）")"
+          branch="$(git -C "$path/$dir" symbolic-ref -q --short HEAD 2>/dev/null || echo "（没有分支，$(git -C "$path/$dir" rev-parse --short HEAD 2>/dev/null || echo 没有检出)）")"
           printf '    %-16s %s\n' "$dir" "$branch"
-        done <"$path/.repo/project.list"
+        done <<<"$dirs"
       else
         printf '  %-10s 没有同步完，%s\n' "$part" "$(size "$path")"
       fi
