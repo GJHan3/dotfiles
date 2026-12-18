@@ -14,7 +14,7 @@ export const INTEGRATION_TEAM = "集成验证";
 export const INTEGRATION_LEAD = "集成负责人"; // expert, the architect and lead of the team
 export const INTEGRATION_CHECKER = "验证员"; // expert, runs the checks
 export const INTEGRATION_GOAL =
-  "对各团队完成的分支做统一验证：登记分支、收件检查、在干净副本里单独跑全套测试、预测冲突、在临时 integration 分支里合并后再测、失败重跑分类，一次只跑一套测试，向领导汇报能不能合；不碰 main、不推送，合并由用户决定。";
+  "对各团队完成的分支做统一验证：登记分支、收件检查、在干净副本里单独跑全套测试、预测冲突、在临时 integration 分支里合并后再测、失败重跑分类，向领导汇报能不能合；不碰 main、不推送，合并由用户决定。";
 
 /** @typedef {{
  *   kind: "git" | "repo",
@@ -158,7 +158,7 @@ const line = ({ team, branch, commit, root }) => `- 「${team}」 ${branch} @ ${
 async function registration(item, report, pending, leaderName) {
   const fork = await git(item.root, "merge-base", item.base, item.commit).catch(() => "");
   return [
-    `[集成登记] 「${item.team}」完成了，按集成验证流程处理（一次只跑一套测试，排队）。`,
+    `[集成登记] 「${item.team}」完成了，按集成验证流程处理。`,
     `团队：${item.team}`,
     `类型：${item.kind}`,
     `仓库：${item.root}`,

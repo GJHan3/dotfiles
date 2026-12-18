@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Fail real local init and sync operations and check both the sidebar and the leader.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 unset NO_COLOR
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 

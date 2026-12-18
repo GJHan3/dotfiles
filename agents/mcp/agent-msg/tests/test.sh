@@ -3,8 +3,6 @@
 set -euo pipefail
 
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 TEST_DIR="$(mktemp -d /tmp/agent-msg.XXXXXX)" # short, because socket paths are limited
 export CLAUDE_CONFIG_DIR="$TEST_DIR/claude-config"
 unset TMUX TMUX_PANE

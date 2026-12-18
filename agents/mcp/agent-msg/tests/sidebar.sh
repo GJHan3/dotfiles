@@ -5,8 +5,6 @@
 set -euo pipefail
 
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 CONFIG="${TMUX_CONFIG:-$(cd "${PROGRAM_DIR}/../../.." && pwd)/tmux/.tmux.conf}"
 TEST_DIR="$(mktemp -d /tmp/agent-sidebar.XXXXXX)" # short, because socket paths are limited
 unset TMUX TMUX_PANE

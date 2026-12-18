@@ -5,8 +5,6 @@
 set -euo pipefail
 
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 TEST_DIR="$(mktemp -d /tmp/agent-roles.XXXXXX)"
 trap 'rm -rf "$TEST_DIR"' EXIT
 fail() {

@@ -2,8 +2,6 @@
 # Tests saving the teams and opening them again after tmux was stopped, with simulated agents
 # and conversations in a private home directory.
 set -euo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
 
 # CI runs this script on both platforms, including tmux versions without modal panes.
 "$(dirname "$0")/layout.sh"

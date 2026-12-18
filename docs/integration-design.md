@@ -123,7 +123,7 @@ state.proposals = [...state.proposals.filter((other) => !replaced(other)), propo
 ### 4.5 登记通知（发给集成团队组长，AI中心 系统通知）
 
 ```
-[集成登记] 「<团队>」完成了，按集成验证流程处理（一次只跑一套测试，排队）。
+[集成登记] 「<团队>」完成了，按集成验证流程处理。
 团队：<团队>
 类型：git
 仓库：<root>
@@ -220,12 +220,12 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 1. 登记来源：AI中心 的 `[集成登记]` 通知，或领导手动发来的分支；维护一张待办表（团队、仓库、分支、提交、状态），一次只处理一条，多条排队。
 2. 6 关：登记 → 收件检查（团队工作区干净且已提交；`git merge-base` 看基于哪个 main；和其他待合分支有没有都新增同名文件，例如 `docs/design.md`）→ 单独验收（`git worktree add --detach <临时目录> <提交>`，在里面让验证员跑项目全套测试，用完 `git worktree remove --force`）→ 冲突预测（旧版 git 写法 `git merge-tree $(git merge-base A B) A B`，和 main、和其他待合分支两两试合，列出冲突文件）→ 合并验证（`git worktree add -b integration/<日期-序号> <临时目录> <base>`，按顺序合进来，冲突自己解决、两边改动都保留，合完再跑全套测试）→ 汇报。
 3. 汇报给领导（send_message type=notice，to=领导名）：合并顺序、每处冲突怎么解决、每项测试最后一行实际输出、偶发失败清单、结论“可以合（integration 分支名和提交号）”或“退回给谁、为什么”。
-4. 规则：一次只跑一套测试；失败自动重跑 3 次（3 次都过记“偶发”并建议修测试，每次都挂是“真问题”退回原团队）；功能 bug 不自己改；只解决冲突；不碰 main、不推送、不改远程、不删团队分支；临时目录和 integration 分支是自己建的，汇报后保留 integration 分支供用户合并，临时目录删掉；合并由用户决定，用户确认后由领导把 main 快进到验证过的提交，并通知还在做的团队 `git merge main`（提醒领导做，不自己通知）。
+4. 规则：失败自动重跑 3 次（机器忙时可能偶发失败，先在空闲时重跑确认）（3 次都过记“偶发”并建议修测试，每次都挂是“真问题”退回原团队）；功能 bug 不自己改；只解决冲突；不碰 main、不推送、不改远程、不删团队分支；临时目录和 integration 分支是自己建的，汇报后保留 integration 分支供用户合并，临时目录删掉；合并由用户决定，用户确认后由领导把 main 快进到验证过的提交，并通知还在做的团队 `git merge main`（提醒领导做，不自己通知）。
 5. 只有一条分支要合时，告诉领导它自己合即可。
 6. repo 工作区（以后）：WorkItem 按项目给出，各项目合入目标是 manifest 里的 revision；在自己的 repo 工作区里按项目逐个合并，最后统一验证（Buildroot 编译很重，是否每合一个都编译由用户定），汇报建议的 Gerrit topic，由用户上传。
 7. 收到 `[集成登记]` 但同时在做别的：回复不需要，只把它加进待办表，当前这条做完再处理。
 
-`验证员/instructions.md`：只在负责人指定的目录里跑负责人指定的命令；不改文件、不提交、不切分支；失败的命令自动重跑 3 次再分类；汇报每项命令、退出码、最后一行实际输出、偶发还是真问题；同一时间只跑一套测试；测试会开私有 tmux 的，不要动用户已有的 tmux 会话、不要执行 `agent-msg stop`。
+`验证员/instructions.md`：只在负责人指定的目录里跑负责人指定的命令；不改文件、不提交、不切分支；失败的命令自动重跑 3 次再分类；汇报每项命令、退出码、最后一行实际输出、偶发还是真问题；测试会开私有 tmux 的，不要动用户已有的 tmux 会话、不要执行 `agent-msg stop`。
 
 ## 6.1 验收、汇报和用户决定（用户定的流程）
 
@@ -292,48 +292,11 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 8. **一次只跑一套测试很慢**：全套 11 项 + real-agents.sh 串行一轮要很久，单个失败的 3 次重跑占了大头。可以考虑：先跑和改动有关的测试，全部改完后再串行跑一次完整全套。
 9. **工作区位置没规定**：integration 分支需要一个能合并的工作树，设计只写了“临时目录”。这次放在团队工作树旁边（`…/worktrees/dotfiles-cce5443e/integration`），这样组员都能访问，验收则另建 detached 副本。应写进说明。
 
-## 10. 测试锁：同一台机器同时只跑一套测试
+## 10. 同时跑多套测试：不加锁
 
-领导在 #574 定的小任务：以前只靠 `ps`/`pgrep` 看有没有别的测试在跑，漏掉过正在跑的 `repo-cancel.sh`，两套测试短暂重叠。现在加一个锁，`agents/mcp/agent-msg/tests/*.sh` 开头都用它排队。
+第三轮（#574）加过测试锁，让同一台机器同时只跑一套测试；第四轮按用户的决定（#718）整个去掉了，调度（#714、#715）也不做。原因是：“一次只跑一套”从来没有拿数据证明过；当初 team.sh 的偶发失败，后来查出是测试自己的问题，已经修好。
 
-### 10.1 文件和分工
-
-| 文件 | 负责人 | 内容 |
-|---|---|---|
-| `agents/mcp/agent-msg/tests/test-lock.bash`（新） | 测试 | 公共函数，只定义函数，被 source 时不做任何事 |
-| `agents/mcp/agent-msg/tests/test-lock.sh`（新） | 测试 | 锁本身的测试 |
-| `agents/mcp/agent-msg/tests/*.sh`（全部 19 个，含 real-agents.sh） | 测试 | 开头两行：source 并调用 `test_lock` |
-| `.github/workflows/ci.yml` | 研发 | Ubuntu、macOS 两处加跑 `test-lock.sh`，顺带补上漏掉的 `background.sh` |
-| `docs/agent-msg.md` | 研发 | “测试由测试成员跑”那条（现在写着“没有锁，用 ps”）改成用锁；说明锁目录、等待提示、超时、怎么手动清 |
-| `docs/integration-design.md`、`agents/experts/验证员/instructions.md`、`agents/experts/集成负责人/instructions.md` | 架构 | 本节；说明里改成“靠锁排队，不靠 ps” |
-
-### 10.2 接口
-
-```bash
-# 在 tests/*.sh 里，紧跟在 set -euo pipefail 和 PROGRAM_DIR 之后、建私有 tmux 之前：
-source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
-test_lock
-```
-
-`test_lock`（无参数）：
-
-- **锁目录**：`${AGENT_MSG_TEST_LOCK_DIR:-${TMPDIR:-/tmp}/agent-msg-test-lock-$(id -u)}`（`TMPDIR` 去掉结尾的 `/`）。用 `mkdir` 原子创建；创建成功的进程持有锁。目录里写 `owner` 文件，一行：`<pid> <开始时间> <脚本名>`，开始时间取 `ps -o lstart= -p <pid>`（macOS 和 Linux 都有），用来防 pid 被复用。先写 `owner.tmp` 再 `mv`。
-- **持有者**：`$$`，即顶层测试脚本自己的进程。不用 trap 释放（各脚本已有自己的 `trap cleanup EXIT`，不要覆盖它）：持有者进程退出后锁就算过期，下一个等待者清掉它。也提供 `test_unlock`，只在持有者自己调用时删除锁目录，测试里用。
-- **过期**：`owner` 里的 pid 不在（`kill -0` 失败），或在但 `lstart` 对不上，就认定过期：先把锁目录 `mv` 成 `<锁目录>.stale.<自己的 pid>` 再删（避免两个等待者同时删掉对方刚建的锁），然后重试 `mkdir`。锁目录在、`owner` 还没写出来且目录已存在超过 10 秒，也算过期（持有者在 mkdir 和写 owner 之间死掉）。
-- **可重入**：拿到锁后 `export AGENT_MSG_TEST_LOCK_HOLDER="<锁目录>|<pid>"`。`test_lock` 开头若这个变量的锁目录和当前一样、pid 和 `owner` 里的一样且仍在运行，直接返回（test.sh 调 sidebar.sh、roles.sh、prompts.sh、waiting.sh 时，子脚本继承这个变量）。
-- **等待**：每秒试一次；开始等待时和之后每 30 秒向 stderr 打印一行：`test lock: waiting for <脚本名> (pid <pid>) since <开始时间>, <已等秒数>s`。超过 `${AGENT_MSG_TEST_LOCK_TIMEOUT:-2400}` 秒报错退出（返回 1，打印占用者），调用处 `set -e` 会让脚本退出。
-- **兼容**：macOS 系统 Bash 3.2：不用关联数组、`mapfile`、`flock`、`${var,,}`、`$EPOCHSECONDS`；时间用 `date +%s`。
-- **私有 tmux 不受影响**：锁只是一个目录，和 tmux 无关。
-
-### 10.3 完成标准
-
-`test-lock.sh`（它自己也先 `test_lock`，内部用另一个 `AGENT_MSG_TEST_LOCK_DIR` 做实验，不会和外层的锁互相影响）至少测：
-
-1. 两个脚本并发：第二个等待，打印出占用者，第一个结束后第二个拿到锁；
-2. 持有者被 `kill -9` 后，等待者认定锁过期并拿到锁；
-3. pid 还在但 `lstart` 不同（模拟 pid 复用，手写 owner 即可），算过期；
-4. 可重入：持有者启动的子脚本（继承 `AGENT_MSG_TEST_LOCK_HOLDER`）不等待；不相干的进程即使设了别的目录的 HOLDER 也照常等待；
-5. 超时：`AGENT_MSG_TEST_LOCK_TIMEOUT=2` 时等待者报错退出，退出码非 0；
-6. 只有 `owner` 还没写出的锁目录在 10 秒后算过期。
-
-另外：`./bootstrap/tests/syntax.sh` 通过；全套测试一次一个照常全过；在两个终端同时启动 `sidebar.sh` 和 `test.sh`，第二个会等。
+现在的规则：
+- 测试入口各自单独就能跑，不需要排队，几个团队可以同时跑。
+- 机器忙时可能出偶发失败，所以失败了不要立刻下结论，先在机器空闲时重跑确认：自动重跑 3 次，3 次都过记“偶发”，每次都失败才算“真问题”。
+- 汇报里写明这次失败时，机器上是不是还有别的测试在跑。
