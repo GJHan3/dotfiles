@@ -376,7 +376,7 @@ async function launch(proposal, members, there, made, id) {
     const text = (member) => briefing(member, proposal, team, [...there, ...members]);
     await openMembers({ id: teamId, team, leader, beside }, members, text, (member, pane) => opened.push({ ...member, pane }));
   } catch (error) {
-    await tell(leader, from, `用户批准了组队，但没有全部打开：${error.message}\n已打开：${opened.map(({ name }) => name).join("、") || "无"}。先告诉用户，不要自己重试。`);
+    await tell(leader, from, `用户批准了「${team}」的组队申请（#${proposal.id}），但没有全部打开：${error.message}\n已打开：${opened.map(({ name }) => name).join("、") || "无"}。先告诉用户，不要自己重试。`);
     throw error;
   }
   await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
@@ -392,7 +392,7 @@ async function launch(proposal, members, there, made, id) {
   await tell(
     leader,
     from,
-    `用户批准了「${team}」团队，正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
+    `用户批准了「${team}」的组队申请（#${proposal.id}），正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
       "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。" +
       offered,
@@ -451,13 +451,13 @@ async function openWorkspace(id, input, waiting, team, members) {
   } catch (error) {
     const problem = `同步进程没能启动：${oneLine(error.message, 280)}`;
     writeJob({ ...job, status: "failed", error: problem });
-    await tell(proposal.lead, proposal.from, `「${team}」的 repo 工作区同步失败：${problem}\n工作区留在 ${path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    await tell(proposal.lead, proposal.from, `「${team}」的组队申请（#${proposal.id}）已批准，但 repo 工作区同步失败：${problem}\n工作区留在 ${path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
     return;
   }
   await tell(
     proposal.lead,
     proposal.from,
-    `用户批准了「${team}」团队。正在后台给它同步独立的 repo 工作区 ${path}（${mirror ? `从镜像 ${mirror} 借用对象` : "没选镜像，从服务器完整下载，会更慢"}），同步完会自动打开成员，到时你会收到名单。用户可以在 AI中心的侧边栏里看进度或取消。在那之前不要给这个团队派活。`,
+    `用户批准了「${team}」的组队申请（#${proposal.id}）。正在后台给它同步独立的 repo 工作区 ${path}（${mirror ? `从镜像 ${mirror} 借用对象` : "没选镜像，从服务器完整下载，会更慢"}），同步完会自动打开成员，到时你会收到名单。用户可以在 AI中心的侧边栏里看进度或取消。在那之前不要给这个团队派活。`,
   );
 }
 
@@ -483,7 +483,7 @@ async function build(id) {
     await sleep(300); // a cancel kills the commands first, and this process right after
     if (stopping) return;
     writeJob(Object.assign(job, { status: "failed", error: oneLine(error.message, 300) }));
-    await tell(proposal.lead, proposal.from, `「${job.team}」的 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    await tell(proposal.lead, proposal.from, `「${job.team}」的组队申请（#${proposal.id}）已批准，但 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
     return;
   }
   // Members without their leader would wait for tasks that never come; and nobody is there to tell.
@@ -517,8 +517,8 @@ async function cancel(id) {
   for (let waited = 0; waited < 3000 && alive(job.pid); waited += 100) await sleep(100);
   if (alive(job.pid)) process.kill(-job.pid, "SIGKILL");
   writeJob({ ...loadJob(id), status: "canceled", error: "" });
-  const { lead, from } = job.open.proposal;
-  await tell(lead, from, `用户取消了「${job.team}」的 repo 工作区同步，没有打开任何成员。工作区留在 ${job.path}，不需要可以手动删除。`);
+  const { lead, from, id: asked } = job.open.proposal;
+  await tell(lead, from, `用户取消了「${job.team}」（组队申请 #${asked}）的 repo 工作区同步，没有打开任何成员。工作区留在 ${job.path}，不需要可以手动删除。`);
 }
 
 // Open a team from the archive again, with the conversations that still exist.
@@ -653,7 +653,7 @@ async function plans() {
 
 async function refuse(id) {
   const { proposal } = await request({ action: "settle", id: Number(id), tmux: server });
-  if (proposal) await tell(proposal.lead, proposal.from, "用户没有批准组队，没有打开任何成员。不要再次申请，除非用户要求；可以自己完成，或者问用户想怎么做。");
+  if (proposal) await tell(proposal.lead, proposal.from, `用户拒绝了「${proposal.team}」的组队申请（#${proposal.id}），没有打开任何成员。不要再次申请，除非用户要求；可以自己完成，或者问用户想怎么做。`);
 }
 
 async function changeRole(pane, to) {
