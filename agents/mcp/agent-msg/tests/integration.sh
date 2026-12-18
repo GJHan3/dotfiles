@@ -149,7 +149,10 @@ handled() {
   local key
   key="$(option "$1" team_id)@$(git -C "$2" rev-parse HEAD)"
   node -e 'const state = require(process.env.AGENT_MSG_STATE_DIR + "/integration.json");
-    require("assert").strictEqual(state.handled[process.argv[1]]?.result, process.argv[2], process.argv[1]);' "$key" "$3"
+    const assert = require("node:assert/strict");
+    const [key, expected] = process.argv.slice(1);
+    if (expected === "absent") assert.ok(!(key in state.handled), key);
+    else assert.equal(state.handled[key]?.result, expected, key);' "$key" "$3"
 }
 checkpoint() { first="$(queue 'q.next')"; }
 # A queued message may later be recorded again as delivered. Count unique notice IDs.
@@ -165,7 +168,12 @@ for (const line of lines.trim().split("\n")) {
 }
 const all = [...messages.values()];
 assert.equal(all.length, +count, JSON.stringify(all));
-for (const m of all) assert.notEqual(m.status, "failed", JSON.stringify(m));
+if (expected[0] === "failed") {
+  expected.shift();
+  assert.equal(all[0].status, "failed", JSON.stringify(all));
+} else {
+  for (const m of all) assert.notEqual(m.status, "failed", JSON.stringify(m));
+}
 for (const item of expected) {
   const [recipient, ...parts] = item.split("|");
   assert.ok(all.some(m => (m.to === recipient || m.to === recipient.split(":").pop()) && parts.every(s => m.body.includes(s))), item + JSON.stringify(all));
@@ -194,6 +202,49 @@ confirmation="$leader|team/A|已登记"
 notices 2 "$registration" "$confirmation"
 report %0 "$a"
 notices 2 "$registration" "$confirmation"
+
+# Keep the pane and its team options, but make delivery fail immediately in check_ready.
+restart_lead() {
+  local i
+  t respawn-pane -k -t "$lead" -c "$root" "$1"
+  for ((i = 0; i < 100; i++)); do
+    if [[ "$(t display-message -p -t "$lead" '#{pane_current_command}')" == "$2" ]]; then return 0; fi
+    sleep 0.1
+  done
+  fail "integration lead did not start $2"
+}
+commit "$tree_a" retry
+sha="$(git -C "$tree_a" rev-parse HEAD)"
+restart_lead 'exec cat' cat
+checkpoint
+report %0 "$a"
+notices 1 failed "集成验证:集成负责人|[集成登记]|$sha"
+handled "$a" "$tree_a" absent
+restart_lead 'exec /bin/bash -ic claude' claude
+checkpoint
+report %0 "$a"
+notices 2 "集成验证:集成负责人|[集成登记]|$sha" "$confirmation"
+handled "$a" "$tree_a" registered
+
+# Another leader may already own the default name. The expert still identifies the team.
+t set-option -p -t "$lead" @team_name 集成验证-2 \; set-option -p -t "$checker" @team_name 集成验证-2
+[[ "$(option "$lead" agent_expert)" == 集成负责人 ]] || fail "lost integration expert"
+commit "$tree_a" renamed
+sha="$(git -C "$tree_a" rev-parse HEAD)"
+checkpoint
+report %0 "$a"
+notices 2 "集成验证-2:集成负责人|[集成登记]|$sha|未提交改动：无" "$confirmation"
+handled "$a" "$tree_a" registered
+
+# Make the recorded directory disappear without invalidating the fake agents' working directory.
+commit "$tree_a" missing
+sha="$(git -C "$tree_a" rev-parse HEAD)"
+mv "$tree_a" "$TEST_DIR/missing"
+checkpoint
+report %0 "$a"
+notices 2 "集成验证-2:集成负责人|[集成登记]|$sha|未提交改动：未知" "$confirmation"
+mv "$TEST_DIR/missing" "$tree_a"
+handled "$a" "$tree_a" registered
 
 id="$(option "$lead" team_id)"
 decide pause "$lead"
