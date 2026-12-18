@@ -14,8 +14,10 @@ import { IN_FORCE, SUGGEST, loadRules, sameTarget } from "./rules.mjs";
 import { SKILL_IN_FORCE, SKILL_SUGGEST, loadSkills } from "./skills.mjs";
 import { allRounds } from "./retro.mjs";
 
-// Marks of the buttons of a card: text, one column wide, so that they read without colors.
-const MARKS = { accept: "✓", edit: "✎", reject: "✗" };
+// Marks of the buttons of a card, so that they read without colors: ✓ and ✗ are one column
+// wide everywhere. Edit has the icon of the other Edit buttons, 📝, which is two columns wide
+// everywhere (Emoji_Presentation); ✎ was one column in some terminals and two in others.
+const MARKS = { accept: "✓", reject: "✗" };
 const ROLE_WORDS = { lead: "lead", architect: "architect", developer: "dev", tester: "tester", all: "all" };
 // The metrics of a round (retro.mjs METRICS), as cards name them; also targets and guards of rules.
 const METRIC_WORDS = { duration: "time", messages: "msgs", stuck: "stuck", stuck_max: "max stuck", failed: "failed", prompts: "prompts", prompt_max: "max prompt", reminded: "reminders", manual: "manual", blocked: "blocked", rule_chars: "rule chars", skill_chars: "skill chars" };
@@ -223,7 +225,7 @@ function proposalButtons(item, inner) {
     busy === item.id
       ? working(inner)[0]
       : {
-          parts: [choiceButton(MARKS.reject, "Reject", "secondary", act(item, "reject")), ["text", " "], choiceButton(MARKS.edit, "Edit", "secondary", act(item, "edit"))],
+          parts: [choiceButton(MARKS.reject, "Reject", "secondary", act(item, "reject")), ["text", " "], choiceButton(ICONS.edit, "Edit", "secondary", act(item, "edit"))],
           right: [Object.assign(choiceButton(MARKS.accept, asking ? "Accept?" : "Accept", "primary"), {})],
           rightAct: act(item, "accept", dangerous > 0),
         },
