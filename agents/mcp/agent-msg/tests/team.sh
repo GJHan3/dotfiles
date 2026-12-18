@@ -414,4 +414,16 @@ click '拒绝'
 gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
 sleep 1
 expect "Gemini as the leader" "$(propose "$gemini" "$(team 文档 "$(member 写手 claude 写文档)")")" 'Nothing is open yet'
+# A leader has at most 10 teams. AGENT_MSG_MAX_TEAMS lowers that for a test, but cannot raise it.
+# leader2 has two teams; panes with the options of a member stand for more of them.
+expect "limit of teams" "$(AGENT_MSG_MAX_TEAMS=1 propose "$leader2" "$(team 另一组 "$(member 甲 claude 写文档)")")" 'at most 1 teams'
+fake_team() { # <name>
+  local pane
+  pane="$(t new-window -d -P -F '#{pane_id}' -t work: "exec sleep 100000")"
+  t set-option -p -t "$pane" @agent_lead "$leader2" \; set-option -p -t "$pane" @team_name "$1" \; set-option -p -t "$pane" @pane_name 甲
+}
+for i in 3 4 5 6 7 8 9; do fake_team "假的${i}"; done
+expect "a tenth team" "$(AGENT_MSG_MAX_TEAMS=50 propose "$leader2" "$(team 第十组 "$(member 甲 claude 写文档)")")" 'Nothing is open yet'
+fake_team 假的10
+expect "no more than 10 teams" "$(AGENT_MSG_MAX_TEAMS=50 propose "$leader2" "$(team 第十一组 "$(member 甲 claude 写文档)")")" 'at most 10 teams'
 echo "agent-msg team tests passed"

@@ -36,7 +36,9 @@ const ACCESS = {
 const MEMBER_TYPES = ["claude", "codex"];
 export const accessOf = (type, access) => (ACCESS[type]?.[access] ? access : "ask");
 const MAX_MEMBERS = 4; // of a team with its lead, and
-const MAX_TEAMS = 3; // of a leader, because each agent uses the quota of the user
+// of a leader, because each agent uses the quota of the user. AGENT_MSG_MAX_TEAMS can only lower
+// it, for the tests, so that an agent cannot raise the limit through it.
+const MAX_TEAMS = Math.min(10, Number(process.env.AGENT_MSG_MAX_TEAMS) || 10);
 const server = process.env.AGENT_MSG_TMUX;
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 
