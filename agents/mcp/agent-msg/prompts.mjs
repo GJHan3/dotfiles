@@ -217,19 +217,21 @@ export async function classify(tmux, pane, found, choice) {
   const { text } = found;
   if ((/Folder access/.test(text) && /Trust this folder\?/.test(text)) || (/Accessing workspace/.test(text) && /trust this folder/i.test(text))) {
     if (!/^(Trust and continue|Yes, I trust this folder)\b/i.test(option)) return "other";
+    // Every absolute path in the box: "/" at the start of a line, or after a space, a quote, a
+    // bracket, a colon or "=", up to a space, a quote or a closing bracket. One cut by a line break
+    // is not in the work tree, so the answer is "other" then: when in doubt, "other".
+    const paths = [...text.matchAll(/(?:^|[\s"'“‘(（\[:：=])(\/[^\s"'”’)）\]]*)/gm)].map((match) => ({ at: match.index, path: match[1].replace(/[.,;:。，；：]+$/, "") }));
     // Trust that applies to the repository root is fine when the root is in the work tree too, as a
-    // project of a repo workspace is; then the root must be found in the box and checked below.
-    const mentions = /repository root|will apply to/i.test(text);
-    const root = /(?:repository root|will apply to)[^/\n]*(?:\n\s*)?(\/\S+)/i.exec(text)?.[1];
-    if (mentions && !root) return "other";
+    // project of a repo workspace is: the first path after those words, checked on its own too.
+    const mention = /repository root|will apply to/i.exec(text);
+    const root = mention && paths.find(({ at }) => at >= mention.index)?.path;
+    if (mention && !root) return "other";
     const [dir, tree] = (await tmux("display-message", "-p", "-t", pane, "#{pane_current_path}\t#{@team_worktree}")).split("\t");
     const fields = (tree ?? "").split("‖"); // "<repository>‖<work tree>‖<branch>", see team.mjs
     const workTree = fields.length > 1 ? fields[1] : fields[0];
     if (!workTree || !inside(real(dir), real(workTree))) return "other";
-    // Every absolute path in the box, wherever it stands on its line; one cut by a line break is
-    // not in the work tree, so the answer is "other" then.
-    const paths = [...text.matchAll(/(?:^|[\s:：])(\/[^\s]*)/gm)].map(([, path]) => path.replace(/[.,;:!?)'"”’。，；：）]+$/, ""));
-    return paths.every((path) => inside(real(path), real(workTree))) ? "trust-dir" : "other";
+    if (root && !inside(real(root), real(workTree))) return "other";
+    return paths.every(({ path }) => inside(real(path), real(workTree))) ? "trust-dir" : "other";
   }
   if (/Hooks need review/.test(text) && /^Trust all and continue\b/.test(option)) {
     const home = await codexHomeOf(tmux, pane);
