@@ -133,3 +133,95 @@ set-hook -g after-new-window        { …同上… }
 - 注意：Codex 在没信任的目录会弹信任框，`projects.trust_level` 不能用 `-c` 覆盖；测试用已信任的目录和 `codex -s read-only`。
 
 暂停时研发的“二、团队窗口尺寸”未提交改动存于 /home/hanguangjiang/.local/state/agent-msg/worktrees/dotfiles-cce5443e/team-250-wip.patch 和 team-250-size.mjs。
+
+---
+
+# 设计：成员类型规则 + 成员确认框（任务 #229 + #233）
+
+一起设计、一起测试，**分两个提交**：A（#229）先提交，B（#233）后提交。
+
+## A. 成员类型规则（#229）
+
+用户规则：架构和开发优先 claude，其他角色优先 codex。理由保留：另一种类型的 agent 检查更容易发现问题。
+
+### 模块 `agents/mcp/agent-msg/roles.mjs`（新）
+
+```js
+export const DEVELOPERS = /架构|研发|开发|实现|architect|develop|implement|engineer|coder/i;
+export const OTHERS = /测试|审查|审美|评审|组长|验证|test|review|qa|lead|coordinat/i;
+// 名字优先：名字像开发 → claude；名字像其他已知角色 → codex；名字说明不了时再看职责。
+export function typeForRole({ name = "", role = "" }) → "claude" | "codex"
+//   DEVELOPERS.test(name) ? "claude" : OTHERS.test(name) ? "codex" : DEVELOPERS.test(role) ? "claude" : "codex"
+export function installedTypes(path = process.env.PATH) → Set<"claude"|"codex">   // 同步查 PATH 里的可执行文件
+export function memberType({ asked, expertType, member, installed }) → type
+//   1. asked（领导或用户给的）照用，不回退；
+//   2. 否则 expertType（专家的 type）或 typeForRole(member)；
+//   3. 第 2 步得到的默认值若未安装、另一种已安装，则用另一种（codex 没装 → claude）。
+```
+
+### 接入点（最小改动）
+
+- `team.mjs` `checkMembers`：把 `const type = (BUILT_IN.includes(known?.name) && asked) || known?.type || asked;` 换成调用 `memberType(...)`，`installed` 在函数外算一次。其余不动（team.mjs 另一团队在改）。
+- 自动加入的架构：`agents/experts/架构/expert.json` 保持 `claude`；组长、界面审美、代码审查的 `expert.json` 改为 `"type": "codex"`。
+- `mcp.mjs`：`propose_team` 说明加一句规则；`members[].type` 说明改为“可省略：省略时按角色选，架构/开发/研发类用 claude，测试、审查、界面审美、组长等其他角色用 codex；另一种类型检查更容易发现问题；codex 没装时用 claude”。
+- `agent-msg.sh` 的 `PROGRAM_FILES` 加 `roles.mjs`（以及 B 的 `prompts.mjs`）。
+- 文档：`docs/agent-msg.md` 组队部分、`agents/experts/README.md`。
+
+### 检查项
+
+三个 Codex 专家的专长说明（写进 Codex 配置档 developer_instructions）和技能（界面审美 `skills/ui-aesthetics-review` 链接进专家的 CODEX_HOME/skills）在真实 Codex 下确实能加载；加载不了的写进回复。
+
+## B. 成员确认框（#233）
+
+### B1 感知：模块 `agents/mcp/agent-msg/prompts.mjs`（新）
+
+- `daemon.mjs` 只加一行：启动时 `watchPrompts(store)`；它自己 `setInterval(PROMPT_TICK_MS=3000)`，对 `state.servers` 每个 tmux 服务器执行。
+- 每轮：`tmux list-panes -a` 取有 `@agent_lead` 的面板（团队成员），`capture-pane -p`，判断是否停在确认框上（函数 `findPrompt(screen)`）：
+  - 编号菜单：与 agent-msg.sh `screen_asks` 相同的正则 `^ *(❯|›|>) [0-9]+\. `；
+  - **无编号菜单**（Claude 的信任框 “❯ No, exit / Yes, I trust this folder”）：有一行以 `❯ ` 开头、且画面有 `enter to confirm` 页脚（不分大小写）。只靠 `❯ ` 不行，Claude 的输入框也是它。
+  - agent-msg.sh 的 `screen_asks` 同步加上无编号菜单的判断，两边用 tests/screens/ 的画面保证一致。
+- 对话框 = 去掉空行后的可见画面（最多 12 行）；`id` = 对话框文字去掉光标标记（❯/›）后的 sha256 前 8 位，这样光标移动不改变编号；`options` = 菜单行列表（有编号用编号，无编号按出现顺序从 1 编号），以及当前选中的是哪一行。
+- 同一面板同一 `id` 连续出现 ≥ `PROMPT_WAIT_MS=5000` 才通知，且只通知一次；消失后删除记录，再出现重新计时。记录存 `prompts.json`（state 目录）：`{ tmux, pane, id, team, member, leader, text, options, since, notified }`，供 answer 核对。
+- 通知：经守护进程已有的 submit（`type: "notice", system: true`，发给成员的 `@agent_lead`），内容：团队、成员名和面板、对话框关键几行、选项、确认框编号 `id`、处理方法（AI中心“待处理”里点它去那个面板回答；当前设置允许时可用 `answer_prompt`）。侧边栏“待处理”照旧。
+
+### B2 不弹出：继承已信任的钩子、预先登记团队工作区的目录信任
+
+调查结论（研发 #293，codex 0.177.4 实测 + openai/codex 源码）：
+
+- Codex 钩子信任存在**用户层** config.toml：`[hooks.state."<钩子文件路径>:<事件>:<组序号>:<handler 序号>"] trusted_hash = "sha256:<hex>"`。hash = 对 `{event_name, matcher?, hooks: [handler]}`（handler 补默认 `timeout=600, async=false`）做 key 排序、紧凑 JSON 的 SHA-256；路径不参与 hash，但参与 key，且不解析软链接。判定只看 key 对应的 hash 是否相同，与 cwd、git 根、项目信任无关。
+- 因此**专家**的 CODEX_HOME（experts.mjs `codexHome`，hooks.json 是指向 ~/.codex 的链接）里，同样内容的钩子 key 变成 `<专家目录>/hooks.json:…`，每个专家目录第一次启动都会弹 “Hooks need review”。按新的类型规则组长、界面审美、代码审查都是 Codex 专家，这会经常发生。非专家的 Codex 成员用真实 ~/.codex，不受影响。
+- 项目信任：Codex 和 Claude 的 git worktree 都**自动继承主仓库的信任**；主仓库没被信任时，Codex 的信任框写明 “Trusting will apply to the repository root”。`-c` 无法写含点的 key，只能写 config.toml。
+
+决定：
+
+1. **钩子继承（做）**：`experts.mjs` 加小函数 `hookHash(event, matcher, handler)` 和 `inheritHookTrust(home)`，在 `codexHome()` 末尾调用。对真实 config.toml 里每条 `"<real>/hooks.json:<ev>:<g>:<h>"`，按算法从**当前** `<real>/hooks.json` 重算同一位置钩子的 hash；只有与记录的 `trusted_hash` 完全相同、且 `"<home>/hooks.json:<ev>:<g>:<h>"` 还不存在时，才在真实 config.toml **末尾追加**这一条（值相同）。不重写文件、不改已有条目；写前写后都按 key 字符串检查，避免重复；只对 agent-msg 自己建的专家目录这样做。这与用户在该目录点 “Trust all” 时 Codex 写入的内容完全一样。内容不同或新出现的钩子照常弹框。
+2. **目录信任（不预先登记）**：worktree 已继承主仓库的信任，主仓库已信任时无需写任何东西；主仓库未被信任是用户尚未做的决定，不替用户登记（Codex 的信任还会作用到整个仓库根）。此时由 B1 通知领导、用户处理。
+3. 不用 `--dangerously-bypass-hook-trust` 等全局跳过。
+
+### B3 领导代确认
+
+- 设置：`team.json` 的 `"prompts": "notify" | "low" | "all"`，默认 `notify`。
+  - 侧边栏设置页加一个小函数 `promptRows()`（三个选项，复用已有的 `choices`/`saveSettings`），只加这几行。
+  - 命令 `agent-msg prompt-answers notify|low|all`：给用户在终端用；与 `reset` 一样，从 agent 面板运行就拒绝。MCP 不提供修改它的工具。
+- MCP 工具 `answer_prompt`：参数 `{ member: 名字或面板, prompt: 通知里的确认框编号, choice: 选项编号 }`。经 `agent-msg.sh answer-prompt` → `node prompts.mjs answer`：
+  1. 发起者必须是该成员的 `@agent_lead`（团队的领导），否则拒绝。
+  2. 设置为 `notify`：拒绝，“只有用户能处理，请告诉用户”。
+  3. 重新截屏：对话框还在且 `id` 与记录一致，否则拒绝“对话框已变化或消失”。
+  4. 分类 `classify(text, pane)`：
+     - `trust-dir`：Codex（“Folder access … Trust this folder?”）/ Claude（“Accessing workspace … Yes, I trust this folder”）的信任框，且面板目录在该团队自己的工作区（`@team_worktree` 的根）内，且所选是“信任/是”的选项，且框里**没有**写明信任会作用到更大的目录（Codex 的 “apply to the repository root”）——那等于替用户信任主仓库，一律交给用户；
+     - `hooks-same`：钩子确认框，且用 B2 的 `hookHash` 确认该成员 CODEX_HOME 里每个钩子都在真实 config 里有相同内容的已信任记录（即继承本该生效的情况），且所选是 “Trust all and continue”；
+     - 其他一律 `other`。
+     `low` 只允许前两类；`all` 全部允许。拒绝时说明原因并提示交给用户。
+  5. 按键：**不用数字键**（真实 Codex 的更新提示按数字会直接确认，Claude 的信任框没有编号）。从截屏得到当前选中行和目标行，发相应次数的 `Up`/`Down`，重新截屏确认光标已在目标行（不在就报告失败、不按 Enter），再发 `Enter`；3 秒内对话框消失或变成别的对话框算成功，否则报告失败并通知用户。
+  6. 每次代确认（成功或按键失败）追加一行 `prompt-answers.jsonl`：`{ time, team, member, pane, summary, choice, by, level, result }`，并用 `notice` 通知用户（`all` 档同样通知）。侧边栏设置页在 `promptRows()` 下显示最近 3 条。
+
+### 文件分工（A + B）
+
+- 研发：`roles.mjs`（新）、`prompts.mjs`（新）、`experts.mjs`（hookHash、inheritHookTrust）、`team.mjs`（checkMembers 一处）、`daemon.mjs`（一行）、`mcp.mjs`、`agent-msg.sh`、`sidebar.mjs`（只加 `promptRows()` 和调用它的一行）、`agents/experts/{组长,界面审美,代码审查}/expert.json`、`agents/experts/README.md`、`docs/agent-msg.md`。
+- 测试：`agents/mcp/agent-msg/tests/` 下文件（含 `fake-agent.mjs`：启动时和工作中的确认框；Codex 风格编号菜单、Claude 风格按数字直接确认、Claude 无编号信任框）。
+
+## 完成标准（A + B）
+
+- A：`typeForRole` 单元测试（架构/研发/开发/前端开发 → claude；测试/审查/界面审美/组长 → codex；名字中性看职责）；不给 type 时的默认；PATH 里没有 codex 时回退 claude；给了 type 照用；四个专家的类型（架构 claude，其余三个 codex）；`list_experts` 能看到。
+- B：假 agent 启动时和工作中的确认框，领导各只收到一次通知，消失后再出现重新通知；三档：`notify` 全拒、`low` 只允许团队工作区信任框和相同钩子、`all` 全允许且通知用户；非领导调用被拒；agent 面板运行 `prompt-answers` 被拒；按键后对话框消失的检查（用方向键移动、光标不在目标行时不按 Enter；含无编号菜单）；钩子继承只对内容相同的生效、不重复追加、内容改过的不继承（临时 HOME/CODEX_HOME 模拟，hash 用研发 #293 的 python 算法交叉核对）。
+- `syntax.sh`、`test.sh`、`team.sh`、`restore.sh` 通过，`git diff --check` 无输出。

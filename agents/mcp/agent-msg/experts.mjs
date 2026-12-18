@@ -11,7 +11,7 @@
 // everything else back to the real one (see codexHome), with a profile for the instructions and
 // the MCP servers. agy has no experts: it cannot load instructions or MCP servers for one session.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,7 +107,56 @@ export function codexHome(dir, skills) {
   mkdirSync(join(dir, "skills"));
   for (const name of entries(join(real, "skills"))) symlinkSync(join(real, "skills", name), join(dir, "skills", name));
   for (const name of entries(skills)) if (!existsSync(join(dir, "skills", name))) symlinkSync(join(skills, name), join(dir, "skills", name));
+  try {
+    inheritHookTrust(dir);
+  } catch {} // the expert then asks about its hooks, as Codex does
   return dir;
+}
+
+// The hash that Codex keeps in config.toml for a hook it trusts, under
+// [hooks.state."<hooks file>:<event>:<group>:<handler>"] trusted_hash: SHA-256 of the hook as
+// key-sorted, compact JSON, with Codex's defaults. Null for what is not checked here, such as a
+// matcher or more fields, which then count as not trusted.
+const snakeCase = (event) => event.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
+export function hookHash(event, matcher, handler) {
+  if (matcher !== undefined && matcher !== null) return null;
+  if (!handler || handler.type !== "command" || typeof handler.command !== "string") return null;
+  if (Object.keys(handler).some((key) => !["type", "command", "timeout", "async"].includes(key))) return null;
+  if (handler.async !== undefined && typeof handler.async !== "boolean") return null;
+  const short = ["SessionEnd", "Interrupt"].includes(event); // Codex gives these 1 to 3 seconds
+  let timeout = handler.timeout ?? (short ? 1 : 600);
+  if (!Number.isInteger(timeout)) return null;
+  timeout = short ? Math.min(Math.max(timeout, 1), 3) : Math.max(timeout, 1);
+  const identity = { event_name: snakeCase(event), hooks: [{ type: "command", command: handler.command, timeout, async: handler.async === true }] };
+  return `sha256:${createHash("sha256").update(JSON.stringify(sorted(identity))).digest("hex")}`;
+}
+
+// Codex keys the trust of a hook by the path it found it at, so the same hooks.json, linked into
+// the directory of an expert, would count as new. Where the user trusted a hook in the real
+// directory and its content is still the same, add the same entry for this directory at the end of
+// the real config.toml, as Codex itself writes it when the user trusts it there. Nothing else is
+// changed, and hooks that are new or changed are still asked about.
+function inheritHookTrust(home) {
+  const real = process.env.CODEX_HOME || join(homedir(), ".codex");
+  const [realHooks, config] = [join(real, "hooks.json"), join(real, "config.toml")];
+  if (links(join(home, "hooks.json")) !== realHooks) return; // only a directory made by codexHome
+  const hooks = JSON.parse(readFileSync(realHooks, "utf8")).hooks ?? {};
+  const events = Object.fromEntries(Object.keys(hooks).map((event) => [snakeCase(event), event]));
+  const text = readFileSync(config, "utf8");
+  const entries = [];
+  for (const [, key, trusted] of text.matchAll(/^\[hooks\.state\."([^"\\]*)"\]\s*\n\s*trusted_hash\s*=\s*"([^"]*)"/gm)) {
+    const at = key.startsWith(`${realHooks}:`) && key.slice(realHooks.length + 1).match(/^([a-z_]+):(\d+):(\d+)$/);
+    if (!at) continue;
+    const [, label, group, handler] = at;
+    const event = events[label];
+    const found = event && hooks[event]?.[Number(group)];
+    if (!found || hookHash(event, found.matcher, found.hooks?.[Number(handler)]) !== trusted) continue;
+    entries.push([`[hooks.state.${JSON.stringify(`${join(home, "hooks.json")}:${label}:${group}:${handler}`)}]`, `trusted_hash = ${JSON.stringify(trusted)}`]);
+  }
+  const now = readFileSync(config, "utf8"); // again, just before writing
+  const missing = entries.filter(([header]) => !now.includes(header));
+  if (missing.length) appendFileSync(config, `${now.endsWith("\n") ? "" : "\n"}\n${missing.map((lines) => lines.join("\n")).join("\n\n")}\n`);
 }
 
 // MCP servers for a Codex profile, from mcp.json. A value written as ${NAME} comes from the
@@ -132,6 +181,12 @@ function codexServers(dir) {
 
 // What Claude needs to start as the expert. The plugin is made again each time, so that changes
 // to the folder count. It holds copies, because Claude does not follow links out of a plugin.
+// The CODEX_HOME of an expert that runs as Codex, or undefined if there is no such expert.
+export function expertCodexHome(name) {
+  const found = expert(name);
+  return found && file(`codex/${createHash("sha256").update(found.dir).digest("hex").slice(0, 12)}`);
+}
+
 // What an agent needs to start as the expert: { args, home }, where home is the CODEX_HOME of
 // a Codex expert. "type" may differ from the one of the expert, as for the architect; its model
 // is then left out, because it names one of the other kind.
@@ -141,7 +196,7 @@ export function expertOptions(name, type) {
   const id = createHash("sha256").update(found.dir).digest("hex").slice(0, 12);
   if (type && type !== found.type) found.model = "";
   if ((type ?? found.type) === "codex") {
-    const home = codexHome(file(`codex/${id}`), join(found.dir, "skills"));
+    const home = codexHome(expertCodexHome(name), join(found.dir, "skills"));
     const profile = "agent-msg-expert";
     const text = [`developer_instructions = ${JSON.stringify(expertText(name))}`, ...(found.model ? [`model = ${JSON.stringify(found.model)}`] : []), "", ...codexServers(found.dir)].join("\n");
     writeFileSync(join(home, `${profile}.config.toml.tmp`), text, { mode: 0o600 });

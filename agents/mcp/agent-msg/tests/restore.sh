@@ -74,7 +74,9 @@ expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)"
 new="$(arguments_of "$(pane_named 贪吃蛇:测试)")"
 [[ "$new" != *--resume* ]] || fail "a conversation that does not exist was resumed: $new"
 expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测试」'
-expect "still the expert" "$new" '代码审查/instructions.md'
+# The reviewer is a Codex expert: a profile with its instructions, in a Codex directory of its own.
+expect "still the expert" "$new" '--profile agent-msg-expert'
+expect "its instructions" "$(cat "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml 2>/dev/null)" '你是一名代码审查专家'
 expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '#{pane_current_path}')" '项目'
 expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
 
