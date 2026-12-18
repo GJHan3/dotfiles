@@ -415,3 +415,96 @@ bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR
 非空行——假 agent 在窄面板会把 `…/stop to cl` 折成两行；真实 Codex 截断不折行，两种写法结果相同；正文里的同样字样下面另有
 完成行，不会落在最后一段。显示：ICONS.background = 🌀，成员行右侧 `bg N`，窄面板先省个数。
 #498-B 实现：e967dc4。
+
+# 任务 #835：成员停在记录浏览界面，消息过期没人知道
+
+现象（真实发生）：集成团队的 Codex 测试成员 %34 从 15:33 起停在 Codex 的记录浏览界面，底部是
+`↑ previous · ↓ next · enter collapse · esc back`，上面有 `New activity · ↓ Back to bottom · esc`。之后发给它的 #793、#798、#823、
+#833 每条排队 30 分钟后以 `the agent never had an empty input box` 过期，前后 3 个多小时。问题：
+1. 过期时发送者和 AI中心 都没有明显提示，组长一直以为“对方在忙、消息在排队”。
+2. 这种界面按一次 Esc 就能回到输入框，但程序没认出来，状态也不对。
+
+不做：不改 30 分钟的过期时间；不改正常 ready / working / bg 的判断；不处理权限确认框（另有 prompts.mjs 和 ❓ 等待）。
+
+## 第一步：核实真实屏幕（测试，先做，研发按结果写规则）
+
+私有 tmux、临时目录，真实 Codex 0.177.4 和 Claude 2.1.x，录 `capture-pane -p`、光标位置和 `pane_in_mode`：
+- Codex：进入记录浏览界面的按键（Ctrl+T 记录视图，以及在输入框为空时按 Esc/↑ 进入的“编辑上一条”回溯界面，若存在），
+  底部的准确文字；有新输出时上方的 `New activity …` 行；80/60/40 列时是否截断或折行；按 Esc 后是否回到空输入框；
+  浏览界面里按 Esc 会不会有别的效果（例如中断任务、选中一条去编辑）。
+- Claude：Ctrl+O 详细记录视图（以及其他只读视图，如有）的底部文字；退出它的按键（Esc 还是 Ctrl+O）；Esc 在 Claude 正在工作时会
+  中断任务——所以必须确认浏览界面里确实没有在工作的标记，或者改按它底部写明的退出键。
+- 两款在浏览界面时光标是否隐藏、`screen_ready` 是什么结果、现在的 `judge_screen` 判成什么（%34 被判 working，要知道是标题转圈
+  还是别的原因）。
+- 正文里出现这些字样时不能误判：线索只在屏幕最下面几行。
+真实画面存进 tests/screens/（如 `codex-browse.browsing.txt`、`claude-transcript.browsing.txt`），结果和证据目录回给架构。
+
+## 第二步：判断（agent-msg.sh，研发）
+
+- 新函数 `screen_browsing`（在 `read_screen` 之后用）：屏幕最后 3 个非空行里出现第一步核实的页脚时返回 0，并设全局
+  `LEAVE_KEY` 为页脚里写明的退出键（Codex `esc back` → `Escape`；Claude 按核实结果，例如 `ctrl+o to toggle` → `C-o`）。规则：
+  1. 页脚必须是该界面特有的整段写法（例如 Codex 同时有 `↑ previous` 和 `esc back`），不靠单个词。
+  2. 屏幕上没有输入框提示符行（`screen_ready` 为假），否则不是浏览界面。
+  3. 认不出退出键时 `LEAVE_KEY` 为空：仍判 browsing，但不自动按键。
+- `judge_screen`：`browsing` 优先于 `working`、`bg`、`busy`（浏览界面盖住了输入框，消息投不进去，这是用户最需要知道的）。
+  `agent-msg list` 状态列打印 `browsing`；mcp.mjs 的 list_agents 描述加
+  `browsing: shows a read-only view of the conversation, such as Codex's transcript; it takes no messages until it leaves it`。
+- 收不到的原因：`check_ready` 返回 NOT_READY 时在 stdout 打印一行 `not-ready <原因>`，原因取一个词：
+  `browsing`（浏览界面）、`asks`（`screen_asks` 为真：确认框或菜单）、`typed`（输入框里有字）、`busy`（其他）、`ssh`（ssh 面板不在输入框）。
+  daemon 只认这一行，其余输出照旧。
+- 新子命令 `agent-msg leave-browse <pane>`（daemon 用）：重新读屏，仍是 browsing 且 `LEAVE_KEY` 非空时按一次该键，等最多 2 秒，
+  不再是 browsing 返回 0，否则返回 1。不重复按，不按其他键。
+
+## 第三步：daemon（daemon.mjs，研发）
+
+- job 上记 `blocked = { reason, since, notified, pressed }`：NOT_READY 时更新 reason；reason 变了 since 重算；投递成功或变成 stuck 时清掉。
+- 通知（和现有 `tellStuck` 同一套：发给发送者和目标所在团队的组长，各一次，经队列；system 通知不再触发通知）：
+  - 原因是 `browsing` 持续满 `BLOCK_NOTIFY_MS`（2 分钟）：
+    `<成员>（<面板>）停在 <Codex 的记录浏览界面 | Claude 的详细记录视图>，收不到消息；消息 #<n> 和之后 <k> 条在排队。
+    处理：在那个面板按 <Esc | Ctrl+O> 回到输入框。` 若会自动按键，再加一句“若 5 分钟内没人操作那个面板，agent-msg 会替你按一次”。
+  - 原因是 `asks` 持续满 2 分钟：同样通知，“停在确认框/菜单上，需要用户在那个面板里选”（不自动按任何键）。
+  - 过期（`expired`）时总是通知发送者和组长（上面通知过也要发，因为这是“消息没送到”的结果）：
+    `消息 #<n> 发给 <成员> 已过期没有送到：它 <原因的中文说明> 已有 <分钟> 分钟。请处理那个面板后重发。` 原因 busy 时说
+    “一直没有空的输入框（可能一直在忙）”。`finish` 的 detail 也换成带原因的写法（如 `the agent stayed in a read-only view for 30 min`）。
+- 自动按退出键——权衡与决定：
+  - 好处：只读浏览界面里按页脚写明的退出键，只是回到输入框，不会丢东西；不按的话，没人看着时消息全部过期。
+  - 风险：误判时按 Esc 会中断正在工作的 Claude，或让 Codex 进入“编辑上一条”；用户正在看记录时被踢出去。
+  - 决定：做，但只在同时满足时按一次：（1）连续判为 browsing 满 `BROWSE_PRESS_MS`（5 分钟），中间至少两次读屏都是；
+    （2）`LEAVE_KEY` 来自页脚原文；（3）没有人在操作那个面板：显示着这个面板的 tmux 客户端里，`client_activity` 都早于 5 分钟前
+    （没有客户端显示它也算没人操作）；（4）这条 job 还没按过（`pressed`）。按后立即重新判断：回到 ready 就照常投递；
+    仍是 browsing 就不再按，只通知。每次自动按键记事件 `kind: "left-browse"`（复用 store.event），通知里写明“已自动按了一次 <键>”。
+  - 设置页加开关“自动离开浏览界面”（默认开，存 settings 的 `leaveBrowse`）；关掉时只通知不按。
+  - 输入框里有没有字在浏览界面看不到：回到输入框后由 `screen_ready` 判断，有字就是 typed，不会把消息打进去。
+- 收不到消息的标记：queue.json 加 `undeliverable: { <面板>: { reason, since, ids } }`。job 的 blocked 满 2 分钟或过期时写入；
+  这个面板下一次投递成功、或它的状态不再是 browsing/asks 且没有排队的消息时删掉。
+- 常量放 common.mjs：`BLOCK_NOTIFY_MS`（环境变量 `AGENT_MSG_BLOCK_NOTIFY`，秒）、`BROWSE_PRESS_MS`（`AGENT_MSG_BROWSE_PRESS`）、
+  `USER_IDLE_MS`（`AGENT_MSG_USER_IDLE`），测试用小值。
+
+## 第四步：显示（sidebar.mjs，研发，最小改动）
+
+- ICONS 加 `browsing`（📖，先 grep 确认没被占用）；`states` 加 `browsing: ["bad", ICONS.browsing, "bad", "browse"]`。
+- 成员行：`undeliverable` 里有这个面板时，右侧显示 `收不到 · <原因>`（窄面板只留 `收不到`），用 bad 色；NO_COLOR 下靠文字。
+- 团队标题行：有成员收不到消息时加一个 ⛔ 计数（窄面板可省）；不新增卡片，消息页里过期的 ⌛ 行照旧。
+- 设置页加“自动离开浏览界面”开关（和现有开关同样写法）。26/36/60 列和 NO_COLOR 对齐。
+
+## 第五步：测试（测试）
+
+- fake agent 加浏览模式：按 Ctrl+T（或测试用的特殊键）进入，画面最后一行是核实过的 Codex 页脚，再按 Esc 回到空输入框；
+  另一种模拟 Claude 详细记录视图，退出键按核实结果。
+- 新测试 `tests/browse.sh`（或并入 delivery.sh；只改 tests/）：
+  1. 停在浏览界面 → `agent-msg list` 为 browsing；发消息排队；`AGENT_MSG_BLOCK_NOTIFY` 后发送者和组长各收到一次带“按 Esc”的通知；
+     侧边栏成员行有“收不到”。
+  2. 有客户端在那个面板上活动 → 不按键；活动停止满 `AGENT_MSG_USER_IDLE`、browsing 满 `AGENT_MSG_BROWSE_PRESS` → 只按一次
+     Esc，消息随后送达，标记消失，事件有 left-browse。
+  3. 设置关掉自动离开 → 只通知不按；`AGENT_MSG_EXPIRE` 设小 → 过期，发送者和组长收到过期通知（带原因），标记保留到下次送达。
+  4. 确认框（asks）→ 通知“需要用户选”，不按任何键。
+  5. 正文里出现页脚字样但下面还有输入框 → 不判 browsing。
+  6. 这个测试在旧代码（039abd8）上失败（至少第 1 条），在新代码上通过；把旧代码上的失败输出附在回复里。
+- tests/screens 加第一步的真实画面，按文件名断言 browsing。
+- real-agents.sh：真实 Codex 进入浏览界面后判为 browsing，按 Esc 后回到 ready（若第一步证明可行、不联网）。
+
+## 分工
+
+- 测试：第一步核实（先做），然后第五步，只改 tests/。
+- 研发：agent-msg.sh、common.mjs、daemon.mjs、mcp.mjs、sidebar.mjs（上述几处）、docs/agent-msg.md（新状态、通知、开关）。
+- 完成标准：test.sh、sidebar.sh、team.sh、delivery.sh、waiting.sh、real-agents.sh 和新测试在最终提交上通过；git diff --check 无输出。
