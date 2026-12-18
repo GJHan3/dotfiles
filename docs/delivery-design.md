@@ -642,3 +642,11 @@ Claude 2.1.352：
 - 测试：先做第一步，然后做第五步，只改 `agents/mcp/agent-msg/tests/`。
 - 研发：agent-msg.sh、新的 reviewing.mjs、daemon.mjs（启动和过期文字）、mcp.mjs、sidebar.mjs（上面几处），以及 docs/agent-msg.md（reviewing 状态、通知、设置项，Claude 是否有类似状态）。
 - 完成标准：上面的测试在最终提交上通过，`git diff --check` 无输出，测试先在旧代码上失败。做完由架构向「集成验证」登记，写明分支、提交、改动、跑过的测试和最后一行，并回复领导。
+
+实现（#1093）：cfbcdd1（研发），测试 b297c5c。与设计的出入（架构认可）：
+- common.mjs 多改了两处：daemon 的环境变量保留列表加了 `AGENT_MSG_REVIEW_NOTIFY`、`AGENT_MSG_REVIEW_TICK`；`watchProgram` 加了 reviewing.mjs，这个文件更新后 daemon 会重启。
+- 通知末尾写“这是 agent-msg 程序自动发出的通知。”，不写 `system: true` 默认的“用户在 AI中心里的操作”，因为这不是用户的操作。时长不到 1 分钟时写“N 秒”，只在测试用的短阈值下出现。
+- 收件人里跳过来自其他机器的排队消息（`job.host`），也跳过查不到名字的面板。
+- 设置页的说明是英文：开时 `Tells the lead when Codex waits this long for a review`，off 时 `Only shows the state, tells nobody`。侧边栏遇到 2、5、10、15、0 以外的值时按 5 显示。
+- 侧边栏在 26 列只显示 `reviewing`，不带时长，和 bg 的处理一样。
+- Claude 2.1.352：auto 模式的安全检查在服务端，离线时弹出确认框，没有带计时的状态行；字符串 `Waiting for the safety check` 没在界面上见过，所以不识别（docs/agent-msg.md 有说明）。
