@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run the user-facing demo entirely inside the fixture's temporary HOME and private tmux.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 export REPO_DEMO_DIR="$TEST_DIR/repo-demo" AGENT_MSG_GIT_REPO="$source_dir" GIT_ALLOW_PROTOCOL=file
 workspace="$REPO_DEMO_DIR/workspace"

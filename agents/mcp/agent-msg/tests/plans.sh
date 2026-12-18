@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
 # Only a delivered question from the owner to the team lead supersedes the plan.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "$0")/team-fixture.bash"
-unset NO_COLOR
-start_tmux work
-# The sidebar refreshes only in a visible window of an attached session.
-tmux -u -S "$TEST_DIR/client" -f /dev/null new-session -d -x 180 -y 65 "unset TMUX; exec tmux -u -S '$TEST_DIR/socket' attach -t work"
-sidebar() { t list-panes -t work:0 -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }'; }
-msg sidebar work:0
-button="$(sidebar)"
-open_team 计划 3
-t select-window -t work:0
-member() { t list-panes -t work:计划 -F '#{pane_id} #{@pane_name}' | awk -v name="$1" '$2 == name { print $1 }'; }
+start_sidebar_team 计划
 lead="$(member 架构)"
 dev="$(member 开发)"
 tester="$(member 测试)"
@@ -32,15 +25,6 @@ save_plan() {
     msg plan --from "$lead")" 'saved: 1/1 steps done'
   assert_plan none 1
 }
-wait_sidebar() {
-  local i
-  for ((i=0; i<60; i++)); do
-    [[ "$(t capture-pane -pt "$button")" != *"$1"* ]] || return 0
-    sleep 0.2
-  done
-  fail "missing $1: $(t capture-pane -pt "$button")"
-}
-
 # Both possible idle hints are misleading while the lead is planning.
 check_planning() {
   wait_sidebar '📥 planning'

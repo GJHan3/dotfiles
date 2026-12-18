@@ -2,6 +2,8 @@
 # Real repo, local remotes and simulated agents: the main path of a repo team, from the proposal
 # to restoring it. The setup is in repo-fixture.bash.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 
 # Verify the metadata separately so defaults in repo init cannot hide a missing field.
@@ -62,7 +64,10 @@ args="$(cat "$TEST_DIR/args-$developer")"
 for word in 'repo 工作区' team/内核 'repo sync' 'repo upload' BR2_CCACHE_USE_BASEDIR 'make O=' local.mk; do
   expect "briefing" "$args" "$word"
 done
-expect "lead briefing" "$(cat "$TEST_DIR/args-$(named 内核:架构)")" 'repo forall'
+expect "member test reporting" "$args" '注明提交号、每个测试的最后一行和退出码'
+lead_args="$(cat "$TEST_DIR/args-$(named 内核:架构)")"
+expect "lead briefing" "$lead_args" 'repo forall'
+expect "lead test delegation" "$lead_args" '测试交给负责测试的成员跑'
 for cache in dl ccache; do
   path="$XDG_CACHE_HOME/buildroot/$cache"
   [[ -d "$path" ]] && grep -Fxq "$path" "$TEST_DIR/args-$developer" || fail "missing Buildroot $path"
@@ -126,11 +131,11 @@ job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')"
 reason="$(job_field error)"
 [[ -n "$reason" ]] || fail "no failure reason"
 shown="$(node -e 'console.log(process.argv[1].replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, ""))' "$reason")"
-expect "sidebar failure" "$(view)" "❌ ${shown:0:12}"
+expect "sidebar failure" "$(cards)" "❌ ${shown:0:12}"
 for prefix in 'repo sync 失败' 'fatal:' 'error:'; do
-  [[ "$(view)" != *"$prefix"* ]] || fail "the reason has '$prefix': $(view)"
+  [[ "$(cards)" != *"$prefix"* ]] || fail "the reason has '$prefix': $(view)"
 done
-rows="$(view | awk '/❌ / { start = NR } /📂 / && start { print NR - start; exit }')"
+rows="$(cards | awk '/❌ / { start = NR } /📂 / && start { print NR - start; exit }')"
 ((rows <= 3)) || fail "the reason has $rows rows: $(view)"
 expect "the log of a failure" "$(view)" '.sync.log'
 
@@ -170,7 +175,7 @@ msg team --from "$sidebar" cancel "$second_id"
 msg team --from "$sidebar" cancel "$second_id"
 job="$first_job"
 for ((i=0; i<100; i++)); do
-  [[ "$(view)" == *已取消* ]] || break
+  [[ "$(cards)" == *已取消* ]] || break
   sleep 0.1
 done
 worker="$(job_field pid)"

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Interrupt a real repo sync with a git descendant, and exercise pane lifetimes.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 
 # Stop only the project fetches, after init has populated the manifest.

@@ -346,7 +346,7 @@ AI中心 恢复到变化前记录的宽度，架构认可）、e1e81fe（holds �
 agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导用户。Codex 的 `Waiting for background terminal (… • esc to interrupt)`
 已判为 working（待核实其他写法）。
 
-## 第一步：核实真实屏幕（测试）
+## 第一步：核实真实屏幕（测试，已完成：#506，证据 /tmp/bg495.CqccnT/，Claude 2.1.352、Codex 0.177.4）
 
 私有 tmux、临时目录，用真实 Claude 和 Codex 让后台命令跑起来（例如让它在后台 `sleep 120`），录 `capture-pane -p` 和 `-e`：
 - Claude：两处文字的准确写法（单复数 `shell`/`shells`、`N shells still running`）、在 30/40/80 列下状态栏是否被截断、
@@ -357,12 +357,17 @@ agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导�
 
 ## 第二步：判断（agent-msg.sh，研发）
 
-- 新函数 `screen_background`（在 `read_screen` 之后用）：设全局 `BG`（后台命令个数，0 表示没有），返回 0/1。
-  - Claude 状态栏：只看 `BELOW`（输入框下方）里的行，匹配 `(^|· )([0-9]+) shells?( ·|$)`。状态栏是实时的，优先用它。
-  - Claude 结束行：只看 `ABOVE` 里输入框上边框之前的最后一个非空行，整行匹配
-    `^✻ .+ · ([0-9]+) shells? still running$`；仅在状态栏没有这一项（例如被截断）时作为后备。核实结束行会过期的话，
-    不用它（以第一步结论为准）。
-  - Codex：以第一步结论为准；若空闲提示符下有后台终端的写法而 `screen_working` 没覆盖，就在这里识别。
+- 新函数 `screen_background`（在 `read_screen` 之后用）：设全局 `BG`（后台命令个数，0 表示没有），有后台命令时返回 0。
+  “边框上方”指光标行上方最近一条含 `────` 的行（输入框上边框）之前的内容。规则（以测试 #506 的真实屏幕为准）：
+  1. Claude 状态栏：只看 `BELOW`，匹配 `(^|· )([0-9]+) shells?( ·|$)`。40 列时末尾被截成 `↓ to ma…`、30 列截到 `1 shell`，数字都在。
+     状态栏实时，优先。
+  2. Claude 结束行（矮面板没有状态栏，30x8、40x10 实测如此；结束行会折成 2–3 行）：取上边框之前最后一段连续非空行
+     （跳过空行，相邻行合并、行间去掉缩进），整段匹配 `^✻ .* · ([0-9]+) shells? still running$`。实测命令结束后这一行会更新、
+     去掉后缀，不会过期。
+  3. Codex：上边框之前最后一个非空行，匹配 `^ +([0-9]+) background terminals? r`（窄面板会截成 `… runni`、`/ps t`）。
+     Codex 在 Working 时同一句跟在 `• Working (… • esc to interrupt) · …` 后面，那时 `screen_working` 已为真，working 优先。
+  只看这几个位置：对话正文里原样出现这些字样时（实测两款都会），下面另有完成行或别的内容，不会是“边框上方最后一段”。
+  不处理 `Waiting for background terminal`（实测没出现，且带转圈时标题已判 working）。
 - `judge_screen`：`busy` → `ready`（screen_ready）→ 若 ready 且 `screen_background` → `STATE=bg` → `working` 覆盖。
 - `agent-msg list` 的状态列：bg 时打印 `bg:<N>`（一个词，不含空格）。mcp.mjs 的 list_agents 描述加上
   `bg: idle at its prompt while N background commands run; it takes messages`。
@@ -385,3 +390,27 @@ bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR
 ## 分工
 
 研发：agent-msg.sh、mcp.mjs、sidebar.mjs（上述两处）、docs/agent-msg.md。测试：tests/。单独提交、单独回复。
+
+# 任务 #498-B：测试由测试成员跑（团队简报规则）
+
+规则（写进简报和专家说明，原文可微调，意思不变）：
+1. 团队里有负责测试的成员时，跑测试（全套、real-agents.sh、重复跑查偶发）和整理每个测试的最后一行、退出码都交给它；
+   架构/组长只看结果、做决定、汇报，不自己占着时间等测试。
+2. 研发改完后，由测试成员在最终提交上重跑，不由架构代跑；测试成员给结果时注明跑在哪个提交上。
+3. 只有团队没有测试成员，或测试成员不可用（暂停、卡住）时，架构/组长才自己跑，并在汇报里说明原因。
+4. 同一台机器上同时只跑一套全套测试：现在没有锁，开跑前用 `ps` 看有没有别的 `tests/*.sh` 在跑，有就等它结束（按现状写，不新增锁）。
+
+位置（研发，改动要小）：
+- team.mjs `briefing`：组长分支加一条（规则 1–3，并提醒派测试时说明“在哪个提交上跑、贴最后一行和退出码”）；成员分支加一条
+  “如果你负责测试：在组长指定的最终提交上跑，结果注明提交号、每个测试的最后一行和退出码；同一台机器同时只跑一套全套测试（规则 4）”。
+  这两条对所有团队生效（不按角色名判断，因为成员没有“测试”标记）。
+- agents/experts/架构/instructions.md、agents/experts/组长/instructions.md：各加规则 1–3 的一两句。
+- docs/agent-msg.md 团队说明一节：写明这四条。
+测试（测试）：在现有检查简报文字的地方（repo.sh 的 `expect "briefing"` 一带，或 team.sh 已有的简报检查）加断言：组长简报含规则要点
+（例如“交给测试成员”），成员简报含“注明提交”。不新开重的测试。
+提交：与 #494 分开。
+
+实现（#494）：5a78de3。与设计的出入（架构认可）：Codex 一条匹配“上边框之前最后一段连续非空行的第一行”，而不是最后一个
+非空行——假 agent 在窄面板会把 `…/stop to cl` 折成两行；真实 Codex 截断不折行，两种写法结果相同；正文里的同样字样下面另有
+完成行，不会落在最后一段。显示：ICONS.background = 🌀，成员行右侧 `bg N`，窄面板先省个数。
+#498-B 实现：e967dc4。

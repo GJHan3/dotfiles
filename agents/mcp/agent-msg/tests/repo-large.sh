@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Twelve manifest projects and a thirteenth from local_manifests, with three different roots.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 REPO_PROJECTS="kernel buildroot boot tools apps docs sdk video audio net tests ui"
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 
