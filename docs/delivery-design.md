@@ -109,7 +109,8 @@ for try in 1..3:
   - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window`（尺寸见第五部分），并设窗口选项
     `@agent_msg_fixed_size 1`；有客户端时什么都不做；出错忽略。
   - `followClients(tmux)`：`@agent_msg_fixed_size` 为 1 且会话已有客户端的窗口：`set-option -wu window-size`、
-    `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端（研发已验证 tmux 3.8a 下 unset 后立即跟随，不需要 `resize-window -A`）。
+    `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端。当前显示的窗口 unset 后立即跟随；会话里不在前台的窗口不会，须先 `resize-window -A`
+    再 unset（测试 #355 发现）。
   - `followServers(servers)`：节流 3 秒，对每个 tmux 服务器调用 `followClients`，错误忽略。
 - `team.mjs`：只在开成员窗口/面板后、`select-layout` 之前调用 `fitTeamWindow`（各一行 + import）；恢复团队开窗口处同理。
 - `daemon.mjs`：tick 里调用 `followServers(state.servers)`。
