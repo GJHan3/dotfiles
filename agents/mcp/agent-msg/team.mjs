@@ -596,6 +596,11 @@ async function pause(pane) {
 }
 
 async function forget(id) {
+  // What its agents asked or were asked waits no longer, as when a team is paused.
+  const team = loadArchive().find((other) => other.id === id);
+  const byServer = new Map();
+  for (const { server, pane } of team ? [team.leader, ...team.members] : []) if (server && pane) byServer.set(server, [...(byServer.get(server) ?? []), pane]);
+  for (const [tmux, panes] of byServer) await request({ action: "drop", tmux, panes }).catch(() => null); // no daemon: nothing waits
   writeArchive(loadArchive().filter((team) => team.id !== id));
   const { [id]: gone, ...plans } = loadPlans();
   if (gone) writePlans(plans);
