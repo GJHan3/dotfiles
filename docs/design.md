@@ -343,3 +343,4 @@ B. 不再静默跳过：
 - `link_dotfiles` 里 yazi 插件：`tool_selected yazi` 但没有 `ya` 时 print_warning（插件没装、装好 yazi 后重跑 `./bootstrap.sh --link`）；没选 yazi 时仍静默。
 - grep 全部 `|| return 0` 一类前提不满足就跳过的地方：凡是“用户选了这个工具却没装上/没配置上”的，都要 record_install_failure 或 print_warning，在汇总里看得到；没选的工具照旧静默。研发在回复中逐项列出。
 - 测试（smoke.sh，BOOTSTRAP_SOURCE_ONLY=1 + 函数替身）：link_managed 对某个目标失败时 link_dotfiles 返回 0、其余链接照建、失败计数增加；ensure_npm_user_prefix 的 mkdir 失败不退出且记失败；git 不可用时 ask_git_identity 不读输入并打印跳过说明；选了 yazi 但没有 ya 时有 WARN。
+- 与设计不同、已接受（研发 #778）：ensure_npm_user_prefix 同一原因只记一次失败（NPM_PREFIX_FAILED）；`npm config set prefix` 失败只 WARN（本次运行靠 NPM_CONFIG_PREFIX 仍生效）；修了 ubuntu.sh collect_apt_manifest_row 以 `a && b` 结尾、已装包让 set -e 退出的旧问题；ensure_codex_xauthority_bridge 失败由 link_dotfiles 记录。

@@ -177,7 +177,7 @@ refresh_command_paths() {
   local brew_bin
   for brew_bin in /opt/homebrew/bin/brew /usr/local/bin/brew /home/linuxbrew/.linuxbrew/bin/brew; do
     if [[ -x "$brew_bin" ]]; then
-      eval "$("$brew_bin" shellenv 2>/dev/null)"
+      eval "$("$brew_bin" shellenv 2>/dev/null || true)" || true
       break
     fi
   done
@@ -289,6 +289,7 @@ Options:
   --dry-run        Print the selected installation plan without changing the system.
   --only NAMES     Manage only comma-separated tool names; implies --update.
   --skip NAMES     Skip comma-separated tool names.
+  --with NAMES     Also install optional tools that are skipped by default (see --list).
   -h, --help       Show this help message.
 
 For cross-platform plan checks only:
@@ -319,13 +320,19 @@ parse_args() {
         shift
         ;;
       --skip=*) SKIP_TOOLS=${1#*=} ;;
+      --with)
+        [[ $# -ge 2 ]] || { echo "--with requires a comma-separated value." >&2; exit 1; }
+        WITH_TOOLS=$2
+        shift
+        ;;
+      --with=*) WITH_TOOLS=${1#*=} ;;
       -h|--help) usage; exit 0 ;;
       *) echo "Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
     shift
   done
-  if [[ $LINK_ONLY -eq 1 && ( $UPDATE_ONLY -eq 1 || $DRY_RUN -eq 1 || -n "$SKIP_TOOLS" ) ]]; then
-    echo "--link cannot be combined with --update, --only, --skip, or --dry-run." >&2
+  if [[ $LINK_ONLY -eq 1 && ( $UPDATE_ONLY -eq 1 || $DRY_RUN -eq 1 || -n "$SKIP_TOOLS" || -n "$WITH_TOOLS" ) ]]; then
+    echo "--link cannot be combined with --update, --only, --skip, --with, or --dry-run." >&2
     exit 1
   fi
 }

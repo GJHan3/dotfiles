@@ -6,6 +6,7 @@ DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BOOTSTRAP_DIR="${DOTFILES_DIR}/bootstrap"
 TOOLS_MANIFEST="${BOOTSTRAP_DIR}/tools.tsv"
 DEPENDENCY_MANIFEST="${BOOTSTRAP_DIR}/dependencies.tsv"
+OPTIONAL_MANIFEST="${BOOTSTRAP_DIR}/optional.tsv"
 AGENTS_DIR="${DOTFILES_DIR}/agents"
 MCP_MANIFEST="${AGENTS_DIR}/mcp.tsv"
 SKILLS_MANIFEST="${AGENTS_DIR}/skills.tsv"
@@ -26,6 +27,7 @@ LIST_TOOLS=0
 DRY_RUN=0
 ONLY_TOOLS=""
 SKIP_TOOLS=""
+WITH_TOOLS=""
 CURRENT_OS=""
 INSTALL_FAILURE_COUNT=0
 INSTALL_FAILURE_MESSAGES=()
@@ -38,6 +40,7 @@ PHASE_NAME=""
 PHASE_STARTED_AT=0
 PHASE_TIMINGS=""
 LARK_SKILLS_REFRESHED=0
+NPM_PREFIX_FAILED=0
 
 NPM_MIRROR_REGISTRY="https://registry.npmmirror.com"
 NPM_OFFICIAL_REGISTRY="https://registry.npmjs.org"
@@ -119,11 +122,16 @@ main() {
     return 0
   fi
 
+  # From here on, a failed step is recorded and the others still run; the summary at the end
+  # lists the failures and makes bootstrap return non-zero.
   refresh_command_paths
   if [[ $LINK_ONLY -eq 1 ]]; then
     link_dotfiles
-    print_bootstrap_result
-    return
+    need_cmd zsh || warn_missing_zsh INFO
+    if ! print_bootstrap_result; then
+      return 1
+    fi
+    return 0
   fi
   ensure_npm_user_prefix
   if [[ $UPDATE_ONLY -eq 1 ]]; then

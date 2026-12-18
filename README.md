@@ -66,21 +66,38 @@ The bootstrap entry point also supports inspecting and narrowing the manifest:
 ./bootstrap.sh --list
 ./bootstrap.sh --dry-run
 ./bootstrap.sh --only node,npm,codex
-./bootstrap.sh --update --skip tailscale,sshfs
+./bootstrap.sh --update --skip sshfs
+./bootstrap.sh --with tailscale
 BOOTSTRAP_OS_OVERRIDE=ubuntu ./bootstrap.sh --dry-run
 ```
 
 `--only` accepts manifest names, automatically includes Node.js and npm for an
 npm CLI, and implies `--update`. `--skip` always wins over an implicit
-dependency. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
+dependency. Optional tools, listed in `bootstrap/optional.tsv` and shown with
+`DEFAULT no` by `--list`, are left out of the default installation and of `--update`;
+currently that is only Tailscale. Install one with `--only tailscale`, or add it to
+the default set with `--with tailscale` (which does not imply `--update` and cannot be
+combined with `--link`). A dry run ends with the optional tools it leaves out. An
+optional tool that is already installed is neither removed nor changed. `BOOTSTRAP_OS_OVERRIDE` is accepted only in dry-run mode, so the
 other platform's plan can be checked without changing the host system.
 
 Downloads, Git updates, and `brew update` are attempted up to three times, so short network
 interruptions do not fail a step.
 
 Independent tool failures are collected instead of stopping later installers.
-The final summary returns a non-zero status and lists failed tool names; `[DONE]`
+A failed step after the initial checks, such as a dotfile link that cannot be created
+or a Git identity that cannot be saved because git does not work yet, is reported with
+the command to fix it by hand, and bootstrap goes on with the other steps; this also
+holds for `--link`. The final summary returns a non-zero status and lists failed tool names; `[DONE]`
 is printed only when every selected installer completed successfully.
+
+Without zsh, the default shell is left unchanged and bootstrap prints how to install
+zsh (`brew install zsh`, `sudo apt-get install zsh`, or `./bootstrap.sh --only zsh`);
+`--link` prints the same, because the zsh configuration does nothing until zsh is
+installed. Only zsh startup files are linked, never `.bashrc`, `.bash_profile`, or
+`.profile`, so logging in with bash keeps working. If git is not usable yet (on a new
+Mac, before the command line tools are installed), bootstrap does not ask for the Git
+name and email and shows the `git config --global` commands to run later.
 
 Everything that needs you comes first: the Git name and email if they are not set, and the
 `sudo` password if a selected operation needs administrator access. After that the installation
@@ -98,9 +115,9 @@ only after its installed version matches the resolved stable release.
 `bootstrap.sh` can:
 
 - install `git`, `zsh`, `tmux`, `neovim`, `ripgrep`, `fd`, `fzf`, `lazygit`,
-  `stylua`, `yazi`, `sshfs`, `tailscale`, `node`, `codex`, `claude`,
+  `stylua`, `yazi`, `sshfs`, `node`, `codex`, `claude`,
   `agy`,
-  `lark-cli`, and `whiteboard-cli`
+  `lark-cli`, and `whiteboard-cli`, and optionally `tailscale` (`--with tailscale`)
 - install `oh-my-zsh` and `powerlevel10k`
 - install Meslo Nerd Font
 - relink dotfiles into place
@@ -108,7 +125,8 @@ only after its installed version matches the resolved stable release.
 - switch the default shell to `zsh`
 
 Standard Homebrew, apt, and npm software is declared in `bootstrap/tools.tsv`,
-with targeted-install dependencies in `bootstrap/dependencies.tsv`.
+with targeted-install dependencies in `bootstrap/dependencies.tsv` and the tools
+that are not installed by default in `bootstrap/optional.tsv`.
 Adding a regular package usually requires one manifest row per supported
 platform; installers that need release-API discovery, repository setup, casks,
 or source builds live as small hooks under `bootstrap/custom/`.
@@ -168,8 +186,9 @@ Private secrets should live in `~/.zsh.secrets` and should not be committed.
 
 ## Tailscale usage
 
-After bootstrap installs Tailscale, authenticate the machine before expecting
-other tailnet devices to see it.
+Tailscale is not installed by default. Install it on the machines that need it with
+`./bootstrap.sh --only tailscale` (or `--with tailscale` during a full run), then
+authenticate the machine before expecting other tailnet devices to see it.
 
 On Ubuntu/Debian, start Tailscale and sign in from the browser prompt:
 
@@ -261,7 +280,7 @@ machine, not just this machine itself.
 - Machine-specific overrides can go in `~/.config/zsh/local/*.zsh`.
 - Private environment variables can go in `~/.zsh.secrets`.
 - `bootstrap.sh` supports macOS and Ubuntu/Debian.
-- For private network access, `bootstrap.sh` installs Tailscale from the
+- For private network access, `bootstrap.sh --only tailscale` installs Tailscale from the
   official stable package source: the standalone macOS package on macOS, and the
   official Tailscale apt repository on Ubuntu/Debian. It does not authenticate
   automatically; run `sudo tailscale up` on Linux, or open the Tailscale app on

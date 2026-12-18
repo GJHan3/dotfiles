@@ -14,6 +14,16 @@ link_managed() {
   ln -sfn "$source_path" "$target"
 }
 
+# Link, and on failure report it with a way to fix it by hand and go on with the other links.
+link_or_report() {
+  local source_path=$1 target=$2 parent
+  link_managed "$source_path" "$target" && return 0
+  parent="$(dirname "$target")"
+  record_install_failure "Link ${target}" "could not link it to ${source_path}"
+  print_warning "Link failed: ${target}" "Check that ${parent} is yours and writable (ls -ld ${parent}), then run ./bootstrap.sh --link again."
+  return 0
+}
+
 # Link one skill, but never replace a skill of the same name from somewhere else.
 link_skill() {
   local source_path=$1 target=$2
@@ -21,7 +31,7 @@ link_skill() {
     print_warning "Skill not linked" "${target} already exists; rename ${source_path}."
     return 0
   fi
-  link_managed "$source_path" "$target"
+  link_or_report "$source_path" "$target"
 }
 
 # Own skills are the folders in agents/skills; each one is linked separately, next to
@@ -31,13 +41,16 @@ link_agent_skills() {
   for target_dir in "${HOME}/.agents/skills" "${HOME}/.claude/skills"; do
     for link in "$target_dir"/*; do
       # Remove links to skills that were deleted from this repository.
-      if [[ -L "$link" && ! -e "$link" && "$(readlink "$link")" == "${AGENTS_DIR}/skills/"* ]]; then
-        rm "$link" || return 1
+      if [[ -L "$link" && ! -e "$link" && "$(readlink "$link" 2>/dev/null || true)" == "${AGENTS_DIR}/skills/"* ]]; then
+        if ! rm "$link"; then
+          record_install_failure "Link ${link}" "could not remove the link to a deleted skill"
+          print_warning "Old skill link left: ${link}" "Remove it by hand: rm ${link}"
+        fi
       fi
     done
     for skill_dir in "${AGENTS_DIR}"/skills/*; do
       [[ -f "${skill_dir}/SKILL.md" ]] || continue
-      link_skill "$skill_dir" "${target_dir}/${skill_dir##*/}" || return 1
+      link_skill "$skill_dir" "${target_dir}/${skill_dir##*/}"
     done
   done
 }
@@ -48,7 +61,7 @@ link_agent_commands() {
   for server_dir in "${AGENTS_DIR}"/mcp/*; do
     name=${server_dir##*/}
     [[ -x "${server_dir}/${name}.sh" ]] || continue
-    link_managed "${server_dir}/${name}.sh" "${HOME}/.local/bin/${name}" || return 1
+    link_or_report "${server_dir}/${name}.sh" "${HOME}/.local/bin/${name}"
   done
 }
 
@@ -56,24 +69,38 @@ install_yazi_plugins() {
   (cd "${HOME}/.config/yazi" && ya pkg install)
 }
 
+# Every link is tried; those that fail are in the summary at the end, which is what makes
+# bootstrap return non-zero.
 link_dotfiles() {
-  mkdir -p "${HOME}/.config/zsh/local"
-  ensure_codex_xauthority_bridge
-  link_managed "${DOTFILES_DIR}/zsh/.zshrc" "${HOME}/.zshrc"
-  link_managed "${DOTFILES_DIR}/zsh/.zprofile" "${HOME}/.zprofile"
-  link_managed "${DOTFILES_DIR}/zsh/.p10k.zsh" "${HOME}/.p10k.zsh"
-  link_managed "${DOTFILES_DIR}/config/wezterm/wezterm.lua" "${HOME}/.wezterm.lua"
-  link_managed "${DOTFILES_DIR}/config/zsh/path.zsh" "${HOME}/.config/zsh/path.zsh"
-  link_managed "${DOTFILES_DIR}/bin/clipimg" "${HOME}/bin/clipimg"
-  link_managed "${DOTFILES_DIR}/tmux/.tmux.conf" "${HOME}/.tmux.conf"
-  link_managed "${DOTFILES_DIR}/tmux" "${HOME}/.config/tmux"
-  link_managed "${DOTFILES_DIR}/config/git" "${HOME}/.config/git"
-  link_managed "${DOTFILES_DIR}/config/nvim" "${HOME}/.config/nvim"
-  link_managed "${DOTFILES_DIR}/config/yazi" "${HOME}/.config/yazi"
+  local pair
+  if ! mkdir -p "${HOME}/.config/zsh/local"; then
+    record_install_failure "Directory ${HOME}/.config/zsh/local" "could not create it"
+    print_warning "Directory not created: ${HOME}/.config/zsh/local" "Check that ${HOME}/.config is yours and writable (ls -ld ${HOME}/.config)."
+  fi
+  if ! ensure_codex_xauthority_bridge; then
+    record_install_failure "Link ${HOME}/.codex-home/.Xauthority" "could not link it"
+    print_warning "Link failed: ${HOME}/.codex-home/.Xauthority" "Check that ${HOME}/.codex-home is yours and writable (ls -ld ${HOME}/.codex-home)."
+  fi
+  for pair in \
+    "zsh/.zshrc|.zshrc" \
+    "zsh/.zprofile|.zprofile" \
+    "zsh/.p10k.zsh|.p10k.zsh" \
+    "config/wezterm/wezterm.lua|.wezterm.lua" \
+    "config/zsh/path.zsh|.config/zsh/path.zsh" \
+    "bin/clipimg|bin/clipimg" \
+    "tmux/.tmux.conf|.tmux.conf" \
+    "tmux|.config/tmux" \
+    "config/git|.config/git" \
+    "config/nvim|.config/nvim" \
+    "config/yazi|.config/yazi"; do
+    link_or_report "${DOTFILES_DIR}/${pair%%|*}" "${HOME}/${pair#*|}"
+  done
   link_agent_commands
   link_agent_skills
   if need_cmd ya; then
     run_optional_step "Yazi plugins" install_yazi_plugins
+  elif tool_selected yazi; then
+    print_warning "Yazi plugins not installed" "The ya command is missing. Once Yazi is installed, run ./bootstrap.sh --link again."
   fi
   printf 'Linked dotfiles from %s\n' "$DOTFILES_DIR"
 }

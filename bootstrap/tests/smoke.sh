@@ -18,12 +18,12 @@ fail() {
 
 assert_contains() {
   local file=$1 pattern=$2
-  grep -Eq "$pattern" "$file" || fail "${file} does not contain ${pattern}"
+  grep -Eq -e "$pattern" "$file" || fail "${file} does not contain ${pattern}"
 }
 
 assert_not_contains() {
   local file=$1 pattern=$2
-  if grep -Eq "$pattern" "$file"; then
+  if grep -Eq -e "$pattern" "$file"; then
     fail "${file} unexpectedly contains ${pattern}"
   fi
 }
@@ -50,6 +50,43 @@ assert_contains "${TEST_TMP_DIR}/macos-sshfs.txt" 'sshfs[[:space:]]+custom[[:spa
 
 BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only codex --skip node > "${TEST_TMP_DIR}/skip-node.txt"
 assert_not_contains "${TEST_TMP_DIR}/skip-node.txt" 'node[[:space:]]+(brew|custom)'
+
+# Optional tools, such as Tailscale, are only installed when asked for, with --only or --with.
+for platform in macos ubuntu; do
+  plan="${TEST_TMP_DIR}/${platform}-default.txt"
+  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run > "$plan"
+  assert_not_contains "$plan" '^[[:space:]]+tailscale[[:space:]]'
+  assert_contains "$plan" 'Not installed by default: .*tailscale.*\(add with --with tailscale\)'
+  for selection in "--only tailscale" "--with tailscale"; do
+    plan="${TEST_TMP_DIR}/${platform}-${selection#--}.txt"
+    plan="${plan// /-}"
+    # shellcheck disable=SC2086 # the selection is two words
+    BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run $selection > "$plan"
+    assert_contains "$plan" '^[[:space:]]+tailscale[[:space:]]+custom'
+    assert_contains "$plan" '^[[:space:]]+curl[[:space:]]+(brew|apt)'
+    assert_not_contains "$plan" 'Not installed by default'
+  done
+  # --with adds to the default tools; --only installs nothing else.
+  assert_contains "${TEST_TMP_DIR}/${platform}-with-tailscale.txt" '^[[:space:]]+git[[:space:]]+(brew|apt)'
+  assert_contains "${TEST_TMP_DIR}/${platform}-with-tailscale.txt" '^[[:space:]]+tmux[[:space:]]'
+  assert_not_contains "${TEST_TMP_DIR}/${platform}-only-tailscale.txt" '^[[:space:]]+(git|tmux)[[:space:]]'
+  plan="${TEST_TMP_DIR}/${platform}-skip-tailscale.txt"
+  BOOTSTRAP_OS_OVERRIDE="$platform" "$BOOTSTRAP_ENTRY" --dry-run --skip tailscale > "$plan" || fail "--skip tailscale failed on ${platform}"
+  assert_not_contains "$plan" '^[[:space:]]+tailscale[[:space:]]'
+done
+if "$BOOTSTRAP_ENTRY" --dry-run --with nosuch > "${TEST_TMP_DIR}/with-unknown.txt" 2>&1; then
+  fail "--with accepted an unknown tool"
+fi
+assert_contains "${TEST_TMP_DIR}/with-unknown.txt" 'Unknown tool name.*nosuch'
+if "$BOOTSTRAP_ENTRY" --link --with tailscale > "${TEST_TMP_DIR}/link-with.txt" 2>&1; then
+  fail "--link was combined with --with"
+fi
+assert_contains "${TEST_TMP_DIR}/link-with.txt" '--link cannot be combined with.*--with'
+"$BOOTSTRAP_ENTRY" --list > "${TEST_TMP_DIR}/list-default.txt"
+assert_contains "${TEST_TMP_DIR}/list-default.txt" '^NAME[[:space:]]+KIND[[:space:]]+PLATFORM[[:space:]]+DEFAULT[[:space:]]'
+assert_contains "${TEST_TMP_DIR}/list-default.txt" '^tailscale[[:space:]]+custom[[:space:]]+all[[:space:]]+no[[:space:]]'
+assert_contains "${TEST_TMP_DIR}/list-default.txt" '^git[[:space:]]+(brew|apt)[[:space:]]+(macos|ubuntu)[[:space:]]+yes[[:space:]]'
+assert_not_contains "${TEST_TMP_DIR}/list-default.txt" '^git[[:space:]]+(brew|apt)[[:space:]]+(macos|ubuntu)[[:space:]]+no[[:space:]]'
 
 # Every tool must be managed on both platforms, except helpers only one of them needs:
 # SSHFS build tools and the input-method switcher on macOS, system packages on Ubuntu.
@@ -481,5 +518,133 @@ if validate_manifests > /dev/null 2>&1; then
   fail "invalid manifest field count was accepted"
 fi
 TOOLS_MANIFEST=$original_tools_manifest
+
+# Steps after the installation do not end bootstrap: without git, the identity the user gave is
+# reported as a failure and shown as commands to run later.
+(
+  HOME="${TEST_TMP_DIR}/home-git"
+  mkdir -p "$HOME"
+  git() { return 127; }
+  INSTALL_FAILURE_COUNT=0
+  INSTALL_FAILURE_MESSAGES=()
+  GIT_NAME_ANSWER="Test User"
+  GIT_EMAIL_ANSWER=""
+  configure_git_identity > "${TEST_TMP_DIR}/git-identity.txt" 2>&1 || fail "configure_git_identity failed without git"
+  [[ $INSTALL_FAILURE_COUNT -eq 1 ]] || fail "a missing git was not recorded as a failure: ${INSTALL_FAILURE_COUNT}"
+  assert_contains "${TEST_TMP_DIR}/git-identity.txt" 'git config --global user.name "?Test User"?'
+  assert_not_contains "${TEST_TMP_DIR}/git-identity.txt" 'user.email'
+  [[ ! -e "${HOME}/.gitconfig" ]] || fail "the identity was written without git"
+)
+
+# Without zsh, the default shell stays and the user is told how to install it. Nothing may change
+# the shell here, so chsh and sudo fail the test.
+mkdir -p "${TEST_TMP_DIR}/no-zsh"
+for platform in macos ubuntu; do
+  for interactive in 0 1; do
+    (
+      PATH="${TEST_TMP_DIR}/no-zsh"
+      SHELL=/bin/bash
+      CURRENT_OS=$platform
+      INTERACTIVE=$interactive
+      run_sudo() { fail "the default shell was changed: $*"; }
+      sudo() { fail "the default shell was changed: $*"; }
+      chsh() { fail "the default shell was changed: $*"; }
+      ! need_cmd zsh || fail "zsh is still found"
+      set_default_shell_to_zsh > "${TEST_TMP_DIR}/no-zsh-${platform}-${interactive}.txt" 2>&1 || fail "set_default_shell_to_zsh failed without zsh"
+    ) || exit 1
+    output="${TEST_TMP_DIR}/no-zsh-${platform}-${interactive}.txt"
+    sed $'s/\x1b\\[[0-9;]*m//g' "$output" > "${output}.plain"
+    assert_contains "${output}.plain" 'WARN.*Default shell unchanged'
+    assert_contains "${output}.plain" 'zsh is not installed'
+    assert_contains "${output}.plain" './bootstrap.sh --only zsh'
+    if [[ $platform == macos ]]; then
+      assert_contains "${output}.plain" 'brew install zsh'
+    else
+      assert_contains "${output}.plain" 'apt-get install( -y)? zsh'
+    fi
+  done
+done
+
+# Tailscale is optional, so its absence is a note and not a warning.
+if [[ ! -d /Applications/Tailscale.app ]]; then
+  (
+    PATH="${TEST_TMP_DIR}/no-zsh"
+    print_post_install_notes > "${TEST_TMP_DIR}/notes.txt" 2>&1 || fail "print_post_install_notes failed"
+  ) || exit 1
+  sed $'s/\x1b\\[[0-9;]*m//g' "${TEST_TMP_DIR}/notes.txt" > "${TEST_TMP_DIR}/notes.plain"
+  assert_contains "${TEST_TMP_DIR}/notes.plain" 'INFO.*Tailscale is optional'
+  assert_contains "${TEST_TMP_DIR}/notes.plain" './bootstrap.sh --only tailscale'
+  assert_not_contains "${TEST_TMP_DIR}/notes.plain" 'WARN.*Tailscale'
+fi
+
+# A link that fails is reported, and the others are still made. Everything happens in a temporary
+# HOME; ya is left out of PATH, so a selected Yazi without it is warned about and nothing installs
+# plugins.
+mkdir -p "${TEST_TMP_DIR}/no-ya"
+for dir in /usr/bin /bin; do
+  for command_path in "$dir"/*; do
+    name=${command_path##*/}
+    [[ -f "$command_path" && -x "$command_path" && $name != ya && $name != yazi ]] || continue
+    ln -sfn "$command_path" "${TEST_TMP_DIR}/no-ya/${name}"
+  done
+done
+eval "original_link_managed() $(declare -f link_managed | tail -n +2)"
+for yazi in selected skipped; do
+  (
+    HOME="${TEST_TMP_DIR}/home-links-${yazi}"
+    PATH="${TEST_TMP_DIR}/no-ya"
+    LINK_BACKUP_DIR="${HOME}/backup"
+    mkdir -p "$HOME"
+    link_managed() {
+      [[ "$2" != "${HOME}/.tmux.conf" ]] || { echo "Permission denied" >&2; return 1; }
+      original_link_managed "$@"
+    }
+    ONLY_TOOLS="" WITH_TOOLS="" SKIP_TOOLS=""
+    [[ $yazi == selected ]] || SKIP_TOOLS=yazi
+    INSTALL_FAILURE_COUNT=0
+    INSTALL_FAILURE_MESSAGES=()
+    link_dotfiles > "${TEST_TMP_DIR}/links-${yazi}.txt" 2>&1 || fail "link_dotfiles failed when one link failed"
+    [[ $INSTALL_FAILURE_COUNT -eq 1 ]] || fail "the failed link was not recorded: ${INSTALL_FAILURE_COUNT}"
+    for link in .zshrc .zprofile .config/nvim .config/yazi .config/tmux; do
+      [[ -L "${HOME}/${link}" ]] || fail "${link} was not linked after another link failed"
+    done
+    [[ ! -e "${HOME}/.tmux.conf" ]] || fail "the failing link was made"
+  ) || exit 1
+  sed $'s/\x1b\\[[0-9;]*m//g' "${TEST_TMP_DIR}/links-${yazi}.txt" > "${TEST_TMP_DIR}/links-${yazi}.plain"
+  assert_contains "${TEST_TMP_DIR}/links-${yazi}.plain" 'WARN.*\.tmux\.conf|\.tmux\.conf.*WARN'
+  if [[ $yazi == selected ]]; then
+    assert_contains "${TEST_TMP_DIR}/links-${yazi}.plain" 'WARN.*([Yy]azi|ya)'
+    assert_contains "${TEST_TMP_DIR}/links-${yazi}.plain" './bootstrap.sh --link'
+  else
+    assert_not_contains "${TEST_TMP_DIR}/links-${yazi}.plain" 'WARN.*([Yy]azi|ya)'
+  fi
+done
+
+# A prefix folder that cannot be made is a failure, not the end of bootstrap.
+(
+  HOME="${TEST_TMP_DIR}/home-npm"
+  npm() { fail "npm ran without its prefix folder: $*"; }
+  mkdir() { return 1; }
+  INSTALL_FAILURE_COUNT=0
+  INSTALL_FAILURE_MESSAGES=()
+  ensure_npm_user_prefix > /dev/null 2>&1 || fail "ensure_npm_user_prefix failed when mkdir failed"
+  [[ $INSTALL_FAILURE_COUNT -eq 1 ]] || fail "the npm prefix failure was not recorded: ${INSTALL_FAILURE_COUNT}"
+)
+
+# Without git, nothing is asked: the input is left alone, and the user is told how to set it later.
+(
+  HOME="${TEST_TMP_DIR}/home-ask"
+  git() { return 127; }
+  GIT_NAME_ANSWER="" GIT_EMAIL_ANSWER=""
+  printf 'Typed Name\ntyped@example.invalid\n' > "${TEST_TMP_DIR}/ask-input.txt"
+  {
+    ask_git_identity > "${TEST_TMP_DIR}/ask-git.txt" 2>&1 || fail "ask_git_identity failed without git"
+    read -r left || true
+  } < "${TEST_TMP_DIR}/ask-input.txt"
+  [[ -z "$GIT_NAME_ANSWER$GIT_EMAIL_ANSWER" ]] || fail "the identity was asked without git: ${GIT_NAME_ANSWER} ${GIT_EMAIL_ANSWER}"
+  [[ "$left" == "Typed Name" ]] || fail "ask_git_identity read the input without git"
+  assert_contains "${TEST_TMP_DIR}/ask-git.txt" 'git config --global user\.name'
+  assert_not_contains "${TEST_TMP_DIR}/ask-git.txt" 'Git user\.name \(Enter to skip\)'
+)
 
 echo "bootstrap smoke tests passed"
