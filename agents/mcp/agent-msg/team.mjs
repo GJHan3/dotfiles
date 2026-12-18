@@ -3,16 +3,17 @@
 // gets the tasks of the leader, and members, who work for the team lead. The user changes and
 // approves the proposal in the sidebar, and then the team is opened here. Only agent-msg.sh starts this, after it
 // has checked who asks: "propose" is for agents, and everything else for the sidebar.
-import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
-import { file, request, requestOrStart } from "./common.mjs";
+import { file, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
+import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -53,19 +54,20 @@ const show = (pane, format) => tmux("display-message", "-p", "-t", pane, format)
 // other, and run tests on half-written code. So a team can get a work tree of its own, with a branch
 // of its own, which shares the repository but not the files. Each member keeps "@team_worktree":
 // "<repository>‖<work tree>‖<branch>", which is saved with the team. Not a tab, which separates the
-// fields when the panes are listed.
+// fields when the panes are listed. A repo workspace, see repo.mjs, has a fourth field: "repo".
 const TREE = "‖";
 const parseTree = (spec = "") => {
-  const [root, path, branch] = spec.split(TREE);
-  return { root, path, branch };
+  const [root, path, branch, kind] = spec.split(TREE);
+  return { root, path, branch, kind: kind === KIND ? KIND : undefined };
 };
 const git = (dir, ...args) => run("git", ["-C", dir, ...args]);
 const repoOf = (dir) => git(dir, "rev-parse", "--show-toplevel").then((root) => realpathSync(root), () => "");
+const isDirectory = (path) => Boolean(path && statSync(path, { throwIfNoEntry: false })?.isDirectory());
 const inside = (dir, root) => dir === root || dir.startsWith(`${root}/`);
 
 // A work tree at a new place, in the state directory, so that it does not dirty the project.
 async function createWorktree(root, team) {
-  const slug = team.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/\.{2,}/g, ".").replace(/^[-.]+|[-.]+$/g, "").replace(/\.lock$/, "") || "team";
+  const slug = teamSlug(team);
   const base = join(file("worktrees"), `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`);
   mkdirSync(base, { recursive: true, mode: 0o700 });
   for (let number = 1; number < 100; number++) {
@@ -80,19 +82,33 @@ async function createWorktree(root, team) {
 }
 
 // The work tree of a team that was saved is gone, such as after its folder was cleaned: make it again
-// from the branch, which a work tree leaves in the repository.
+// from the branch, which a work tree leaves in the repository. A repo workspace is not synced again:
+// that takes long, and the team would lose what it did not upload.
 async function ensureWorktree(spec) {
-  const { root, path, branch } = parseTree(spec);
-  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) return;
+  const { root, path, branch, kind } = parseTree(spec);
+  if (kind === KIND || statSync(path, { throwIfNoEntry: false })?.isDirectory()) return;
   await git(root, "worktree", "prune").catch(() => {});
   await git(root, "worktree", "add", path, branch).catch(() => {});
 }
 
+// A member works in the same subdirectory of the work tree as of the repository, or else at its top.
+function moveMember(member, root, tree, spec) {
+  const moved = join(tree.path, relative(root, realpathSync(member.dir)));
+  member.worktree = spec;
+  member.dir = statSync(moved, { throwIfNoEntry: false })?.isDirectory() ? moved : tree.path;
+}
+
 // Members whose directory is in a repository work in the work tree of the team instead; "create"
-// makes it when the team has none yet. Returns the work trees that were made.
+// makes it when the team has none yet. Returns the work trees that were made. A repo workspace of
+// the team, in trees, takes the members whose directory is in the leader's workspace.
 async function useWorktrees(members, trees, team, create) {
   const made = [];
   for (const member of members) {
+    const workspace = [...trees.values()].find(({ kind, root }) => kind === KIND && inside(realpathSync(member.dir), root));
+    if (workspace) {
+      moveMember(member, workspace.root, workspace, workspaceSpec(workspace.root, workspace.path, workspace.branch));
+      continue;
+    }
     const root = await repoOf(member.dir);
     if (!root) continue;
     let tree = trees.get(root);
@@ -102,9 +118,7 @@ async function useWorktrees(members, trees, team, create) {
       made.push({ root, ...tree });
     }
     if (!tree) continue;
-    const moved = join(tree.path, relative(root, realpathSync(member.dir)));
-    member.worktree = [root, tree.path, tree.branch].join(TREE);
-    member.dir = statSync(moved, { throwIfNoEntry: false })?.isDirectory() ? moved : tree.path;
+    moveMember(member, root, tree, [root, tree.path, tree.branch].join(TREE));
   }
   return made;
 }
@@ -192,13 +206,35 @@ async function propose(leader, from) {
   const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => member); // the user decides that
   const there = await checkTeam(leader, team, wanted);
   // In a git repository the user can give the team a work tree of its own. It is suggested when
-  // another team already works in the same repository. A team that has one, keeps it.
-  const repo = await repoOf(dir);
+  // another team already works in the same repository. A team that has one, keeps it. A repo
+  // workspace comes first: each of its projects is a git repository, but a team in one project
+  // would still share all the others.
+  const root = findWorkspace(dir);
+  const workspace = root ? await readWorkspace(root) : undefined;
+  const repo = root ? "" : await repoOf(dir);
   const dirty = repo ? Boolean(await git(repo, "status", "--porcelain").catch(() => "")) : false;
-  const shared = Boolean(repo) && (await panes()).some((other) => other.agent_lead && other.team_name && other.team_name !== team && other.dir && inside(other.dir, repo));
+  const top = root || repo;
+  const shared = Boolean(top) && (await panes()).some((other) => other.agent_lead && other.team_name && other.team_name !== team && other.dir && inside(other.dir, top));
   const worktree = there.length ? await show(there[0].pane, "#{@team_worktree}").catch(() => "") : "";
-  const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted, repo, dirty, shared, worktree });
+  const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted, repo, dirty, shared, worktree, workspace });
   console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.`);
+}
+
+// What a team in a repo workspace has to know: where it works, what it must not do, and how to
+// build with Buildroot without getting in the way of others.
+function repoBriefing({ root, path, branch }, lead) {
+  return [
+    `你们在独立的 repo 工作区 ${path} 里工作，它按领导工作区 ${root} 的 manifest 同步而来，每个项目都开了分支 ${branch}。只在这个工作区里改，只在 ${branch} 上提交；不要改领导的目录，不要切换分支、stash、reset --hard，也不要再 repo sync（它会动大家的分支，需要时先问组长）。`,
+    "不要 repo upload、git push，也不要改 Gerrit 上的任何东西；上传由用户做。",
+    "Buildroot：BR2_DL_DIR（共享下载目录）和 BR2_CCACHE_DIR（共享 ccache）已经在你的环境里设好，echo 一下就能看到，所有团队共用，不要改。" +
+      "要用 ccache，就在你们自己输出目录的 .config 里打开 BR2_CCACHE 和 BR2_CCACHE_USE_BASEDIR（make O=<输出目录> menuconfig 或 scripts/config），不要改 defconfig；BR2_CCACHE_USE_BASEDIR 让不同工作区也能命中同一份缓存。" +
+      `输出目录只用你们工作区里的：工程默认的输出目录如果在工作区外，就用 make O=${path}/output/<名字>，不要和领导或别的团队共用。` +
+      "改某个软件包的源码时，在输出目录里放 local.mk，写 <包名>_OVERRIDE_SRCDIR = <工作区里的源码路径>，再用 make O=<输出目录> <包名>-rebuild 只重编这个包。",
+    lead &&
+      `全部完成后向领导汇报：改了哪些项目（repo status、repo forall -p -c 'git log --oneline @{upstream}..HEAD'）、每个项目的分支和提交，以及建议的 Gerrit topic 名（只用 ASCII，例如 team-<英文短名>）。上传由用户做。`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // What a member reads first. The user has seen the goal and all the roles.
@@ -208,12 +244,15 @@ function briefing(member, { goal, dir: project, from }, team, all) {
   const head = others.find((other) => other.lead);
   const list = others.map((other) => `- ${other.name}${[other.lead && "组长", other.architect && "架构"].filter(Boolean).map((title) => `（${title}）`).join("")}${other.role ? `：${other.role}` : ""}`).join("\n");
   const designer = others.find((other) => other.architect);
-  const { root, branch } = parseTree(member.worktree);
+  const tree = parseTree(member.worktree);
+  const { root, branch } = tree;
   return [
     `${firstLine(team, lead, name)}，由用户在 AI中心里批准打开。`,
     `你的工作目录：${dir}`,
     dir !== project && `领导的目录：${project}`,
+    tree.kind === KIND && repoBriefing(tree, lead),
     branch &&
+      tree.kind !== KIND &&
       `你们在独立的 git 工作区里工作，分支是 ${branch}，和领导的 ${root} 互不影响：它从当时最新的提交开始，没提交的改动和 .env 这类没提交的文件都不在里面。整个团队共用这一个分支，所以只在这个分支上提交，不要切换分支、不要 stash、不要 reset --hard、不要强制推送，也不要改领导的目录。${lead ? "全部完成后，向领导汇报分支名和提交，怎么合并回去由领导和用户决定。" : ""}`,
     goal && `团队目标：${goal}`,
     `你的职责：${role}`,
@@ -243,7 +282,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free, expert: called, lead }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
@@ -255,6 +294,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
+  if (parseTree(worktree).kind === KIND) start = `${BUILDROOT_ENV} ${start}`;
   const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
   const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called }).filter(([, value]) => value);
@@ -305,6 +345,7 @@ async function open(id) {
   const taken = new Set((await everybody()).filter(({ leader }) => leader !== waiting.lead).map(({ team }) => team));
   const team = numbered(cleanName(input.team), taken);
   const there = await checkTeam(waiting.lead, team, members);
+  if (input.isolate && waiting.workspace && !there.length) return openWorkspace(id, input, waiting, team, members);
   // Before the proposal is settled, so that the user can try again when git refuses.
   const trees = new Map();
   const kept = there[0] ? await show(there[0].pane, "#{@team_worktree}") : "";
@@ -316,13 +357,19 @@ async function open(id) {
     throw new Error("this proposal is no longer open");
   }
   Object.assign(proposal, { team });
-  const { lead: leader, from } = proposal;
+  await launch(proposal, members, there, made);
+}
+
+// Open the members of a settled proposal, and tell the leader. made: the work trees that were
+// made for the team, or its repo workspace. id: of the team, when it has one already.
+async function launch(proposal, members, there, made, id) {
+  const { lead: leader, from, team } = proposal;
   const opened = [];
   try {
     const used = new Set(there.map(({ name }) => name));
     for (const member of members) used.add((member.name = numbered(member.name, used)));
     const beside = there[0]?.pane;
-    const teamId = (beside && (await show(beside, "#{@team_id}"))) || randomUUID();
+    const teamId = id || (beside && (await show(beside, "#{@team_id}"))) || randomUUID();
     const text = (member) => briefing(member, proposal, team, [...there, ...members]);
     await openMembers({ id: teamId, team, leader, beside }, members, text, (member, pane) => opened.push({ ...member, pane }));
   } catch (error) {
@@ -330,8 +377,11 @@ async function open(id) {
     throw error;
   }
   await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
+  const workspace = made.find(({ kind }) => kind === KIND);
   const list = opened.map(({ name, pane, type, role, dir, lead, architect }) => `- ${name}${architect ? "（架构）" : ""}${lead ? "（组长）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n") +
-    (made.length ? `\n团队在独立的 git 工作区里，不会动你的目录：${made.map(({ path, branch }) => `${path}（分支 ${branch}）`).join("、")}。${proposal.dirty ? "你的目录有没提交的改动，它们不在团队的工作区里。" : ""}完成后组长会汇报分支，由你和用户决定怎么合并。` : "");
+    (workspace
+      ? `\n团队在独立的 repo 工作区 ${workspace.path}，每个项目都开了分支 ${workspace.branch}，不会动你的工作区。完成后组长会汇报改了哪些项目和提交，上传由用户做。`
+      : made.length ? `\n团队在独立的 git 工作区里，不会动你的目录：${made.map(({ path, branch }) => `${path}（分支 ${branch}）`).join("、")}。${proposal.dirty ? "你的目录有没提交的改动，它们不在团队的工作区里。" : ""}完成后组长会汇报分支，由你和用户决定怎么合并。` : "");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
   await tell(
@@ -341,6 +391,100 @@ async function open(id) {
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
       "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。",
   );
+}
+
+// --- a repo workspace for a new team, see repo.mjs ---
+// It can take many minutes, so "build" makes it in a process of its own, and opens the members
+// when it is done. The sidebar shows the job meanwhile, and "cancel" stops it.
+
+async function openWorkspace(id, input, waiting, team, members) {
+  const { workspace } = waiting;
+  if (workspace.problem) throw new Error(`读不出 repo 工作区：${workspace.problem}`);
+  const mirror = String(input.mirror ?? "");
+  if (mirror) {
+    const { ok, note } = checkMirror(mirror, workspace.url);
+    if (!ok) throw new Error(`镜像 ${mirror} 不能用：${note}`);
+  }
+  const { path, branch } = workspacePath(workspace.root, team); // makes the empty directory
+  let job;
+  try {
+    const { proposal } = await request({ action: "settle", id: Number(id), tmux: server });
+    if (!proposal) throw new Error("this proposal is no longer open");
+    Object.assign(proposal, { team });
+    // pid 0 until the worker runs: a cancel must never stop another process.
+    job = { id: randomUUID(), tmux: server, team, branch, root: workspace.root, path, mirror, log: `${path}.sync.log`, status: "syncing", step: "init", progress: "", error: "", pid: 0, started: Date.now(), open: { proposal, members, there: [] } };
+    writeJob(job);
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
+    child.unref();
+    if (!child.pid) throw new Error("the process that syncs could not start");
+    writeJob({ ...(loadJob(job.id) ?? job), pid: child.pid }); // it leads its process group
+  } catch (error) {
+    if (job) removeJob(job.id);
+    try {
+      rmdirSync(path); // only the empty directory made above
+    } catch {}
+    throw error;
+  }
+  const { proposal } = job.open;
+  await tell(
+    proposal.lead,
+    proposal.from,
+    `用户批准了「${team}」团队。正在后台给它同步独立的 repo 工作区 ${path}（${mirror ? `从镜像 ${mirror} 借用对象` : "没选镜像，从服务器完整下载，会更慢"}），同步完会自动打开成员，到时你会收到名单。用户可以在 AI中心的侧边栏里看进度或取消。在那之前不要给这个团队派活。`,
+  );
+}
+
+async function build(id) {
+  const job = loadJob(id);
+  if (!job || job.status !== "syncing") throw new Error("there is no such job");
+  job.pid = process.pid; // the same as open wrote; this process writes the job from now on
+  let stopping = false;
+  process.on("SIGTERM", () => {
+    if (stopping) return;
+    stopping = true;
+    // repo and the git commands it started are in the group of this process.
+    try {
+      process.kill(-process.pid, "SIGTERM");
+    } catch {}
+    process.exit(143);
+  });
+  const { proposal, members, there } = job.open;
+  const workspace = proposal.workspace;
+  try {
+    await syncWorkspace({ workspace, path: job.path, branch: job.branch, mirror: job.mirror, log: job.log }, ({ step, progress }) => writeJob(Object.assign(job, { step, progress })));
+  } catch (error) {
+    await sleep(300); // a cancel kills the commands first, and this process right after
+    if (stopping) return;
+    writeJob(Object.assign(job, { status: "failed", error: oneLine(error.message, 300) }));
+    await tell(proposal.lead, proposal.from, `「${job.team}」的 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    return;
+  }
+  writeJob(Object.assign(job, { status: "opening", step: "open", progress: "" }));
+  const tree = { root: workspace.root, path: realpathSync(job.path), branch: job.branch, kind: KIND };
+  for (const member of members) if (existsSync(member.dir) && inside(realpathSync(member.dir), tree.root)) moveMember(member, tree.root, tree, workspaceSpec(tree.root, tree.path, tree.branch));
+  try {
+    await launch(proposal, members, there, [tree], job.id);
+  } catch (error) {
+    writeJob(Object.assign(job, { status: "failed", error: `打开成员失败：${oneLine(error.message, 280)}` }));
+    return;
+  }
+  removeJob(job.id);
+}
+
+// From the sidebar: stop a job that syncs, or remove one that failed or was canceled.
+async function cancel(id) {
+  const job = loadJob(id);
+  if (!job) throw new Error("没有这个同步任务");
+  if (job.status === "opening" && alive(job.pid)) throw new Error("正在打开成员，不能取消");
+  if (job.status === "syncing" && !job.pid && Date.now() - job.started <= 5000) throw new Error("同步正在启动，请稍后再取消");
+  if (job.status !== "syncing" || !alive(job.pid)) return removeJob(id);
+  try {
+    process.kill(-job.pid, "SIGTERM");
+  } catch {}
+  for (let waited = 0; waited < 3000 && alive(job.pid); waited += 100) await sleep(100);
+  if (alive(job.pid)) process.kill(-job.pid, "SIGKILL");
+  writeJob({ ...loadJob(id), status: "canceled", error: "" });
+  const { lead, from } = job.open.proposal;
+  await tell(lead, from, `用户取消了「${job.team}」的 repo 工作区同步，没有打开任何成员。工作区留在 ${job.path}，不需要可以手动删除。`);
 }
 
 // Open a team from the archive again, with the conversations that still exist.
@@ -355,9 +499,13 @@ async function restore(id, width, height) {
   await Promise.all(saved.members.filter(({ worktree }) => worktree).map(({ worktree }) => ensureWorktree(worktree)));
   const again = (agent) => ({ ...agent, dir: statSync(agent.dir, { throwIfNoEntry: false })?.isDirectory() ? agent.dir : (parseTree(agent.worktree).root ?? homedir()), conversation: conversationExists(agent.type, agent.conversation) ? agent.conversation : undefined });
   const members = saved.members.map(again);
+  // A repo workspace that is gone is not made again: the members work in the leader's directory.
+  const gone = [...new Set(saved.members.map(({ worktree }) => parseTree(worktree)).filter(({ kind, path }) => kind === KIND && !isDirectory(path)).map(({ path }) => path))];
   const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
   const reason = saved.paused ? "团队之前被用户暂停了，现在" : saved.leader.server === server ? "团队之前关闭了，现在" : "电脑或 tmux 重启过，";
-  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
+  const missing = gone.length ? `团队的 repo 工作区 ${gone.join("、")} 不在了，成员暂时回到你的目录；需要隔离就重新组队。\n` : "";
+  const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。`;
+  const lost = gone.length ? "团队的 repo 工作区不在了，你暂时在领导的目录里：先不要改文件，等组长安排。" : "";
 
   // Several teams can have the same leader, who is there already after the first one.
   let leader = live.find(({ leader_id }) => leader_id === saved.leader.id)?.pane;
@@ -373,13 +521,20 @@ async function restore(id, width, height) {
     await fitTeamWindow(tmux, leader, 1);
   }
   const text = (member) => {
-    if (!member.conversation) return briefing(member, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members);
+    if (!member.conversation) {
+      // Not about a workspace that is gone; the pane keeps its spec all the same.
+      const told = gone.includes(parseTree(member.worktree).path) ? { ...member, worktree: undefined } : member;
+      return [briefing(told, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members.map((other) => (other === member ? told : other))), lost].filter(Boolean).join("\n");
+    }
     const head = members.find(({ lead }) => lead);
     return [
       `${reason}用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,
       member.lead ? "之前领导给你的任务和你派出去的活都已作废，等领导重新安排。" : `组长：${head?.name ?? "还没有"}。之前没做完的任务已经作废，等组长重新安排。`,
+      lost,
       "现在不要继续之前的任务，也不要修改文件，只回复“已恢复”。",
-    ].join("\n");
+    ]
+      .filter(Boolean)
+      .join("\n");
   };
   await openMembers({ id, team, leader }, members, text, () => {});
   await saveTeams(server);
@@ -465,7 +620,7 @@ async function listExperts() {
   for (const { name, type, description, access, role } of experts()) console.log(`${name}\t${type}\t${description}\t${access}\t${role}`);
 }
 
-const actions = { experts: listExperts, propose, open, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);

@@ -15,8 +15,8 @@ session=$(tmux display-message -p -t "$id" '#{session_id}') || exit 0
 ends_session() {
   [[ $kind == session ]] && return 0
   [[ $(tmux display-message -p -t "$id" '#{session_windows}') == 1 ]] || return 1
-  # The agent-msg sidebar closes itself when it is the only pane left.
-  [[ $kind == window || $(tmux list-panes -t "$id" -F '#{@agent_msg_sidebar}' | grep -cv 1) == 1 ]]
+  # The agent-msg sidebar counts as a pane: it stays when it is the only one left.
+  [[ $kind == window || $(tmux display-message -p -t "$id" '#{window_panes}') == 1 ]]
 }
 
 if ends_session; then
