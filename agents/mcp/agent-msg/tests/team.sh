@@ -62,29 +62,35 @@ wait_for() {
   done
   fail "'$1' did not appear: $(view)"
 }
-# Click on a text in the sidebar of the window on the screen, after it has appeared. The panes
-# beside it can show the same text, so only the sidebar is searched.
-click() {
-  local place sidebar
-  wait_for "$1"
-  sidebar="$(t list-panes -s -t work -F '#{window_active}#{@agent_msg_sidebar} #{pane_id} #{pane_left} #{pane_top}' | awk '$1 == "11" { print $2, $3, $4; exit }')"
-  [[ -n "$sidebar" ]] || fail "no sidebar on the screen"
-  for _ in $(seq 100); do # it may still be drawn
-    ! place="$(t capture-pane -p -t "${sidebar%% *}" | TEXT="$1" AT="${sidebar#* }" node -e '
-    const lines = require("fs").readFileSync(0, "utf8").split("\n");
-    const [left, top] = process.env.AT.split(" ").map(Number);
-    const y = lines.findIndex((line) => line.includes(process.env.TEXT));
-    if (y < 0) process.exit(1);
-    const before = lines[y].slice(0, lines[y].indexOf(process.env.TEXT));
-    const width = [...before].reduce((sum, char) => sum + (/[\u2e80-\uffef]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1), 0);
-    console.log(`${left + width + 1};${top + y + 1}`);')" || break
-    sleep 0.1
+# What the sidebar shows once two captures in a row are the same. A click on a screen that is
+# still being drawn can land on another row: after a pause, the rows of the team leave the tree a
+# moment after the list says so, and everything below moves up.
+steady() { # <pane>
+  local before now i
+  now="$(t capture-pane -p -t "$1")"
+  for ((i = 0; i < 50; i++)); do
+    before="$now"
+    sleep 0.3
+    now="$(t capture-pane -p -t "$1")"
+    [[ "$now" != "$before" ]] || break
   done
-  [[ -n "$place" ]] || fail "'$1' is not in the sidebar: $(t capture-pane -p -t "${sidebar%% *}")"
-  screen send-keys -t screen -l $'\e[<0;'"${place}M"
-  screen send-keys -t screen -l $'\e[<0;'"${place}m"
-  sleep 0.5
+  printf '%s\n' "$now"
 }
+# Where a text is, on the screen, in the first row of the sidebar that has another text, too.
+locate() { # <text of the row> <text> <pane>, with the screen of the sidebar as the input
+  MODULE="${PROGRAM_DIR}/markdown.mjs" ROW="$1" TEXT="$2" AT="$(t display-message -p -t "$3" '#{pane_left} #{pane_top}')" node --input-type=module -e '
+    const { readFileSync } = await import("node:fs");
+    const { widthOf } = await import(process.env.MODULE);
+    const { ROW, TEXT, AT } = process.env;
+    const [left, top] = AT.split(" ").map(Number);
+    const lines = readFileSync(0, "utf8").split("\n");
+    const y = lines.findIndex((line) => line.includes(ROW) && line.includes(TEXT));
+    if (y < 0) process.exit(1);
+    console.log(`${left + widthOf([["text", lines[y].slice(0, lines[y].indexOf(TEXT))]]) + 1};${top + y + 1}`);'
+}
+# Click on a text in the sidebar of the window on the screen, once it is there and the screen
+# stays the same. The panes beside it can show the same text, so only the sidebar is searched.
+click() { click_in_row "$1" "$1"; }
 # Click on a text in the first line with it after a line with another text.
 choose_after() {
   local place
@@ -125,18 +131,11 @@ aligned() { # aligned <what> [edges]: with "edges", what is at the right side of
 }
 # Click on a text in the first row of the sidebar that has another one, too.
 click_in_row() { # <text of the row> <text to click>
-  local pane="" place=""
-  for _ in $(seq 50); do # it may still be drawn
+  local pane="" place="" i
+  wait_for "$2"
+  for ((i = 0; i < 50; i++)); do
     pane="$(sidebar_pane)"
-    [[ -z "$pane" ]] || ! place="$(t capture-pane -p -t "$pane" | MODULE="${PROGRAM_DIR}/markdown.mjs" ROW="$1" TEXT="$2" AT="$(t display-message -p -t "$pane" '#{pane_left} #{pane_top}')" node --input-type=module -e '
-    const { readFileSync } = await import("node:fs");
-    const { widthOf } = await import(process.env.MODULE);
-    const { ROW, TEXT, AT } = process.env;
-    const [left, top] = AT.split(" ").map(Number);
-    const lines = readFileSync(0, "utf8").split("\n");
-    const y = lines.findIndex((line) => line.includes(ROW) && line.includes(TEXT));
-    if (y < 0) process.exit(1);
-    console.log(`${left + widthOf([["text", lines[y].slice(0, lines[y].indexOf(TEXT))]]) + 1};${top + y + 1}`);')" || break
+    [[ -z "$pane" ]] || ! place="$(steady "$pane" | locate "$1" "$2" "$pane")" || break
     sleep 0.2
   done
   [[ -n "$place" ]] || fail "no row with '$1' and '$2': $(view)"
@@ -499,21 +498,24 @@ sleep 2 # opening a team switches to its leader
 t select-window -t work:0
 msg sidebar work:0 >/dev/null # with colors again
 # A team is paused after a confirmation, resumed, and deleted with a second click.
+paused_to_resume() { # 资料 is closed, and only among the teams to resume
+  for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
+  [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || fail "the team was not paused"
+  wait_for '可恢复的团队'
+  for _ in $(seq 75); do [[ "$(shown)" == *':资料'* ]] || break; sleep 0.2; done
+  [[ "$(shown)" != *':资料'* ]] || fail "a paused team stays in the tree: $(shown)"
+}
 wait_for ':资料'
 click_in_row '资料' 'Pause'
 wait_for '! Pause'
 aligned "the confirmation to pause"
 click 'Cancel'
-sleep 0.5
+for _ in $(seq 50); do [[ "$(shown)" == *'! Pause'* ]] || break; sleep 0.2; done
 [[ "$(shown)" != *'! Pause'* ]] || fail "the confirmation stays after Cancel"
 expect "not paused by Cancel" "$(msg list --all)" 'team: 资料 (lead)'
 click_in_row '资料' 'Pause'
 click '! Pause'
-for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
-[[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || fail "the team was not paused"
-wait_for '可恢复的团队'
-for _ in $(seq 50); do [[ "$(shown)" == *':资料'* ]] || break; sleep 0.2; done
-[[ "$(shown)" != *':资料'* ]] || fail "a paused team stays in the tree: $(shown)"
+paused_to_resume
 [[ "$(shown | grep -F '👥 资料')" == *'👑 + 2 人'*Resume* ]] || fail "the paused team: $(shown)"
 aligned "a team to resume"
 # Resume on the folded row unfolds it; the one in the card opens the team.
@@ -527,9 +529,9 @@ expect "resumed by a click" "$(msg list --all)" 'team: 资料 (lead)'
 sleep 1
 click_in_row '资料' 'Pause'
 click '! Pause'
-for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
-wait_for '👑 + '
-click_in_row '👑 + ' '资料'
+paused_to_resume
+# Its card may be open still: a click on the row would close it.
+[[ "$(steady "$(sidebar_pane)")" == *'! Delete'* ]] || click_in_row '👑 + ' '资料'
 wait_for '! Delete'
 click '! Delete'
 wait_for '! Delete?'
