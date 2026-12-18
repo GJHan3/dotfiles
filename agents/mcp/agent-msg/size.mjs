@@ -133,15 +133,32 @@ export async function arrangeTeam(tmux, window, { force = false } = {}) {
   if (panes.some(({ team, sidebar }) => !team && !sidebar)) return byUser === "1" ? undefined : markUser();
   const members = panes.filter(({ team }) => team).map(({ pane }) => pane);
   if (!members.length) return;
+  // @agent_msg_arranged: "<situation> sidebar=<width of the AI中心 pane, or -> <layout>". The width
+  // of the sidebar is kept apart because it changes without the user touching the members: the
+  // sidebar sets it back to its width after a narrow window, and the members beside it change too.
+  // So a new width of the sidebar arranges the members again, and only another layout with the
+  // same width counts as the user's. A value without "sidebar=" is from an older version.
   const situation = `${size} ${panes.map(({ pane }) => pane).join(",")}`;
+  const [width, height] = size.split("x").map(Number);
+  let sidebar = panes.find((pane) => pane.sidebar);
+  // When the window was resized, tmux took or gave the sidebar part of the difference: it gets
+  // its width from before again, where the members still have room beside it.
+  const before = Number(/ sidebar=(\d+) /.exec(arranged)?.[1]);
+  const cols = columns(members.length);
+  if (sidebar && before && before !== sidebar.width && !arranged.startsWith(`${size} `) && width - before - 1 >= cols * 3)
+    sidebar = { ...sidebar, width: before };
+  const sidebarWidth = sidebar ? String(sidebar.width) : "-";
   if (!force) {
     if (byUser === "1") return;
-    if (arranged.startsWith(`${situation} `)) return arranged === `${situation} ${await layout()}` ? undefined : markUser();
+    if (arranged.startsWith(`${situation} `)) {
+      const now = await layout();
+      const [, recorded, last] = /^sidebar=(\S+) (.*)$/.exec(arranged.slice(situation.length + 1)) ?? [null, sidebarWidth, arranged.slice(situation.length + 1)];
+      if (last === now) return;
+      if (recorded === sidebarWidth) return markUser();
+    }
   }
-  const [width, height] = size.split("x").map(Number);
-  const sidebar = panes.find((pane) => pane.sidebar);
   await tmux("select-layout", "-t", window, teamLayout(width, height, members, sidebar));
-  await setOption("@agent_msg_arranged", `${situation} ${await layout()}`);
+  await setOption("@agent_msg_arranged", `${situation} sidebar=${sidebarWidth} ${await layout()}`);
   await tmux("set-option", "-wu", "-t", window, "@agent_msg_user_layout");
 }
 
