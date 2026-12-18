@@ -212,11 +212,27 @@ export function expertOptions(name, type, chosen, supports = { model: true, effo
     return { home, args: ["--profile", profile] };
   }
   const plugin = file(`experts/${id}`);
-  rmSync(plugin, { recursive: true, force: true });
-  mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
-  writeFileSync(join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: `expert-${id}`, version: "1.0.0", description: found.description || found.name }));
-  if (isDirectory(join(found.dir, "skills"))) cpSync(join(found.dir, "skills"), join(plugin, "skills"), { recursive: true, dereference: true });
-  if (existsSync(join(found.dir, "mcp.json"))) cpSync(join(found.dir, "mcp.json"), join(plugin, ".mcp.json"));
+  // Two teams may open the same expert at once: build aside, then rename into place, so that no two
+  // processes ever delete and write the same folder (see §18 of docs/repo-isolation-design.md).
+  const building = `${plugin}.${process.pid}.tmp`;
+  const old = `${plugin}.${process.pid}.old`;
+  rmSync(building, { recursive: true, force: true });
+  mkdirSync(join(building, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(building, ".claude-plugin/plugin.json"), JSON.stringify({ name: `expert-${id}`, version: "1.0.0", description: found.description || found.name }));
+  if (isDirectory(join(found.dir, "skills"))) cpSync(join(found.dir, "skills"), join(building, "skills"), { recursive: true, dereference: true });
+  if (existsSync(join(found.dir, "mcp.json"))) cpSync(join(found.dir, "mcp.json"), join(building, ".mcp.json"));
+  try {
+    renameSync(plugin, old);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  try {
+    renameSync(building, plugin);
+  } catch (error) {
+    if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+    rmSync(building, { recursive: true, force: true }); // another process just put the same in place
+  }
+  rmSync(old, { recursive: true, force: true });
   const instructions = join(found.dir, "instructions.md");
   return {
     args: [

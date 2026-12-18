@@ -954,3 +954,18 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 验证：新增测试 tests/box-speed.sh：私有 tmux 里一个 300×120 的面板写满中文、光标在最后的输入框，`agent-msg.sh` 的 read_screen+holds 跑 10 次总共少于 2 秒；旧代码应明显超过（先在旧代码上看到失败）。ci.yml 把它加进 main 组。
 
 分工：agent-msg.sh → 研发（agent-msg.sh 也被投递修复队改过，本次只动 parse_screen 和 box_text 两处）；tests/box-speed.sh → 测试；ci.yml → 架构。
+
+## 18. 两个团队同时打开同一个 Claude 专家时的竞态（#1344）
+
+集成第十五轮 repo-root.sh 偶发失败：“打开成员失败：ENOTEMPTY, Directory not empty: '…/state/experts/<id>'”。repo-root.sh 同时批准甲组、乙组，两个都有 Claude 专家「架构」；两个同步工作进程各自在打开成员时调用 experts.mjs `expertOptions()`，对同一个 `state/experts/<id>` 做 `rmSync` → `mkdirSync` → 写 plugin.json → `cpSync` skills。一个在删的同时另一个在往里写，`rmSync` 就报 ENOTEMPTY。用户连续批准两个带同一专家的团队（repo 或 git 隔离都一样）也会遇到，是产品问题。
+
+修法（只改 `expertOptions()` 里 Claude 分支建插件目录那几行）：
+1. 先在 `experts/<id>.<pid>.tmp` 里建好完整内容（先 `rmSync` 这个临时目录，它只属于本进程）。
+2. 把现有的 `experts/<id>` rename 成 `experts/<id>.<pid>.old`（不存在则跳过）。
+3. 把临时目录 rename 成 `experts/<id>`。若失败且错误是 ENOTEMPTY/EEXIST（别的进程刚放好了一份同样的内容），删掉自己的临时目录，用它那份。
+4. 删掉 `experts/<id>.<pid>.old`（`force: true`）。
+每一步都是原子的 rename 或只动自己的目录，不会再出现两个进程删写同一目录。插件目录只在 agent 启动时读，第 2、3 步之间极短的缺失不影响已在运行的 agent。
+
+验证：tests/experts-race.sh：临时 HOME/XDG/状态目录里放一个带 skills 的 Claude 专家，8 个 node 进程同时各调用 `expertOptions()` 30 次，全部不抛错，最后 `experts/<id>` 内容完整（plugin.json、skills 都在），没有残留的 `.tmp`、`.old`。旧代码上应能看到 ENOTEMPTY 或 ENOENT。加进 CI 的 team 组。
+
+分工：experts.mjs → 研发（这个文件 dotfiles开发 的模型功能也改过，只动这几行）；tests/experts-race.sh → 测试；ci.yml → 架构。
