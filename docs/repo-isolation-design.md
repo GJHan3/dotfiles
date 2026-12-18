@@ -631,10 +631,16 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 
 1. 没有记住的镜像时默认 None；申请页没有镜像时镜像行给一键 `Use leader ws`（领导工作区能当参考时才显示），明确点了才用，点了算“这一次”的选择，同时按选镜像的规则记住到这个 manifest。
 2. 普通工作区当镜像不用二次确认；申请页、镜像列表页和浏览页一直显示 🔔 风险提示。
-3. Buildroot dl、ccache 可以在设置页设，环境变量优先，全局一个值。
+3. ~~Buildroot dl、ccache 可以在设置页设~~ 改为（#1039，用户：“buildroot 也可以放在团队区，这样就统一了”）：不单独设置，统一放在工作区根目录下，全部团队共享一份：`BR2_DL_DIR` 默认 `<Workspaces 根目录>/buildroot/dl`，`BR2_CCACHE_DIR` 默认 `<Workspaces 根目录>/buildroot/ccache`，环境变量仍优先。
+   - `buildrootEnv()`（repo-settings.mjs）在开成员时按当时生效的根目录生成 `export BR2_DL_DIR="${BR2_DL_DIR:-<根>/buildroot/dl}" BR2_CCACHE_DIR="${BR2_CCACHE_DIR:-<根>/buildroot/ccache}"; mkdir -p …`。改了根目录后新开的成员用新位置，已开的不变。根目录不合格时（problem 非空）用默认根目录 `<stateDir>/workspaces` 下的这两个目录，它只是缓存。
+   - `buildroot` 不会和团队工作区重名：团队工作区目录名是 `<领导工作区名>-<sha1前8位>`。
+   - 设置页：没有 Buildroot 的两行和按钮；Workspaces 下面一行 dim `buildroot dl, ccache 也在这里`。来自环境变量时这一行改成 `由 BR2_DL_DIR 决定`（两个都设了就写 `由 BR2_DL_DIR、BR2_CCACHE_DIR 决定`）。
+   - 存储里没有 `repo.buildroot`。
+   - 旧位置 `${XDG_CACHE_HOME:-~/.cache}/buildroot/{dl,ccache}` 不自动搬。旧目录非空、新目录为空或不存在时，设置页 Workspaces 下多一行 wait 提示（B 类）：`旧的 Buildroot 缓存还在 ~/.cache/buildroot，可以搬过来：`，下一行是可复制的 `mkdir -p <新> && mv ~/.cache/buildroot/dl <新>/dl`（ccache 同理，只列非空的那个）。不自动执行。
+   - team.mjs 给成员的 Buildroot 说明和 docs 照此改。
 4. 这一版**不加** Isolate 设置：设置页 📦 Repo 小节没有 Isolate 那两行，存储里也没有 `repo.isolate`；隔离仍固定默认 on（#799），申请页可临时关。No mirror 这一项也就只剩 None/Leader 两个选项，保留（用户选了 None 作默认，但仍可在设置页改成 Leader）。
 
-下面 15.2、15.4、15.5、15.6 里关于 Isolate 的行、键和建议以本节为准，作废。
+下面 15.2、15.4、15.5、15.6 里关于 Isolate 和 Buildroot 的行、键、草图和建议以本节为准，作废。
 
 ### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
 
