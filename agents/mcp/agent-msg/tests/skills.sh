@@ -19,7 +19,7 @@ skills verdicts
 arguments_of() {
   local child
   child="$(pgrep -P "$(t display-message -pt "$1" '#{pane_pid}')" | head -n 1)"
-  ps -ww -o args= -p "$child"
+  command_line "$child"
 }
 team_name=技能安装
 open_team "$team_name" 3

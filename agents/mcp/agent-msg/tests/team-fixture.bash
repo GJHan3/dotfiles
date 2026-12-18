@@ -22,6 +22,15 @@ fail() {
   exit 1
 }
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
+# The command line of a process. Linux reads it from /proc, because ps of procps 3.3.16 (Ubuntu
+# 20.04) shows some UTF-8 characters, such as 团 and 目, as "?".
+command_line() {
+  if [[ -r "/proc/$1/cmdline" ]]; then
+    tr '\0' ' ' <"/proc/$1/cmdline" | sed 's/ $//'
+  else
+    ps -ww -o args= -p "$1"
+  fi
+}
 msg() { TMUX="$(t display-message -p '#{socket_path},#{pid},0')" "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
 for agent in claude codex; do
   cp "$NODE" "${TEST_DIR}/bin/${agent}"

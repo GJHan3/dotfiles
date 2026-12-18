@@ -32,7 +32,7 @@ tool_optional() {
 
 validate_manifests() {
   local line_number=0 name kind package command health platform label fallback
-  local tool dependencies dependency
+  local tool dependencies dependency requirement minimum fallback
   local -a dependency_items=()
 
   if ! awk -F'|' '
@@ -84,6 +84,30 @@ validate_manifests() {
     return 1
   fi
 
+  if ! awk -F'|' '
+    !/^#/ && NF {
+      if (NF != 4) {
+        printf "Invalid requirements manifest row %d: expected 4 fields, found %d.\n", NR, NF > "/dev/stderr"
+        invalid = 1
+      }
+      if ($2 != "glibc") {
+        printf "Invalid requirement on requirements row %d: %s.\n", NR, $2 > "/dev/stderr"
+        invalid = 1
+      }
+      if ($3 !~ /^[0-9]+(\.[0-9]+)*$/ || $4 == "") {
+        printf "Invalid minimum or fallback on requirements row %d.\n", NR > "/dev/stderr"
+        invalid = 1
+      }
+      if (seen[$1]++) {
+        printf "Duplicate tool on requirements row %d: %s.\n", NR, $1 > "/dev/stderr"
+        invalid = 1
+      }
+    }
+    END { exit invalid }
+  ' "$REQUIREMENTS_MANIFEST"; then
+    return 1
+  fi
+
   while IFS='|' read -r name kind package command health platform label fallback; do
     line_number=$((line_number + 1))
     [[ -z "$name" || "$name" == \#* ]] && continue
@@ -125,6 +149,20 @@ validate_manifests() {
       return 1
     fi
   done < "$OPTIONAL_MANIFEST"
+
+  line_number=0
+  while IFS='|' read -r tool requirement minimum fallback; do
+    line_number=$((line_number + 1))
+    [[ -z "$tool" || "$tool" == \#* ]] && continue
+    if ! manifest_has_tool "$tool"; then
+      echo "Unknown tool '${tool}' on requirements row ${line_number}." >&2
+      return 1
+    fi
+    if [[ "$fallback" != - ]] && ! declare -F "$fallback" >/dev/null; then
+      echo "Unknown fallback function '${fallback}' on requirements row ${line_number}." >&2
+      return 1
+    fi
+  done < "$REQUIREMENTS_MANIFEST"
 }
 
 validate_tool_filters() {
@@ -209,6 +247,50 @@ tool_selected() {
   return 0
 }
 
+# Whether this system is too old for the normal installer of a tool (bootstrap/requirements.tsv).
+# Returns 1 when it is not; otherwise 0, with TOOL_FALLBACK (a function, or - to skip),
+# TOOL_REQUIREMENT, TOOL_MINIMUM and TOOL_HAVE set. A version that cannot be found out, as
+# without glibc, does not count as too old.
+TOOL_FALLBACK=""
+TOOL_REQUIREMENT=""
+TOOL_MINIMUM=""
+TOOL_HAVE=""
+tool_requirement_unmet() {
+  local wanted=$1 name requirement minimum fallback have
+  while IFS='|' read -r name requirement minimum fallback; do
+    [[ -z "$name" || "$name" == \#* || "$name" != "$wanted" ]] && continue
+    case "$requirement" in
+      glibc) [[ "$CURRENT_OS" != macos ]] || continue; have="$(glibc_version)" ;;
+      *) continue ;;
+    esac
+    [[ -n "$have" ]] || continue
+    version_at_least "$have" "$minimum" && continue
+    TOOL_FALLBACK=$fallback
+    TOOL_REQUIREMENT=$requirement
+    TOOL_MINIMUM=$minimum
+    TOOL_HAVE=$have
+    return 0
+  done < "$REQUIREMENTS_MANIFEST"
+  return 1
+}
+
+# Runs the installer of a tool, or its fallback where the system is too old for it. A tool
+# without a fallback (-) is skipped with a [WARN]: a known limit, not a failure.
+# Usage: install_tool_or_fallback <name> <label> <installer> [arguments]...
+install_tool_or_fallback() {
+  local name=$1 label=$2 installer=$3
+  shift 3
+  if ! tool_requirement_unmet "$name"; then
+    run_optional_step "$label" "$installer" "$@"
+  elif [[ "$TOOL_FALLBACK" == - ]]; then
+    print_warning "${label} skipped" "It needs ${TOOL_REQUIREMENT} ${TOOL_MINIMUM}, and this system has ${TOOL_HAVE}; install it by hand if you need it."
+  else
+    print_status_header INFO "${label}: ${TOOL_REQUIREMENT} ${TOOL_HAVE} is older than ${TOOL_MINIMUM}, so it is installed with ${TOOL_FALLBACK}"
+    run_optional_step "$label" "$TOOL_FALLBACK"
+  fi
+  return 0
+}
+
 platform_matches() {
   [[ "$1" == all || "$1" == "$CURRENT_OS" ]]
 }
@@ -236,6 +318,13 @@ print_plan_row() {
   local name=$1 kind=$2 package=$3 command=$4 health=$5 platform=$6 label=$7 fallback=$8
   tool_selected "$name" || return 0
   platform_matches "$platform" || return 0
+  if tool_requirement_unmet "$name"; then
+    if [[ "$TOOL_FALLBACK" == - ]]; then
+      label="${label} (skipped: needs ${TOOL_REQUIREMENT} ${TOOL_MINIMUM})"
+    else
+      label="${label} (${TOOL_REQUIREMENT} ${TOOL_HAVE} < ${TOOL_MINIMUM}: via ${TOOL_FALLBACK})"
+    fi
+  fi
   printf '  %-20s %-8s %-34s %s\n' "$name" "$kind" "$package" "$label"
 }
 

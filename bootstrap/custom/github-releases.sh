@@ -38,7 +38,20 @@ release_is_current() {
 }
 
 install_neovim_ubuntu() {
-  local arch archive_name download_url tmp_archive install_dir version
+  install_neovim_release neovim/neovim
+}
+
+# For glibc older than the official builds need (bootstrap/requirements.tsv): the Neovim
+# project's own builds for older systems, in neovim/neovim-releases ("Unsupported Nvim
+# releases", glibc 2.17), with the same asset names.
+install_neovim_compat() {
+  install_neovim_release neovim/neovim-releases
+}
+
+# Usage: install_neovim_release <owner/repo>: its latest release, or "stable" if that cannot
+# be found out.
+install_neovim_release() {
+  local repo=$1 arch archive_name download_url tmp_archive install_dir version tag=stable
   should_install_cmd nvim || return 0
   arch="$(detect_arch)" || return 1
   case "$arch" in
@@ -46,11 +59,12 @@ install_neovim_ubuntu() {
     arm64) archive_name=nvim-linux-arm64.tar.gz ;;
     *) echo "Skipping Neovim install: unsupported architecture $(uname -m)" >&2; return 1 ;;
   esac
-  version="$(latest_github_version https://api.github.com/repos/neovim/neovim/releases/latest || true)"
+  version="$(latest_github_version "https://api.github.com/repos/${repo}/releases/latest" || true)"
   if release_is_current nvim "$version"; then
     return 0
   fi
-  download_url="https://github.com/neovim/neovim/releases/download/stable/${archive_name}"
+  ! is_release_version "$version" || tag="v${version}"
+  download_url="https://github.com/${repo}/releases/download/${tag}/${archive_name}"
   tmp_archive="/tmp/${archive_name}"
   install_dir="${HOME}/.local/opt/nvim-linux-${arch}"
   retry curl -fL "$download_url" -o "$tmp_archive" || return 1

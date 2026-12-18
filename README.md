@@ -145,6 +145,8 @@ does not remove it.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on Ubuntu and macOS
 for every push and weekly, and performs a real install of selected tools on Ubuntu.
+Because GitHub no longer offers Ubuntu 20.04 runners, a separate job runs the checks and
+the install plan in an `ubuntu:20.04` container.
 Release lookups use `GITHUB_TOKEN` when it is set, to avoid anonymous API limits.
 
 For Yazi's `sshfs.yazi` workflow, `bootstrap.sh` also installs the platform SSHFS
@@ -279,7 +281,19 @@ machine, not just this machine itself.
   bootstrap skills installer; application configuration and login remain manual.
 - Machine-specific overrides can go in `~/.config/zsh/local/*.zsh`.
 - Private environment variables can go in `~/.zsh.secrets`.
-- `bootstrap.sh` supports macOS and Ubuntu/Debian.
+- `bootstrap.sh` supports macOS and Ubuntu/Debian; on Ubuntu, 20.04 and newer.
+  Tools whose usual build needs a newer system are listed with the minimum glibc in
+  `bootstrap/requirements.tsv`; on an older system bootstrap installs them another
+  way, or skips them with a `[WARN]`, and the dry-run plan says which. Check another
+  glibc with `BOOTSTRAP_GLIBC_VERSION_OVERRIDE=2.31 ./bootstrap.sh --dry-run`.
+- Known limits on Ubuntu 20.04 (glibc 2.31):
+  - Neovim comes from the Neovim project's builds for older systems
+    (`neovim/neovim-releases`, glibc 2.17), because its usual Linux build needs glibc 2.34.
+  - Node.js comes from the official nodejs.org binary under `~/.local/opt` instead of
+    NodeSource, whose packages need glibc 2.34 from Node.js 27 on; where that binary does
+    not run either, from the glibc 2.17 build of unofficial-builds.nodejs.org (x64 only).
+  - Packages from apt are the old 20.04 versions, for example ripgrep 11, fd 7, git 2.25,
+    ImageMagick 6, FFmpeg 4, and Python 3.8. Bootstrap does not replace them.
 - For private network access, `bootstrap.sh --only tailscale` installs Tailscale from the
   official stable package source: the standalone macOS package on macOS, and the
   official Tailscale apt repository on Ubuntu/Debian. It does not authenticate
@@ -288,8 +302,10 @@ machine, not just this machine itself.
 - On Ubuntu/Debian, `bootstrap.sh` resolves the newest current Node.js major from
   the official Node.js release index, configures that NodeSource channel, and
   installs `nodejs` from it. The package already provides `npm`; do not run
-  `apt install npm` separately. If NodeSource setup fails, bootstrap warns and
-  falls back to the distro `nodejs` package for the rest of the run.
+  `apt install npm` separately. Prereleases in the index, such as 27.0.0-alpha, do
+  not count. If NodeSource setup fails, bootstrap warns, removes the NodeSource apt
+  source, and installs the official Node.js binary under `~/.local/opt` instead; the
+  distro `nodejs` package is far too old to be a fallback.
 - `bootstrap.sh` preserves the user npm registry setting. Managed npm CLI updates
   use `https://registry.npmjs.org` first so `@latest` resolves authoritatively,
   then fall back to the mirror if the official registry is unavailable or a
