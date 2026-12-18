@@ -166,7 +166,19 @@ const PERCENT = /(\d+)% \((\d+)\/(\d+)\)/g;
 
 // repo init, the local manifests, repo sync and repo start, with all output in log. Calls
 // onProgress({ step, progress }) at most once a second; rejects with a short reason.
-export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress = () => {}) {
+export async function syncWorkspace(job, onProgress = () => {}) {
+  try {
+    await sync(job, onProgress);
+  } catch (error) {
+    // Also when it failed before repo ran, such as without a repo command: the log is never empty.
+    try {
+      appendFileSync(job.log, `\n同步失败：${error.message}\n`);
+    } catch {}
+    throw error;
+  }
+}
+
+async function sync({ workspace, path, branch, mirror, log }, onProgress) {
   const { root, url, branch: manifestBranch, manifest, groups, localManifests = [] } = workspace;
   const repo = repoCommand(root);
   if (!repo) throw new Error("没有 repo 命令：PATH 上没有 repo，领导工作区里也没有 .repo/repo/repo");
@@ -221,9 +233,9 @@ export async function syncWorkspace({ workspace, path, branch, mirror, log }, on
   // The projects in the manifest, to count those that are checked out.
   // Without them there is only no progress.
   let projects = [];
-  appendFileSync(log, "\n$ repo list -p\n");
+  appendFileSync(log, "\n$ repo list -p --all\n");
   await new Promise((done) =>
-    execFile(repo, ["list", "-p"], { cwd: path, env, timeout: 60000 }, (error, stdout, stderr) => {
+    execFile(repo, ["list", "-p", "--all"], { cwd: path, env, timeout: 60000 }, (error, stdout, stderr) => {
       appendFileSync(log, error ? `${stderr || error.message}\n（读不出项目列表，同步时没有进度）\n` : stdout);
       done((projects = error ? [] : stdout.split("\n").filter(Boolean)));
     }),

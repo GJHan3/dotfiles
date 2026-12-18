@@ -5,6 +5,7 @@ set -euo pipefail
 
 # CI runs this script on both platforms, including tmux versions without modal panes.
 "$(dirname "$0")/layout.sh"
+"$(dirname "$0")/plans.sh"
 source "$(dirname "$0")/team-fixture.bash"
 
 # The program behind a pane, and its arguments.
@@ -74,7 +75,9 @@ expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)"
 new="$(arguments_of "$(pane_named 贪吃蛇:测试)")"
 [[ "$new" != *--resume* ]] || fail "a conversation that does not exist was resumed: $new"
 expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测试」'
-expect "still the expert" "$new" '代码审查/instructions.md'
+# The reviewer is a Codex expert: a profile with its instructions, in a Codex directory of its own.
+expect "still the expert" "$new" '--profile agent-msg-expert'
+expect "its instructions" "$(cat "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml 2>/dev/null)" '你是一名代码审查专家'
 expect "directory" "$(t display-message -p -t "$(pane_named 贪吃蛇:开发)" '#{pane_current_path}')" '项目'
 expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already'
 
@@ -82,11 +85,14 @@ expect "twice" "$(msg team --from "$button" restore "$id" 200 50)" 'open already
 printf '{"now":"写蛇","steps":[{"step":"画地图","owner":"开发","status":"done"},{"step":"写蛇","owner":"开发","status":"blocked","why":"等设计"}]}' | msg plan --from "$(pane_named 贪吃蛇:架构)" >/dev/null
 question="$(msg ask --from "$restored" 贪吃蛇 没做完的事)"
 expect "a task" "$question" 'sent to 贪吃蛇:架构'
+wait_list "planning a new task (#$(question_number "$question"))"
 expect "pausing as an agent" "$(msg team --from "$restored" pause "$(pane_named 贪吃蛇:架构)")" 'only the user can do this'
 before="$(t list-panes -a -F x | grep -c x)"
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
 [[ "$(t list-panes -a -F x | grep -c x)" == "$((before - 3))" ]] || fail "not exactly the three members were closed"
 expect "the leader stays" "$(t display-message -p -t "$restored" '#{session_name}')" '工作'
+[[ "$(node -p 'Boolean(require(process.argv[1])[process.argv[2]].stale)' "$AGENT_MSG_STATE_DIR/plans.json" "$id")" == false ]] ||
+  fail "pause kept the task marker"
 expect "no open question" "$(msg status)" '0 question(s) waiting'
 sleep 3 # the daemon saves meanwhile
 expect "the archive is complete" "$(node -p 'const [team] = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")); team.paused + " " + team.members.length')" 'true 3'
@@ -97,6 +103,8 @@ sleep 1
 expect "the lead goes on after a pause" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "resume ${lead}"
 expect "the reason" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" '团队之前被用户暂停了'
 expect "the plan stays" "$(msg list --all)" 'plan: 1/2 steps done; blocked: 写蛇'
+again="$(msg ask --from "$restored" 贪吃蛇 恢复后的任务)"
+wait_list "planning a new task (#$(question_number "$again"))"
 expect "the architect stays" "$(t display-message -p -t "$(pane_named 贪吃蛇:架构)" '#{@team_architect}')" 1
 
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"

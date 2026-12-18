@@ -14,8 +14,10 @@ import { randomUUID } from "node:crypto";
 import { cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, request, requestOrStart, sleep, socketPath, start, watchProgram } from "./common.mjs";
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
-import { createStore } from "./store.mjs";
+import { createStore, isOpen } from "./store.mjs";
 import { followServers } from "./size.mjs";
+import { dropGone } from "./waiting.mjs";
+import { watchPrompts } from "./prompts.mjs";
 
 const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
@@ -133,7 +135,7 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
   // Agents are not nagged: only the user is told, once, that an answer is missing.
   const remind = () => {
     const now = Date.now();
-    const open = state.questions.filter((question) => question.delivered && !question.answered && !question.reminded && question.tmux !== "ssh");
+    const open = state.questions.filter((question) => isOpen(question) && !question.reminded && question.tmux !== "ssh");
     for (const question of open) {
       if (now - question.delivered < REMIND_MS || state.jobs.some((job) => job.replyTo === question.id)) continue;
       question.reminded = now;
@@ -154,8 +156,8 @@ function createSubmit({ state, waiting, save, record, useServer }, tick) {
     const { sender, target, from, to, route, raw, tmux, host, address, remote, via, system } = request;
     let { type, replyTo } = request;
     if (type === "auto") {
-      const isOpen = (question) => question.delivered && !question.answered && question.tmux === tmux && question.sender === target && question.target === sender;
-      replyTo = state.questions.findLast(isOpen)?.id;
+      const asked = (question) => isOpen(question) && question.tmux === tmux && question.sender === target && question.target === sender;
+      replyTo = state.questions.findLast(asked)?.id;
       type = replyTo ? "reply" : "question";
     }
     const body = cleanBody(request.body);
@@ -192,6 +194,14 @@ function createSubmit({ state, waiting, save, record, useServer }, tick) {
     tick();
   };
 }
+
+// tmux on the server that a $TMUX value names: { code, text }.
+const tmuxOn = (server, ...args) =>
+  new Promise((resolve) => {
+    const env = { ...process.env, TMUX: server };
+    delete env.TMUX_PANE;
+    execFile("tmux", args, { env, timeout: 10000 }, (error, stdout) => resolve({ code: error ? 1 : 0, text: String(stdout).trim() }));
+  });
 
 async function listen(handle) {
   const server = createServer((connection) => {
@@ -233,6 +243,7 @@ async function runDaemon() {
   let submit;
   const { tick, remind, busy } = createDelivery(store, remote, (request) => submit(request, () => {}));
   submit = createSubmit(store, tick);
+  watchPrompts(store, submit); // confirmation boxes that members wait at
   let socketInode;
 
   const stop = () => {
@@ -265,9 +276,11 @@ async function runDaemon() {
     if (request.action === "collect") return answer(remote.takeAnswers(request));
     // A proposal for a team waits for the user, see team.mjs. Each agent has at most one.
     if (request.action === "propose") {
-      const { tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace } = request;
-      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace };
-      state.proposals = [...state.proposals.filter((other) => other.tmux !== tmux || other.lead !== lead), proposal];
+      const { tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace, companion } = request;
+      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace, companion };
+      // A companion proposal (the integration team) and one of the leader do not replace each other.
+      const replaced = (other) => other.tmux === tmux && other.lead === lead && Boolean(other.companion) === Boolean(companion);
+      state.proposals = [...state.proposals.filter((other) => !replaced(other)), proposal];
       useServer(tmux);
       save();
       return answer({ id: proposal.id });
@@ -285,6 +298,13 @@ async function runDaemon() {
       state.questions = state.questions.filter((question) => !gone(question));
       save();
       return answer({ status: "dropped" });
+    }
+    // The user empties the list of questions waiting for an answer; messages still go out.
+    if (request.action === "clear-waiting") {
+      const before = state.questions.length;
+      state.questions = state.questions.filter((question) => question.tmux !== request.tmux || !question.delivered || question.answered);
+      save();
+      return answer({ status: "cleared", count: before - state.questions.length });
     }
     if (request.action === "submit") return submit(request, answer);
     return answer({ status: "failed", detail: "unknown action" });
@@ -326,7 +346,15 @@ async function runDaemon() {
         state.questions = state.questions.filter((question) => question.tmux !== tmux);
         state.proposals = state.proposals.filter((proposal) => proposal.tmux !== tmux);
         save();
-      } else await runScript({ tmux }, ["save-teams"]); // to open them again after a restart
+      } else {
+        await runScript({ tmux }, ["save-teams"]); // to open them again after a restart
+        // What waits for a pane that is gone; if the panes cannot be listed, nothing is dropped.
+        const [agents, all] = await Promise.all([runScript({ tmux }, ["agent-panes"]), tmuxOn(tmux, "list-panes", "-a", "-F", "#{pane_id}")]);
+        if (agents.code === 0 && all.code === 0 && all.text) {
+          const set = ({ text }) => new Set(text.split("\n").filter(Boolean));
+          if (dropGone(state, tmux, set(agents), set(all))) save();
+        }
+      }
     }
     if (!state.servers.length && !state.jobs.length) stop();
   }, Number(process.env.AGENT_MSG_CHECK || 60) * 1000);
@@ -343,6 +371,10 @@ async function main([action, ...args]) {
   if (action === "hosts") return console.log(JSON.stringify(await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX })));
   if (action === "visit") return void (await requestOrStart({ action, hosts: args, tmux: process.env.AGENT_MSG_TMUX }));
   if (action === "forget") return void (await request({ action, host: args[0] }).catch(() => null));
+  if (action === "clear-waiting") {
+    const result = await request({ action, tmux: process.env.AGENT_MSG_TMUX }).catch(() => null); // no daemon: nothing waits
+    return console.log(`Cleared ${result?.count ?? 0} question(s) waiting for an answer.`);
+  }
   if (action === "asker" || action === "asked") {
     // Who asked question <id>, or who was asked. With a pane, check that it was the one asked.
     const [id, pane] = args;
@@ -390,7 +422,7 @@ async function main([action, ...args]) {
   console.log(`Daemon running: pid ${result.pid}, since ${time(result.started)}, ${result.jobs.length} message(s) queued.`);
   for (const job of result.jobs)
     console.log(`  #${job.id} ${job.type}  ${job.from} → ${job.to}  ${job.stuck ? `stuck since ${time(job.stuck.since)}: ${job.stuck.detail}` : `since ${time(job.created)}`}`);
-  const open = result.questions.filter((question) => question.delivered && !question.answered);
+  const open = result.questions.filter(isOpen);
   console.log(`${open.length} question(s) waiting for an answer.`);
   for (const question of open) console.log(`  #${question.id}  ${question.from} → ${question.to}  for ${Math.floor((Date.now() - question.delivered) / 60000)} min`);
   for (const [host, text] of Object.entries(result.problems ?? {})) console.log(`Cannot reach ${host}: ${text}`);

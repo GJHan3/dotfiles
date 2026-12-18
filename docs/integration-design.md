@@ -1,0 +1,293 @@
+# 设计：集成验证团队
+
+负责人：架构（「集成验证」团队）。接口和文件边界只由架构改；要改先在这里改，再通知受影响的人。
+
+## 1. 目标和不做的事
+
+**目标**：一个默认会被提出、批准后常驻的「集成验证」团队，对各隔离团队完成的分支做统一验证。
+
+1. 预设两个专家：`集成负责人`（claude，团队的架构兼组长）和 `验证员`（codex，只跑检查不改代码），写清 6 关流程、规则和边界。
+2. 默认提出：领导的第一个隔离团队（git 隔离或 repo 隔离）被用户批准打开时，agent-msg 连带提出「集成验证」团队，走同一个申请流程，由用户批准。
+3. 自动登记：隔离团队的组长回复领导（完成汇报）时，agent-msg 给集成验证团队的组长发一条登记通知；没有该团队时改为提醒领导一次。
+4. 把“要合并的东西”抽象成一个列表（`WorkItem[]`），给 repo 工作区留接口。
+5. 文档和测试。
+
+**不做**：
+
+- 不自动打开任何团队：批准只有用户能做；“默认”指默认会被**提出**。
+- 不自动合并、不碰 main、不推送、不改远程；不自动跑测试（由集成团队自己跑）。
+- repo 工作区的集成（按项目逐个合并、manifest 分支、Gerrit topic）只定接口和文档说明，代码留到以后：repo 团队完成时目前不发登记。
+- 合进 main 后通知其他团队 `git merge main`：这是领导的事，写进文档和集成负责人的说明，不自动发。
+- 不改 `CLAUDE.md`（修改建议写进给领导的回复）。
+
+## 2. 关键决定和理由
+
+| 决定 | 理由 |
+|---|---|
+| 在隔离团队**被批准打开时**连带提出，而不是在领导申请时 | 隔离是用户在申请页上勾的，申请时只是“建议隔离”，批准时才确定；而且守护进程里每个领导同时只有一个申请，申请时再加一个会把原申请顶掉。 |
+| 连带的申请带 `companion: true`，守护进程不让领导后来的申请顶掉它，它也只顶掉同一领导之前的 companion | 用户可能还没看到它，领导就申请了下一个团队。改动只在 daemon.mjs 的 propose 处理两行。 |
+| 每个领导最多自动提出一次（记在 `integration.json` 的 `offered`） | 用户拒绝了就不再自动提；以后有两条以上分支要合时，完成提醒会建议领导手动提出。 |
+| 组长由专家 `集成负责人` 担任，`expert.json` 写 `"architect": true` | 团队规则要求每个新团队恰好一个架构；集成团队的架构就是集成负责人，它的 6 关流程写在 instructions.md 里，比塞进 300 字的 role 完整。领导手动申请名为「集成验证」的团队时，agent-msg 也自动用它代替通用的 `架构`。 |
+| 完成的判定：组长用 `reply` 回复自己的领导，且团队有 `@team_worktree` | 简报要求组长全部完成后只回复领导一次。钩在 agent-msg.sh 的 `send` 里，提交成功后调用 `team.mjs done`，失败不影响回复本身。 |
+| 去重键 `<团队 id>@<提交号>` | “只发一次”指同一次完成；团队之后有新提交再回复，是新的一次，需要重新验证。 |
+| 同一仓库待合的分支少于 2 条时不登记、不提醒 | 用户规则：只有一个分支要合时领导自己合。待合 = 该仓库里有隔离工作树、且分支比基线多出提交的团队（开着的和暂停的都算，集成团队自己除外）。 |
+| 登记用 AI中心 的系统通知（notice），集成负责人用 `send_message` type=notice 向领导汇报结论 | 登记不是领导发的问题，没有可回复的编号；通知照常进组长的输入框，排队投递，组长忙时不丢。 |
+| 新逻辑放新文件 `integration.mjs`，team.mjs / mcp.mjs 只加几行调用 | 「dotfiles开发」团队也在改 team.mjs、mcp.mjs、docs/agent-msg.md，减少冲突。 |
+
+## 3. 模块划分和文件
+
+| 文件 | 负责人 | 内容 |
+|---|---|---|
+| `docs/integration-design.md` | 架构 | 本文 |
+| `agents/mcp/agent-msg/integration.mjs`（新） | 研发（架构给骨架） | 全部新逻辑：常量、WorkItem、连带提出、完成登记、提醒、状态文件。导入时无副作用。 |
+| `agents/experts/集成负责人/{expert.json,instructions.md}`（新） | 研发 | 见 §6 |
+| `agents/experts/验证员/{expert.json,instructions.md}`（新） | 研发 | 见 §6 |
+| `agents/experts/README.md` | 研发 | 补一句：`集成负责人` 和 `架构`、`组长` 一样是内置角色；`expert.json` 新字段 `architect` |
+| `agents/mcp/agent-msg/experts.mjs` | 研发 | `experts()` 每项多一个 `architect: settings.architect === true`。只改这一处。 |
+| `agents/mcp/agent-msg/team.mjs` | 研发 | 只加调用，见 §5.3，不搬动已有代码 |
+| `agents/mcp/agent-msg/daemon.mjs` | 研发 | propose 处理：白名单加 `companion`；替换规则见 §4.3 |
+| `agents/mcp/agent-msg/agent-msg.sh` | 研发 | `PROGRAM_FILES` 加 `integration.mjs`；`send` 末尾加完成钩子，见 §5.4。别的不改 |
+| `agents/mcp/agent-msg/mcp.mjs` | 研发 | `propose_team` 的 description 加两句，见 §5.5 |
+| `agents/mcp/agent-msg/sidebar.mjs` | 研发 | 只改 `proposals()` 一处：companion 申请排在领导自己的申请后面，见 §4.3 |
+| `docs/agent-msg.md` | 研发 | 新增“### 集成验证团队”一节，放在“### 暂停和恢复团队”之前 |
+| `.github/workflows/ci.yml` | 研发 | Ubuntu 和 macOS 两处加跑 `tests/integration.sh` |
+| `agents/mcp/agent-msg/tests/integration.sh`（新）及 `tests/` 下其他文件 | 测试 | 全部新测试 |
+
+两个人不改同一个文件。研发不改 `tests/`，测试只改 `tests/`。archive.mjs、repo.mjs 不改；需要改先问架构。
+
+## 4. 数据和格式
+
+### 4.1 常量（integration.mjs 导出）
+
+```js
+export const INTEGRATION_TEAM = "集成验证";   // 团队名，按它判断“已有同名团队”
+export const INTEGRATION_LEAD = "集成负责人"; // 专家名，团队的架构兼组长
+export const INTEGRATION_CHECKER = "验证员";  // 专家名，codex
+```
+
+### 4.2 WorkItem：要合并的一样东西
+
+```js
+/** @typedef {{
+ *   kind: "git" | "repo",
+ *   team: string,      // 团队名
+ *   teamId: string,    // @team_id
+ *   root: string,      // git：领导的仓库根；repo：领导的 repo 工作区根
+ *   path: string,      // git：团队工作树；repo：团队的 repo 工作区
+ *   project: string,   // git：""；repo：项目在工作区里的相对路径，例如 "kernel"
+ *   branch: string,    // team/<名>
+ *   commit: string,    // 分支头的完整提交号
+ *   base: string,      // 合入目标：git 是 main（没有则 master，再没有则仓库根当前分支）；repo 是该项目在 manifest 里的 revision
+ *   dirty: boolean | undefined, // 团队工作区有没提交的改动；工作区不在或 git 出错时 undefined（通知里写“未知”）
+ * }} WorkItem */
+```
+
+一个 git 团队对应一个 WorkItem；一个 repo 团队对应若干个（每个有新提交的项目一个）。集成团队永远按列表处理，不假设“一个仓库一条分支”。
+
+### 4.3 连带的申请（propose → daemon → sidebar）
+
+与 team.mjs `propose()` 发给守护进程的结构相同，多 `companion: true`：
+
+```js
+{ action: "propose", tmux, lead: <领导面板>, from: <领导名>, dir: <领导目录>, goal: INTEGRATION_GOAL,
+  team: "集成验证", there: [], members, repo: "", dirty: false, shared: false, worktree: "", companion: true }
+// members（未经 checkMembers 的原始形状也行，open() 会再查一遍）：
+[{ name: "架构", type: "claude", role: <集成负责人 role>, dir, lead: true, architect: true, coordinator: false, expert: "集成负责人" },
+ { name: "测试", type: "codex", role: <验证员 role>, dir, lead: false, architect: false, coordinator: false, expert: "验证员" }]
+```
+
+`repo: ""` 且无 `workspace`：申请页不出现隔离行，集成团队在领导目录里待命，验证时自己建临时副本。
+
+daemon.mjs propose 的替换规则改为：
+
+```js
+const replaced = (other) => other.tmux === tmux && other.lead === lead && Boolean(other.companion) === Boolean(companion);
+state.proposals = [...state.proposals.filter((other) => !replaced(other)), proposal];
+```
+
+侧边栏列申请卡片时，companion 申请排在其他申请后面（稳定排序，其余顺序不变）：用户点开的第一张应该是领导刚申请、正在等的那个团队，连带的集成团队不急。
+
+### 4.4 状态文件 `<state>/integration.json`
+
+```json
+{
+  "offered": { "<领导键>": 1766000000000 },
+  "handled": { "<团队 id>@<提交号>": { "time": 1766000000000, "result": "registered" } }
+}
+```
+
+- 领导键：领导面板的 `@leader_id`，没有时用 `<tmux 服务>|<面板>`。
+- `result`：`registered`（已发登记）、`reminded`（已提醒领导）、`single`（只有一条，没发）、`paused`（集成团队暂停着，已提醒恢复）。
+- 读写用 common.mjs 的 `file()`、`readJson()`；写入先写临时文件再 rename（参考 archive.mjs 的 writeArchive）。超过 30 天的 `handled` 项在写入时丢掉。
+
+### 4.5 登记通知（发给集成团队组长，AI中心 系统通知）
+
+```
+[集成登记] 「<团队>」完成了，按集成验证流程处理（一次只跑一套测试，排队）。
+团队：<团队>
+类型：git
+仓库：<root>
+团队工作区：<path>
+分支：<branch>
+提交：<commit>
+合入目标：<base>（分叉点 <merge-base 前 12 位>）
+未提交改动：无 | 有（先退回给「<团队>」提交）
+团队自报（组长给领导的回复，前 1500 字）：
+<text>
+现在等待集成的全部分支（含本条）：
+- 「A」 team/A @ <12 位>（<root>）
+- 「B」 team/B @ <12 位>（<root>）
+结论用 send_message type=notice 发给领导 <领导名>，不要回复这条通知。
+```
+
+同时给领导一条通知：`「<团队>」的分支 <branch> @ <12 位> 已登记给集成验证团队；合并前等它的结论。`
+
+### 4.6 提醒领导（没有集成团队时）
+
+- 团队不存在：`同一仓库现在有 N 条分支等待合并（列表）。建议用 propose_team 提出「集成验证」团队（team="集成验证"，members=[{expert:"验证员"}]），由用户批准；或者你自己按 docs/agent-msg.md 的集成流程合并。`
+- 团队暂停着（archive 里有同一领导的「集成验证」且 paused）：`……「集成验证」团队暂停着，请用户在 AI中心恢复它，恢复后把下面的分支交给它。`
+
+## 5. 接口
+
+### 5.1 integration.mjs 导出
+
+```js
+// 领导面板 → 领导键（@leader_id 或 "<server>|<pane>"）
+export async function leaderKey(server, leader): Promise<string>
+
+// 名为 team 的新团队，由哪个专家担任架构："集成验证" → INTEGRATION_LEAD，否则 "架构"
+export function architectFor(team): string
+
+// 这个领导有没有「集成验证」团队：open 返回组长 { pane, name }，paused 返回 true
+export async function findIntegrationTeam(leader, key): Promise<{ open?: { pane, name }, paused?: boolean }>
+
+// 隔离团队被批准打开后调用。满足条件就连带提出，返回追加给领导的一句话，否则 ""。
+// 条件：isolated；team 不是 INTEGRATION_TEAM；该领导没有开着/暂停的集成团队；没有它的 companion 申请；offered 里没有该领导。
+export async function offerIntegration({ server, leader, from, dir, team, isolated }): Promise<string>
+
+// 一个团队的 WorkItem 列表。git：一项；repo：目前返回 []（TODO，见 §7）
+export async function itemsOf({ teamId, team, spec }): Promise<WorkItem[]>
+
+// 某仓库现在等待集成的全部 WorkItem：开着的面板和 archive 里有 @team_worktree 且 root 相同、kind 相同的团队，
+// 分支比 base 多出提交（git rev-list --count base..branch > 0），排除 INTEGRATION_TEAM。按 teamId 去重。
+export async function pendingItems(root, kind): Promise<WorkItem[]>
+
+// 组长回复了领导之后调用（team.mjs done）。按 §4.4–4.6 登记或提醒；同一个去重键只处理一次。
+// report：组长回复的正文。tell：team.mjs 的 tell，用它发通知，保持消息格式一致。返回 result 字符串，便于测试。
+export async function onTeamDone({ server, pane, report, tell }): Promise<string>
+```
+
+git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git 较旧，不要用 `merge-tree --write-tree`、`switch` 等新命令。
+
+### 5.2 experts.mjs
+
+`experts()` 的每项加 `architect: settings.architect === true`。
+
+### 5.3 team.mjs（只加这些）
+
+1. `import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";`
+2. `checkMembers` 里 `architect:` 改为 `known?.name === ARCHITECT || Boolean(known?.architect)`；第 137 行允许内置角色改类型的判断不变。
+3. `propose()`：拒绝领导自己列出的成员时，`BUILT_IN.includes(...)` 之外也拒绝 `INTEGRATION_LEAD`；`roles` 里 `{ expert: ARCHITECT }` 改为 `{ expert: architectFor(team) }`。
+4. `launch()`（git 隔离和 repo 隔离同步完都走它）：在给领导的那条 `tell` 之前，若 `made.length && !there.length`，调用 `offerIntegration({ server, leader, from, dir: proposal.dir, team, isolated: true })`，返回的话拼进那条通知末尾。调用包在 `.catch(() => "")` 里：连带提出失败不能影响团队打开。只有这一个调用点。
+5. 新动作 `done <pane>`：读 stdin 作为 report，调用 `onTeamDone({ server, pane, report, tell })`，打印返回值。加进 `actions`。
+
+### 5.4 agent-msg.sh（只加这些）
+
+1. `PROGRAM_FILES` 加 `integration.mjs`。
+2. `send()` 末尾、本地提交成功之后（remote 分支不加）：
+
+```bash
+  if [[ "$type" == reply && "$(show "$SELF" '#{@team_lead}')" == 1 && "$target" == "$(show "$SELF" '#{@agent_lead}')" && -n "$(show "$SELF" '#{@team_worktree}')" ]]; then
+    printf '%s' "$text" | AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" done "$SELF" >/dev/null 2>&1 || true
+  fi
+```
+
+`done` 不在 `team` 子命令的 case 里（那是侧边栏专用），只由 send 调用。
+
+### 5.5 mcp.mjs
+
+`propose_team` 的 description 末尾加：
+`When two or more isolated teams' branches in the same repository wait to be merged, propose the team 集成验证 with members [{expert: "验证员"}]: agent-msg makes 集成负责人 its architect, and it verifies and test-merges the branches and reports to you; you and the user merge. With only one branch, merge it yourself. agent-msg proposes it by itself once, with your first isolated team.`
+
+## 6. 专家内容
+
+`集成负责人/expert.json`：`{"type":"claude","architect":true,"access":"auto","description":"集成验证团队的负责人：登记各团队完成的分支，单独验收、预测冲突、在临时 integration 分支上合并后再测，向领导汇报能不能合","role":"集成负责人：按 6 关流程验证各团队完成的分支，只解决合并冲突，不改功能，不碰 main、不推送，结论报给领导"}`
+
+`验证员/expert.json`：`{"type":"codex","access":"auto","description":"集成验证团队的验证员：在干净副本里跑全套测试，失败自动重跑 3 次并分类，只报结果不改代码","role":"验证员：按集成负责人的安排在指定副本里跑检查，失败重跑 3 次分偶发和真问题，贴每项最后一行输出；不改代码、不提交"}`
+
+`集成负责人/instructions.md` 必须写清：
+
+1. 登记来源：AI中心 的 `[集成登记]` 通知，或领导手动发来的分支；维护一张待办表（团队、仓库、分支、提交、状态），一次只处理一条，多条排队。
+2. 6 关：登记 → 收件检查（团队工作区干净且已提交；`git merge-base` 看基于哪个 main；和其他待合分支有没有都新增同名文件，例如 `docs/design.md`）→ 单独验收（`git worktree add --detach <临时目录> <提交>`，在里面让验证员跑项目全套测试，用完 `git worktree remove --force`）→ 冲突预测（旧版 git 写法 `git merge-tree $(git merge-base A B) A B`，和 main、和其他待合分支两两试合，列出冲突文件）→ 合并验证（`git worktree add -b integration/<日期-序号> <临时目录> <base>`，按顺序合进来，冲突自己解决、两边改动都保留，合完再跑全套测试）→ 汇报。
+3. 汇报给领导（send_message type=notice，to=领导名）：合并顺序、每处冲突怎么解决、每项测试最后一行实际输出、偶发失败清单、结论“可以合（integration 分支名和提交号）”或“退回给谁、为什么”。
+4. 规则：一次只跑一套测试；失败自动重跑 3 次（3 次都过记“偶发”并建议修测试，每次都挂是“真问题”退回原团队）；功能 bug 不自己改；只解决冲突；不碰 main、不推送、不改远程、不删团队分支；临时目录和 integration 分支是自己建的，汇报后保留 integration 分支供用户合并，临时目录删掉；合并由用户决定，用户确认后由领导把 main 快进到验证过的提交，并通知还在做的团队 `git merge main`（提醒领导做，不自己通知）。
+5. 只有一条分支要合时，告诉领导它自己合即可。
+6. repo 工作区（以后）：WorkItem 按项目给出，各项目合入目标是 manifest 里的 revision；在自己的 repo 工作区里按项目逐个合并，最后统一验证（Buildroot 编译很重，是否每合一个都编译由用户定），汇报建议的 Gerrit topic，由用户上传。
+7. 收到 `[集成登记]` 但同时在做别的：回复不需要，只把它加进待办表，当前这条做完再处理。
+
+`验证员/instructions.md`：只在负责人指定的目录里跑负责人指定的命令；不改文件、不提交、不切分支；失败的命令自动重跑 3 次再分类；汇报每项命令、退出码、最后一行实际输出、偶发还是真问题；同一时间只跑一套测试；测试会开私有 tmux 的，不要动用户已有的 tmux 会话、不要执行 `agent-msg stop`。
+
+## 6.1 验收、汇报和用户决定（用户定的流程）
+
+- **集成团队的结论就是验收。** 登记分支的领导不再重复验证，只做三件事：看结论里有没有被放宽的测试断言、把结果汇报给用户、问用户能否合进 main。
+- **合进 main 必须有用户对这一条分支的明确同意**；领导不能因为“已通过”就自己合，集成团队更不能。用户同意后由领导把 main 快进到验证过的 integration 提交，并通知还在做的团队 `git merge main`。
+- **每一轮汇报的固定内容**（写在集成负责人的说明里）：合并的分支和提交；冲突怎么解决（含合并后才暴露的语义冲突）；改动过的测试及“有没有放宽断言”的一句话说明；每套测试最后一行（验证员跑，注明跑在哪个提交）；没解决的问题；需要用户另外决定的事项；结论。领导据此直接转述给用户，不复验。
+- **必须由用户另外决定、集成团队不能凭结论放进 main 的改动**：改用户机器上真实配置的（如写 `~/.codex/config.toml`）、删除或迁移用户数据的、需要推送到远端的。汇报时单独列出。
+- **冲突和适配的提交**：解决冲突不受组员文件边界的限制，由集成负责人提交；验证员做测试适配时只交补丁，由负责人提交。integration 分支是集成团队自己的产物，组员不必为它另外请求用户同意。（来自 §9 的第 3、4 条）
+- **在哪里做**：integration 工作区放在各团队工作区旁边（`~/.local/state/agent-msg/worktrees/<仓库>-<哈希>/integration`），组员都能访问；验证员每次在指定提交的 detached 副本里跑测试，用完删除。需要真实 agent 的测试（`real-agents.sh`）在两个 CLI 都已信任的团队工作区里运行副本中的脚本，不接受信任框。（来自 §9 的第 5、9 条）
+- **只合登记的提交**：分支头可能已经前进到还没做完的改动，只合领导登记的那个提交。
+
+## 7. repo 工作区（预留）
+
+- `itemsOf` 对 `kind === "repo"` 的团队目前返回 `[]`，`onTeamDone` 因此对 repo 团队不登记、不提醒（结果 `"repo-todo"`），并在代码里留 TODO 指向本节。
+- 以后的实现：在团队的 repo 工作区里 `repo forall -c 'git rev-list --count $REPO_RREV..HEAD'`，有新提交的项目各出一个 WorkItem（`project` = `$REPO_PATH`，`base` = `$REPO_RREV`）；登记通知按项目列出；集成负责人在自己的 repo 工作区里按项目逐个合并。
+- 连带提出对 repo 隔离已经生效（§5.3 第 4 条）。
+
+## 7.1 实现时的增补（架构已确认）
+
+- integration.mjs 另导出 `INTEGRATION_GOAL`（§4.3 的 goal）。
+- `offerIntegration` 另外跳过：领导已手动提交了 team=集成验证 的申请；本机没有 `集成负责人` 或 `验证员` 专家。
+- `onTeamDone`：团队自己的分支没有比 base 多出提交时返回 `skipped`，不记 `handled`（以后有新提交再处理）。
+- §4.6 暂停时的提醒把分支列表放在前面，句子是“恢复后把上面的分支交给它”。
+
+## 7.2 审查后的修正（架构已确认）
+
+1. 认集成团队按组长的 `@agent_expert === INTEGRATION_LEAD`（archive 里看成员的 `expert`），不按团队名：第二个领导的集成团队会被改名为「集成验证-2」。手动申请时 `architectFor` 仍按名字判断。
+2. 登记/提醒的 `tell` 返回 `status === "failed"` 时不记 `handled`、不给领导发“已登记”，返回 `"failed"`，下次组长回复时重试。
+3. `integration.json` 的临时文件名带进程号（`integration.json.<pid>.tmp`），并发写不互相覆盖临时文件；并发时偶尔重复发一次登记可以接受。
+4. 侧边栏可以把集成负责人改成 codex：team.mjs `checkMembers` 里允许改类型的判断，对 `known?.architect` 的专家也成立。
+5. `dirty` 未知时通知写“未知”。
+
+## 8. 完成标准
+
+全部通过，且 `git diff --check` 无输出：
+
+- `./bootstrap/tests/syntax.sh`
+- `agents/mcp/agent-msg/tests/` 下的 `test.sh`、`sidebar.sh`、`team.sh`、`restore.sh`、`repo.sh`、新增的 `integration.sh`
+
+`integration.sh` 至少覆盖（私有 tmux、假 agent、临时 git 仓库，`AGENT_MSG_STATE_DIR`、`XDG_CONFIG_HOME` 用临时目录）：
+
+1. `agent-msg experts` 列出 `集成负责人`（claude）和 `验证员`（codex），两者都能被打开（instructions 被加载）。
+2. 第一个 git 隔离团队被打开后，队列里出现「集成验证」的 companion 申请，成员是 集成负责人（架构、组长、claude）+ 验证员（codex）；领导随后再申请别的团队，companion 申请还在。
+3. 已有「集成验证」团队（开着或暂停）、或该领导已提出过一次时，第二个隔离团队打开不再提出。
+4. 领导手动申请 team=集成验证、members=[{expert:"验证员"}] 时，架构是 集成负责人。
+5. 同一仓库两个隔离团队都有提交：组长回复领导后，集成团队组长收到 `[集成登记]`，列出两条分支；同一组长再回复一次（提交没变）不再发。
+6. 没有集成团队时，同样情况下领导收到一次提醒，再回复不再提醒。
+7. 只有一个隔离团队有提交时，组长回复后集成团队和领导都不收到登记或提醒。
+8. 非组长的回复、组长回复非领导、没有隔离的团队的组长回复，都不触发。
+
+## 9. 第一次真实使用的记录（2026-12-18，#391）
+
+集成验证团队的代码还没进 main，所以这次由本团队按 6 关流程手动执行：integration/20261218-1038，从 main e99562a（投递修复合入后）起，依次合入 team/dotfiles开发 66b43e9、team/集成验证 2144593，再合入前进后的 main 74d843d。
+
+### 哪里不顺
+
+1. **冲突预测用 merge-tree 不好读**：本机 git 2.34 的 `git merge-tree <base> A B` 把冲突标记写成 diff 里的 `+<<<<<<<`，按文件数冲突要自己解析，第一次就数错了（报 0 处）。改用“在临时 detached 工作树里 `git merge --no-commit`，看 `git diff --name-only --diff-filter=U`，再 `git merge --abort`”，结果准确、也一样不碰任何分支。建议说明里把这个做法写成首选。
+2. **两两试合会漏掉语义冲突**：test.sh 的冲突（main 让 test.sh 从复制出来的程序运行，dotfiles开发 在里面跑 roles.sh，靠 `../../experts` 找内置专家）没有文本冲突，只有在合并后跑全套才暴露。这正说明第 5 关“合完再测”不可省。
+3. **角色和文件边界打架**：说明里“只解决冲突，不改功能”，但冲突和适配落在 tests/ 下（fake-agent.mjs、team.sh、repo.sh、test.sh、screen.mjs），而团队规则是“测试只改 tests/、研发只改实现”。这次由集成负责人直接解决文本冲突，测试成员做补丁、由负责人提交。建议在集成负责人说明里写明：合并冲突的解决不受成员的文件边界限制，由负责人提交。
+4. **验证员不能在 integration 分支提交**：它的简报写着“只在团队分支上提交”，于是停下来问用户。integration 分支是集成团队自己的产物，简报应把它列为允许提交的分支（或者约定验证员只交补丁，由负责人提交）。
+5. **real-agents.sh 需要已信任的目录**：临时副本所在目录两个 CLI 都没信任过，验证员停下。做法：在团队自己的工作区（两边都已信任）里运行副本中的脚本，程序取自脚本所在副本。应写进验证员说明。
+6. **“适配新界面”不只是改代码**：新界面的规则（emoji 只能在 ICONS 表里，连注释也不行；并排按钮的对齐例外写在 tests/screen.mjs 里）只有跑测试才发现，前后多了两轮。适配前应先读 docs/sidebar-design.md 和 tests/screen.mjs、tests/markdown.mjs 的规则。
+7. **基线在验证中途前进**：main 在这一轮里前进了两次（投递修复、界面重设计）。合并 main 本身很快，但每次都要重跑全套。建议：一轮验证开始后，main 的更新攒到这一轮结束再合，除非领导要求。
+8. **一次只跑一套测试很慢**：全套 11 项 + real-agents.sh 串行一轮要很久，单个失败的 3 次重跑占了大头。可以考虑：先跑和改动有关的测试，全部改完后再串行跑一次完整全套。
+9. **工作区位置没规定**：integration 分支需要一个能合并的工作树，设计只写了“临时目录”。这次放在团队工作树旁边（`…/worktrees/dotfiles-cce5443e/integration`），这样组员都能访问，验收则另建 detached 副本。应写进说明。

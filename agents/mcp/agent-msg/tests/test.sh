@@ -21,8 +21,11 @@ trap cleanup EXIT
 # The hot reload test touches markdown.mjs. Restart only our sidebar, even when
 # another suite or a live agent is using this checkout at the same time.
 export TMUX_CONFIG="${TMUX_CONFIG:-$(cd "${PROGRAM_DIR}/../../.." && pwd)/tmux/.tmux.conf}"
-cp -R "$PROGRAM_DIR" "$TEST_DIR/program"
-PROGRAM_DIR="$TEST_DIR/program"
+# Keep the relative path used by experts.mjs to discover the bundled experts.
+mkdir -p "$TEST_DIR/agents/mcp"
+cp -R "$PROGRAM_DIR/../../experts" "$TEST_DIR/agents/experts"
+cp -R "$PROGRAM_DIR" "$TEST_DIR/agents/mcp/agent-msg"
+PROGRAM_DIR="$TEST_DIR/agents/mcp/agent-msg"
 
 msg() { "${PROGRAM_DIR}/agent-msg.sh" "$@" 2>&1 || true; }
 fail() {
@@ -596,4 +599,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; 
 
 # Sizes, clients and the switch for all windows, in a tmux of its own with the hooks of tmux/.tmux.conf.
 "${PROGRAM_DIR}/tests/sidebar.sh" || fail "the sidebar tests"
+# Which type of agent a member gets, and the types of the experts.
+"${PROGRAM_DIR}/tests/roles.sh" || fail "the roles tests"
+# Confirmation boxes of members, and the trust of hooks for Codex experts.
+"${PROGRAM_DIR}/tests/prompts.sh" || fail "the prompts tests"
+# The list of questions waiting for an answer keeps no stale ones.
+"${PROGRAM_DIR}/tests/waiting.sh" || fail "the waiting tests"
 echo "agent-msg tests passed"

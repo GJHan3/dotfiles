@@ -1,13 +1,23 @@
+import { appendFileSync, existsSync } from "node:fs";
+
 // Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
 // Submitting "work" shows the line of a working agent until the next message.
 // Submitting "dialog" opens the dialog; "2" closes it; Enter would approve it by mistake.
 // A text with STUCK-ONCE ignores the first Enter, and one with STUCK all of them.
 // With FAKE_DEAF set, it shows nothing that is typed.
-// With FAKE_ASKS set, it asks something a moment after it shows its input box, as Codex does.
+// With FAKE_ASKS=1, it asks something a moment after it shows its input box, as Codex does.
+//
+// Confirmation boxes, as the real agents show them (see PROMPTS): FAKE_ASKS=<kind> opens one a
+// moment after the start, and submitting "ask-<kind>" opens one while it works.
+// - Codex (hooks, trust): a number only moves the cursor (›); Enter confirms the option there.
+// - Claude (claude-trust has no numbers: ↑/↓ and Enter; claude-setup has numbers): a number
+//   confirms at once.
+// Confirming shows "CONFIRMED <number>" and the input box again; Esc closes it with
+// "CANCELLED". FAKE_PROMPT_AGAIN=1 opens the same box once more after it was confirmed.
+// FAKE_PROMPT_STUCK=1 ignores Enter in a box, and FAKE_KEYLOG=<file> appends every key it gets.
 // FAKE_ENTER=once or a file path ignores one Enter or all while the file exists.
 // FAKE_TAIL redraws only the end, splitting the last six characters across rows.
-import { appendFileSync, existsSync } from "node:fs";
-const { FAKE_ENTER, FAKE_TAIL, FAKE_EVENTS } = process.env;
+const { FAKE_ENTER, FAKE_TAIL, FAKE_EVENTS, FAKE_SUGGESTION } = process.env;
 function event(name) {
   if (FAKE_EVENTS) appendFileSync(FAKE_EVENTS, name + "\n");
 }
@@ -20,41 +30,136 @@ function drawTail() {
   const tail = [...box.replace(/\s/g, "")].slice(-16);
   process.stdout.write("\x1b[2J\x1b[H› " + tail.slice(0, -3).join("") + "\r\n  " + tail.slice(-3).join(""));
 }
+// An idle Claude shows a dim suggestion after the cursor, outside the typed text.
+function inputPrompt() {
+  if (!FAKE_SUGGESTION) return "› ";
+  const line = "─".repeat(process.stdout.columns);
+  return `${line}\r\n❯\u00a0\x1b[2m${FAKE_SUGGESTION}\x1b[0m\r\n${line}\x1b[1A\r\x1b[2C`;
+}
 let box = "";
 let dialog = false;
 let pasting = false;
 let ignored = false;
+let prompt; // { kind, at } while a confirmation box is open
+let again = Boolean(process.env.FAKE_PROMPT_AGAIN);
+
+// Texts of real versions: Codex 0.177.4 and Claude Code 2.1.352.
+const PROMPTS = {
+  hooks: {
+    style: "codex",
+    title: ["Hooks need review", "4 hooks are new or changed.", "Hooks can run outside the sandbox after you trust them.", ""],
+    options: ["Review hooks", "Trust all and continue", "Continue without trusting (hooks won't run)"],
+    footer: "enter confirm · esc skip",
+  },
+  trust: {
+    style: "codex",
+    title: ["Folder access", process.cwd(), "Trust this folder? Codex can read, edit, and run files here, subject to your permission", "settings. Folder settings can run code automatically, even without a model request. Continue", "only if you trust these files. Your trust decision will be saved.", ""],
+    options: ["Trust and continue", "Back to Agent Command Center"],
+    footer: "enter continue · esc back · ^c quit",
+  },
+  // The same, when the folder is in a repository that is not trusted yet (see #293).
+  "trust-root": {
+    style: "codex",
+    title: ["Folder access", process.cwd(), "Trust this folder? Codex can read, edit, and run files here, subject to your permission", "settings. Folder settings can run code automatically, even without a model request. Continue", "only if you trust these files. Your trust decision will be saved.", "Trusting will apply to the repository root.", ""],
+    options: ["Trust and continue", "Back to Agent Command Center"],
+    footer: "enter continue · esc back · ^c quit",
+  },
+  "claude-trust": {
+    style: "claude",
+    numbered: false,
+    title: ["Accessing workspace:", process.cwd(), "", "Quick safety check: Is this a project you created or one you trust? (Like your own code, a", "well-known open source project, or work from your team). If not, take a moment to review what's in", "this folder first.", "", "Claude Code'll be able to read, edit, and execute files here.", ""],
+    options: ["No, exit", "Yes, I trust this folder"],
+    footer: "enter to confirm · esc to cancel",
+  },
+  "claude-setup": {
+    style: "claude",
+    title: ["Teach auto mode about your environment?", "Auto mode works better when it knows your environment. Takes about a minute.", ""],
+    options: ["Yes", "Not now", "Don't show again"],
+    footer: "enter to confirm · esc to cancel",
+  },
+};
+
+function showPrompt() {
+  const { style, title, options, footer, numbered = true } = PROMPTS[prompt.kind];
+  const mark = style === "codex" ? "›" : "❯";
+  const indent = style === "codex" ? "" : "  ";
+  const lines = [...title.map((text) => `  ${text}`), ...options.map((text, i) => `${indent}${i === prompt.at ? mark : " "} ${numbered ? `${i + 1}. ` : ""}${text}`), "", `  ${footer}`];
+  process.stdout.write(`\x1b[?25l\x1b[2J\x1b[H${lines.join("\r\n")}`);
+}
+function openPrompt(kind) {
+  if (!PROMPTS[kind]) return false;
+  prompt = { kind, at: 0 };
+  showPrompt();
+  return true;
+}
+function closePrompt(text) {
+  const { kind } = prompt;
+  prompt = undefined;
+  process.stdout.write(`\x1b[2J\x1b[H\x1b[?25h${text}\r\n› `);
+  if (again && text.startsWith("CONFIRMED")) {
+    again = false;
+    setTimeout(() => openPrompt(kind), 1000);
+  }
+}
+function promptKey(key) {
+  const { style, options, numbered = true } = PROMPTS[prompt.kind];
+  const number = /^[1-9]$/.test(key) ? Number(key) : 0;
+  if (number && numbered && number <= options.length) {
+    prompt.at = number - 1;
+    if (style === "claude") return closePrompt(`CONFIRMED ${number}`);
+    return showPrompt();
+  }
+  if (key === "\x1b[A" || key === "\x1b[B") {
+    prompt.at = (prompt.at + (key === "\x1b[A" ? options.length - 1 : 1)) % options.length;
+    return showPrompt();
+  }
+  if (key === "\r" && process.env.FAKE_PROMPT_STUCK) return;
+  if (key === "\r") return closePrompt(`CONFIRMED ${prompt.at + 1}`);
+  if (key === "\x1b") return closePrompt("CANCELLED");
+}
+
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
-process.stdout.write("\x1b[?2004h› ");
-if (process.env.FAKE_ASKS) setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
+process.stdout.write("\x1b[?2004h" + inputPrompt());
+const asks = process.env.FAKE_ASKS;
+if (asks === "1") setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
+else if (asks) setTimeout(() => openPrompt(asks), 2000);
 process.stdin.on("data", (data) => {
-  for (const part of data.split(/(\x1b\[20[01]~)/)) {
+  if (process.env.FAKE_KEYLOG) appendFileSync(process.env.FAKE_KEYLOG, data);
+  for (const part of data.split(/(\x1b\[20[01]~|\x1b\[[AB])/)) {
     if (part === "\x1b[200~") {
       pasting = true;
       event("paste");
     } else if (part === "\x1b[201~") {
       pasting = false;
       if (FAKE_TAIL) drawTail();
-    } else for (const char of part) key(char);
+    } else if (prompt && /^\x1b\[[AB]$/.test(part)) promptKey(part);
+    else for (const char of part) key(char);
   }
 });
 function key(char) {
   if (process.env.FAKE_DEAF) return; // like an agent whose input box is judged wrongly
+  if (prompt) return promptKey(char);
   if (dialog) {
     if (char !== "\r" && char !== "2") return;
     process.stdout.write(`\r\n${char === "2" ? "DISMISSED" : "APPROVED BY MISTAKE"}\r\n› `);
     dialog = false;
   } else if (char === "\r" && !pasting && ignoreEnter()) {
     // like an agent that does not take the text now
+  } else if (char === "\r" && !pasting && box.startsWith("ask-") && PROMPTS[box.slice(4)]) {
+    const kind = box.slice(4);
+    box = "";
+    process.stdout.write("\r\n  esc to interrupt"); // it works, then asks
+    setTimeout(() => openPrompt(kind), 500);
   } else if (char === "\r" && !pasting) {
     event("got " + JSON.stringify(box));
     process.stdout.write("\x1b[J");
     dialog = box === "dialog";
-    process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n› `);
+    process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n${inputPrompt()}`);
     if (box === "work") process.stdout.write("\r\n  esc to interrupt\x1b[1A\r\x1b[2C");
     box = "";
   } else {
+    if (!box && FAKE_SUGGESTION) process.stdout.write("\x1b[J");
     box += char;
     if (!FAKE_TAIL || !pasting) process.stdout.write(char.replace(/[\r\n]/, "\r\n"));
   }

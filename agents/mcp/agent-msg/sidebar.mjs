@@ -33,7 +33,8 @@ const ICONS = {
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
-  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖",
+  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥",
+  prompts: "🙋", lowRisk: "🤝",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
@@ -362,12 +363,22 @@ const plans = () => parse(read("plans.json"), {});
 const updatedAgo = (time) => (ago(time) === "now" ? "just now" : `${ago(time)} ago`);
 const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
 
+// A new task reached the team lead, which has not written a plan for it yet ("stale" in
+// plans.json): the planning icon, "planning #12", and the time on the right. Narrow, the time goes first, then the
+// number. No progress, steps, or "全部完成" of the old plan.
+function planningRows(plan, start, inline, act) {
+  const time = giving(["dim", ` ${updatedAgo(plan.stale.since)} `], 1);
+  const parts = [...start, ["text", `${ICONS.planning} `], ["question", "planning"], giving(["dim", ` #${plan.stale.question}`], 2)];
+  return { progress: { act, parts: [...parts, ...(inline ? [time] : [])], right: inline ? [] : [time] }, rows: [] };
+}
+
 // The progress of a team below it, or in a wide pane on its row ("inline"), and what happens now.
 // A click shows the plan.
 function planRows(id, indent, width, inline) {
   const plan = plans()[id];
   const act = () => ((planning = id), (scrolled = 0));
   const start = inline ? [["text", " "]] : [["rule", indent]];
+  if (plan?.stale) return planningRows(plan, start, inline, act);
   if (!plan) return { progress: { act, parts: [...start, ["dim", `${ICONS.plan} 组长还没写计划`]] }, rows: [] };
   const { steps, updated } = plan;
   const done = steps.filter(({ status }) => status === "done").length;
@@ -387,8 +398,11 @@ function buildPlan(height, width) {
   const plan = plans()[planning];
   const saved = parse(read("teams.json"), []).find(({ id }) => id === planning);
   const name = plan?.team ?? saved?.team ?? "";
-  const top = [{ ...back, act: () => (planning = "") }, {}, heading(`${ICONS.plan} ${clean(name)}`, 0, plan ? [giving(["dim", updatedAgo(plan.updated)], 1)] : [])];
+  const old = plan?.stale && plan.steps.length ? " · 旧计划" : "";
+  const top = [{ ...back, act: () => (planning = "") }, {}, heading(`${ICONS.plan} ${clean(name)}${old}`, 0, plan ? [giving(["dim", updatedAgo(plan.updated)], 1)] : [])];
   const list = [];
+  // A new task, for which the lead writes a plan; the old steps below are only for reference.
+  if (plan?.stale) list.push({ parts: [["question", `  ${ICONS.planning} new task #${plan.stale.question}, planning…`]] }, {});
   const field = (title, text, style = "text") => wrapText(clean(text), noteWidth(width) - 7).forEach((line, index) => list.push({ parts: [["dim", index ? "       " : `  ${title} `], [style, line]] }));
   if (saved?.goal) field("目标", saved.goal);
   if (plan?.now) field("当前", plan.now);
@@ -400,7 +414,7 @@ function buildPlan(height, width) {
     lines.forEach((text, index) => list.push({ parts: [[style, index ? "     " : `  ${mark} `], [status === "done" ? "dim" : "text", text]], right: index ? [] : [["dim", owner ? ` ${clean(owner)} ` : " "]] }));
     if (why) list.push(...wrapText(clean(why), noteWidth(width) - 5).map((text) => ({ parts: [["bad", `     ${text}`]] })));
   }
-  if (plan && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
+  if (plan && !plan.stale && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
   const room = Math.max(height - top.length, 1);
   const last = Math.max(list.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
@@ -481,10 +495,11 @@ const drafts = new Map(); // proposal id -> { team, members } as the user change
 const LEVELS = { ask: ["dim", ICONS.ask, "ask", "照常询问"], auto: ["question", ICONS.auto, "auto", "多数直接做，有风险时才问"], full: ["wait", ICONS.full, "full", "什么都不问，能改任何文件"] };
 // The three levels side by side; a click on one chooses it. The third element of a part is
 // what a click on it does.
-// Without colors, only the chosen one has brackets, and they part it from the others.
-const choices = (chosen, choose) =>
-  Object.entries(LEVELS).flatMap(([level, [, icon, name]], index) => {
-    const part = button(level !== chosen ? "secondary" : level === "full" ? "warn" : "primary", name, { icon, act: () => choose(level) });
+// Without colors, only the chosen one has brackets, and they part it from the others. "levels"
+// is a table like LEVELS, and "warn" the one of them that is shown as a warning when chosen.
+const choices = (chosen, choose, levels = LEVELS, warn = "full") =>
+  Object.entries(levels).flatMap(([level, [, icon, name]], index) => {
+    const part = button(level !== chosen ? "secondary" : level === warn ? "warn" : "primary", name, { icon, act: () => choose(level) });
     if (plain && level !== chosen) part[1] = ` ${icon} ${name} `;
     // Narrow, the others keep only their icon; all three can still be clicked.
     const shown = level === chosen ? [part[0], part[1], part[2]] : giving([part[0], part[1], part[2]], 7, ` ${icon} `);
@@ -823,7 +838,16 @@ async function syncAction(id) {
   draw();
 }
 // Why a sync failed, without what the card says already: "repo sync 失败：", "error:" and the like.
-const reason = (error) => clean(error).replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, "");
+// Why a sync failed, for its card: without the prefixes of agent-msg, repo and git, and without
+// addresses, which are long and say little here. The log and the leader have it in full.
+const reason = (error) =>
+  clean(error)
+    .replace(/^repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*/, "")
+    .replace(/Repo command failed:\s*(?:\w+Error\b)?/gi, " ")
+    .replace(/\b(?:fatal|error):/gi, " ")
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "…")
+    .replace(/\s+/g, " ")
+    .trim();
 function syncRows(width) {
   const STEPS = { init: "init", sync: "sync", start: "branch", open: "open" };
   const inside = noteWidth(width) - 4;
@@ -930,6 +954,34 @@ async function clearCounts() {
   [counted, limited] = [0, ""];
 }
 
+// Whether leaders may answer the confirmation boxes of their members, see prompts.mjs, and the
+// last answers they gave.
+// The keys are the saved values; the rows are like those of LEVELS, for choices().
+const PROMPT_LEVELS = {
+  notify: ["dim", ICONS.notice, "Notify", "成员停在确认框上时通知领导，由你去回答"],
+  low: ["question", ICONS.lowRisk, "Low risk", "领导可代答低风险的：信任团队自己的工作区、内容已信任过的钩子"],
+  all: ["wait", ICONS.full, "All", "领导可代答所有确认框，每次都会通知你"],
+};
+function promptRows(width) {
+  const saved = settings().prompts;
+  const level = saved in PROMPT_LEVELS ? saved : "notify";
+  const answers = read("prompt-answers.jsonl").split("\n").filter(Boolean).slice(-3).map((line) => parse(line, {})).reverse();
+  const [style, , , note] = PROMPT_LEVELS[level];
+  // The last answers of the leaders, newest first: ICONS.checked or ICONS.error, and the lines after it under the text.
+  const answer = ({ time = "", by, team, member, choice, option = "", result }) => {
+    const ok = result === "ok";
+    const text = `${ok ? ICONS.checked : ICONS.error} ${String(time).slice(11, 16)} ${clean(by)} 代答 ${clean(team)}:${clean(member)} → ${clean(choice)}. ${clean(option)}${ok ? "" : " failed"}`;
+    return wrapText(text, noteWidth(width) - 2, 3).map((line) => ({ parts: [[ok ? "dim" : "bad", `  ${line}`]] }));
+  };
+  return [
+    {},
+    { parts: [["text", `  ${ICONS.prompts} `], ["bold", "成员确认框"]] },
+    { parts: [["text", "  "], ...choices(level, (key) => saveSettings({ prompts: key }), PROMPT_LEVELS, "all")] },
+    ...wrapText(note, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
+    ...answers.flatMap(answer),
+  ];
+}
+
 function buildSettings(height, width) {
   const { minutes, teamMessages, messages } = limits();
   const most = (count) => (count ? `${count} 条` : "不限制");
@@ -956,6 +1008,7 @@ function buildSettings(height, width) {
     { parts: [["text", `  ${ICONS.team} `], ["bold", "组队默认权限"]] },
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     { parts: [[style, `  ${text}`]] },
+    ...promptRows(width),
   ];
   const last = Math.max(list.length - height, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
@@ -963,7 +1016,7 @@ function buildSettings(height, width) {
   return list.slice(scrolled, scrolled + height);
 }
 
-const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server);
+const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server).sort((a, b) => Boolean(a.companion) - Boolean(b.companion)); // a companion proposal after the leader's own
 
 // The last entry of each message, which has its final status, oldest first. Scrolling draws
 // often, so the file is read again only after a change.
@@ -1025,11 +1078,25 @@ function buildMessage(height, width) {
   return [{ parts: [...back.parts, giving(["dim", ` ${more}`], 1)], right: [copy], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
+// On the title of 等待回复: empties the list after a second click. Like the right side of
+// heading(): a space before the button, whose own spaces are its margin.
+let clearing = false;
+function clearWaitingButton(count) {
+  if (!count) return (clearing = false), {};
+  const act = async () => {
+    if (!clearing) return void (clearing = true);
+    clearing = false;
+    await run(script, ["clear-waiting"]);
+    draw();
+  };
+  return { right: [["text", " "], button("danger", clearing ? "! Clear?" : "! Clear")], rightAct: act };
+}
+
 function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
-  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered);
+  const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered && !question.superseded);
   // Who asks whom; a session that both share is shown once, and this session not at all.
   // With another machine, only its name is shown; the full names are in the message itself.
   const route = (entry) => {
@@ -1103,7 +1170,8 @@ function build(height, width) {
         if (plan) out.push(...(wide ? [] : [plan.progress]), ...plan.rows);
         // Nobody works and nobody waits for the user. With steps of the plan left, the members wait
         // for something, such as a command in the background; else only the user can go on.
-        if (pause && inside.every((agent) => agent.state === "ready")) {
+        // Not while the lead plans a new task: the team has one then.
+        if (pause && inside.every((agent) => agent.state === "ready") && !plans()[teamIds.get(team)]?.stale) {
           const steps = plans()[teamIds.get(team)]?.steps ?? [];
           const hint = steps.some(({ status }) => status !== "done") ? `${ICONS.work} 计划未完成，成员都在等` : `${ICONS.idleTeam} 全队待命，等你派任务`;
           out.push({ parts: [["rule", under], ["wait", cut(hint, width - widthOf([["rule", under]]))]] });
@@ -1156,6 +1224,7 @@ function build(height, width) {
   }
 
   section("等待回复", questions.length, questions.length ? [] : [["dim", "none"]]);
+  Object.assign(out.at(-1), clearWaitingButton(questions.length));
   for (const question of questions) out.push(...card(question, question.delivered, question.reminded));
 
   if (jobs.length) {

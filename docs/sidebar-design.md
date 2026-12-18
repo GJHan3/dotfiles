@@ -74,6 +74,7 @@ const ICONS = {
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
+  prompts: "🙋", lowRisk: "🤝",
 };
 ```
 
@@ -131,6 +132,10 @@ const ICONS = {
 | ✋ 询问 | 🔒 ask | U+1F512 | 权限：照常询问 |
 | 🤖 自动 | 🤖 auto | U+1F916 | 权限：自动（不变） |
 | 🔓 完全 | 🔓 full | U+1F513 | 权限：完全（不变） |
+| 成员确认框 | 🙋 | U+1F64B | 设置页“成员确认框”标题（集成时补） |
+| 只通知 | 📢 Notify | U+1F4E2 | 确认框：只通知领导（复用 notice） |
+| 低风险 | 🤝 Low risk | U+1F91D | 确认框：领导可代答低风险的（集成时补） |
+| 全部 | 🔓 All | U+1F513 | 确认框：领导可代答全部，选中时警告色（复用 full） |
 | ★ | ⭐ | U+2B50 | lead，组长 |
 | 🏛 | 📐 | U+1F4D0 | arch，架构 |
 | ♛ Leader | 👑 | U+1F451 | owner，打开团队的领导 |

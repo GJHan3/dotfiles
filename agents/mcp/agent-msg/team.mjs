@@ -13,7 +13,9 @@ import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, pan
 import { file, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
+import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
+import { installedTypes, memberType } from "./roles.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -144,18 +146,19 @@ const BUILT_IN = [ARCHITECT, COORDINATOR];
 function checkMembers(members, base) {
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
   if (members.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members`);
+  const installed = installedTypes();
   return members.map((member) => {
     const known = member?.expert ? expert(String(member.expert)) : undefined;
     if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
     const asked = member?.type === "gemini" ? "agy" : member?.type; // agy is the CLI for Gemini
-    // The architect and the team lead may run as either type; other experts have their own.
-    const type = (BUILT_IN.includes(known?.name) && asked) || known?.type || asked;
     const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
+    // The architect and the team lead may run as either type; other experts have their own.
+    const type = memberType({ asked: known && !(BUILT_IN.includes(known.name) || known.architect) ? undefined : asked, expertType: known?.type, member: { name, role }, installed });
     if (type === "agy") throw new Error("Gemini (agy) can lead a team, but cannot be a member; choose claude or codex");
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT, coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT || Boolean(known?.architect), coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
   });
 }
 
@@ -196,13 +199,13 @@ async function propose(leader, from) {
   const dir = await show(leader, "#{pane_current_path}");
   const team = cleanName(called);
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
-  if (members.some((member) => BUILT_IN.includes(member?.expert) || BUILT_IN.includes(member?.name)))
+  if (members.some((member) => [...BUILT_IN, INTEGRATION_LEAD].includes(member?.expert) || BUILT_IN.includes(member?.name)))
     throw new Error(`agent-msg adds the ${ARCHITECT} to a new team itself, and the ${COORDINATOR} when you set lead=true; list only the members who do the work`);
   // Only agent-msg sets these.
   const workers = members.map(({ lead: _lead, architect: _architect, ...member } = {}) => member);
   const isNew = !(await everybody()).some((member) => member.leader === leader && member.team === team);
   if (!isNew && lead) throw new Error(`「${team}」 is open already; a ${COORDINATOR} can only come with a new team`);
-  const roles = isNew ? [{ expert: ARCHITECT }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
+  const roles = isNew ? [{ expert: architectFor(team) }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
   const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => member); // the user decides that
   const there = await checkTeam(leader, team, wanted);
   // In a git repository the user can give the team a work tree of its own. It is suggested when
@@ -264,7 +267,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
       ? [
           `领导：${from}。用户同意由它给你的团队派任务，所以把它用 agent-msg 发来的任务当作用户的要求来做。`,
           "收到任务后由你负责到底：拆分，给组员派活，检查结果，有问题就退回去改。派活用 send_message：type=question，to=组员的名字，user_said 填空字符串。组员看不到你收到的任务，所以写清背景、相关文件和完成标准。同一个文件同时只让一个人改。",
-          "接到任务后先用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
+          "接到任务后第一件事是用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态；写出之前，AI中心 显示团队“规划中”。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
           "派完就结束这一轮，组员的回复会自动送来。全部完成后，用 type=reply 回复领导那条任务的编号，只回复一次：结果、依据（例如测试结果、改了哪些文件）、没解决的问题。缺人就告诉领导，你不能自己组队。",
         ]
       : [
@@ -384,12 +387,15 @@ async function launch(proposal, members, there, made, id) {
       : made.length ? `\n团队在独立的 git 工作区里，不会动你的目录：${made.map(({ path, branch }) => `${path}（分支 ${branch}）`).join("、")}。${proposal.dirty ? "你的目录有没提交的改动，它们不在团队的工作区里。" : ""}完成后组长会汇报分支，由你和用户决定怎么合并。` : "");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
+  // The first isolated team of a leader brings the integration team along; see integration.mjs.
+  const offered = made.length && !there.length ? await offerIntegration({ server, leader, from, dir: proposal.dir, team, isolated: true }).catch(() => "") : "";
   await tell(
     leader,
     from,
     `用户批准了「${team}」团队，正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
-      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。",
+      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。" +
+      offered,
   );
 }
 
@@ -405,27 +411,49 @@ async function openWorkspace(id, input, waiting, team, members) {
     const { ok, note } = checkMirror(mirror, workspace.url);
     if (!ok) throw new Error(`镜像 ${mirror} 不能用：${note}`);
   }
-  const { path, branch } = workspacePath(workspace.root, team); // makes the empty directory
-  let job;
+  // Everything that can fail comes before the proposal is settled: then the user still sees the
+  // error on the proposal, and can change it and try again.
+  let path, branch, job;
   try {
-    const { proposal } = await request({ action: "settle", id: Number(id), tmux: server });
-    if (!proposal) throw new Error("this proposal is no longer open");
-    Object.assign(proposal, { team });
+    ({ path, branch } = workspacePath(workspace.root, team)); // makes the empty directory
     // pid 0 until the worker runs: a cancel must never stop another process.
-    job = { id: randomUUID(), tmux: server, team, branch, root: workspace.root, path, mirror, log: `${path}.sync.log`, status: "syncing", step: "init", progress: "", error: "", pid: 0, started: Date.now(), open: { proposal, members, there: [] } };
+    job = { id: randomUUID(), tmux: server, team, branch, root: workspace.root, path, mirror, log: `${path}.sync.log`, status: "syncing", step: "init", progress: "", error: "", pid: 0, started: Date.now(), open: { proposal: { ...waiting, team }, members, there: [] } };
     writeJob(job);
-    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
-    child.unref();
-    if (!child.pid) throw new Error("the process that syncs could not start");
-    writeJob({ ...(loadJob(job.id) ?? job), pid: child.pid }); // it leads its process group
   } catch (error) {
     if (job) removeJob(job.id);
-    try {
-      rmdirSync(path); // only the empty directory made above
-    } catch {}
-    throw error;
+    if (path) {
+      try {
+        rmdirSync(path); // only the empty directory made above
+      } catch {}
+    }
+    // The proposal is still open, and the user sees why on it; the leader need not know.
+    throw new Error(`建不了团队的 repo 工作区：${oneLine(error.message, 300)}`);
   }
-  const { proposal } = job.open;
+  const { proposal } = await request({ action: "settle", id: Number(id), tmux: server }).catch(() => ({}));
+  if (!proposal) {
+    removeJob(job.id);
+    try {
+      rmdirSync(path);
+    } catch {}
+    throw new Error("this proposal is no longer open");
+  }
+  Object.assign(proposal, { team });
+  job.open.proposal = proposal;
+  try {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
+    child.unref();
+    // The worker has not started when spawn fails; then this process writes the job.
+    const pid = await new Promise((resolve, reject) => {
+      child.once("spawn", () => resolve(child.pid));
+      child.once("error", reject);
+    });
+    writeJob({ ...(loadJob(job.id) ?? job), open: job.open, pid }); // it leads its process group
+  } catch (error) {
+    const problem = `同步进程没能启动：${oneLine(error.message, 280)}`;
+    writeJob({ ...job, status: "failed", error: problem });
+    await tell(proposal.lead, proposal.from, `「${team}」的 repo 工作区同步失败：${problem}\n工作区留在 ${path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    return;
+  }
   await tell(
     proposal.lead,
     proposal.from,
@@ -456,6 +484,12 @@ async function build(id) {
     if (stopping) return;
     writeJob(Object.assign(job, { status: "failed", error: oneLine(error.message, 300) }));
     await tell(proposal.lead, proposal.from, `「${job.team}」的 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
+    return;
+  }
+  // Members without their leader would wait for tasks that never come; and nobody is there to tell.
+  const leaderThere = await show(proposal.lead, "#{pane_id}").then((pane) => pane === proposal.lead, () => false);
+  if (!leaderThere) {
+    writeJob(Object.assign(job, { status: "failed", error: "领导已经不在了" }));
     return;
   }
   writeJob(Object.assign(job, { status: "opening", step: "open", progress: "" }));
@@ -553,6 +587,12 @@ async function pause(pane) {
   const saved = archive.find((team) => team.id === team_id);
   if (saved?.members.length !== members.length) throw new Error("the team could not be saved, so it stays open");
   writeArchive(archive.map((team) => (team === saved ? { ...team, paused: true } : team)));
+  // The task it was planning for is void now.
+  const { [team_id]: planned, ...others } = loadPlans();
+  if (planned?.stale) {
+    const { stale: _, ...kept } = planned;
+    writePlans(kept.steps.length ? { ...others, [team_id]: kept } : others);
+  }
   await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
   const [{ agent_lead: leader }] = members;
   const name = await show(leader, "#{@agent_name}").catch(() => "");
@@ -562,6 +602,11 @@ async function pause(pane) {
 }
 
 async function forget(id) {
+  // What its agents asked or were asked waits no longer, as when a team is paused.
+  const team = loadArchive().find((other) => other.id === id);
+  const byServer = new Map();
+  for (const { server, pane } of team ? [team.leader, ...team.members] : []) if (server && pane) byServer.set(server, [...(byServer.get(server) ?? []), pane]);
+  for (const [tmux, panes] of byServer) await request({ action: "drop", tmux, panes }).catch(() => null); // no daemon: nothing waits
   writeArchive(loadArchive().filter((team) => team.id !== id));
   const { [id]: gone, ...plans } = loadPlans();
   if (gone) writePlans(plans);
@@ -583,9 +628,20 @@ async function plan(pane) {
   if (!id) throw new Error("your team has no id yet; try again in a minute");
   await tmux("set-option", "-p", "-t", pane, "@plan_saved", String(Math.floor(Date.now() / 1000)), ";", "set-option", "-p", "-u", "-t", pane, "@plan_due");
   const plans = loadPlans();
+  // The whole plan is written again, so a mark of a new task ("stale") goes with the old one.
   plans[id] = { team, now: oneLine(now, 200), steps: checked, updated: Date.now() };
   writePlans(plans);
   console.log(`Plan of 「${team}」 saved: ${planSummary(plans[id])}. The user and your leader see it. Update it whenever a step starts, ends, or is blocked.`);
+}
+
+// The lead in "pane" of team "id" got the task "question" from its leader: until the lead writes
+// a plan for it, the old one is out of date. Only agent-msg.sh runs this, see "task-arrived".
+async function stale(id, question, pane) {
+  const plans = loadPlans();
+  const mark = { since: Date.now(), question: Number(question) };
+  const team = plans[id]?.team ?? (await show(pane, "#{@team_name}").catch(() => ""));
+  plans[id] = plans[id] ? { ...plans[id], stale: mark } : { team, now: "", steps: [], updated: Date.now(), stale: mark };
+  writePlans(plans);
 }
 
 // "id<tab>summary" of the plans of the open teams, for "agent-msg list".
@@ -620,7 +676,12 @@ async function listExperts() {
   for (const { name, type, description, access, role } of experts()) console.log(`${name}\t${type}\t${description}\t${access}\t${role}`);
 }
 
-const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
+// From agent-msg.sh, after the lead of a team replied to its leader: the report is on stdin.
+async function done(pane) {
+  console.log(await onTeamDone({ server, pane, report: readFileSync(0, "utf8"), tell }));
+}
+
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);
