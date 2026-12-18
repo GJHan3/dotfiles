@@ -175,11 +175,11 @@ read_screen() {
   parse_screen < <(tmux display-message -p -t "$1" "$SCREEN_FORMAT" \; capture-pane -p -t "$1")
 }
 parse_screen() {
-  local y line i=0
-  SESSION='' TITLE='' CURSOR_X='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
-  IFS='|' read -r CURSOR_X y CURSOR_ON IN_MODE SESSION TITLE
+  local line i=0
+  SESSION='' TITLE='' CURSOR_X='' CURSOR_Y='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
+  IFS='|' read -r CURSOR_X CURSOR_Y CURSOR_ON IN_MODE SESSION TITLE
   while IFS= read -r line; do
-    if ((i < y)); then ABOVE+=$'\n'$line; elif ((i == y)); then BOX=$line; else BELOW+=$'\n'$line; fi
+    if ((i < CURSOR_Y)); then ABOVE+=$'\n'$line; elif ((i == CURSOR_Y)); then BOX=$line; else BELOW+=$'\n'$line; fi
     i=$((i + 1))
   done
 }
@@ -1026,8 +1026,11 @@ submitted() {
 # that wrapped lines and indents do not matter: the lines between the borders above and below
 # the cursor; without them, the line of the cursor and the lines next to it up to an empty one.
 box_text() {
-  local rest=${ABOVE//[!$'\n']/} text
-  text=$(printf '%s\n%s%s\n' "$ABOVE" "$BOX" "$BELOW" | awk -v cursor=$((${#rest} + 2)) '
+  local text
+  # ABOVE has one line per row above the cursor, so the cursor is on line CURSOR_Y + 2 here
+  # (after the empty first line). Counting the newlines of ABOVE with ${ABOVE//[!$'\n']/} takes
+  # time that grows with the square of the screen when it holds multibyte text: seconds per call.
+  text=$(printf '%s\n%s%s\n' "$ABOVE" "$BOX" "$BELOW" | awk -v cursor=$((CURSOR_Y + 2)) '
     { line[NR] = $0 }
     END {
       for (i = cursor - 1; i >= 2; i--) if (index(line[i], "────")) { top = i; break }
