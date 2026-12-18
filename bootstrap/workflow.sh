@@ -257,6 +257,11 @@ print_post_install_notes() {
   else
     print_missing_command_warning "Lark Whiteboard CLI" whiteboard-cli "Whiteboard rendering workflows are unavailable until it is installed." "npm i -g @larksuite/whiteboard-cli@latest"
   fi
+  if command_runs gh --version && ! gh auth status >/dev/null 2>&1; then
+    print_status_header NEXT "GitHub CLI"
+    print_command_hint "Run:" "gh auth login"
+    printf '  Sign in to GitHub from the browser or with a token.\n'
+  fi
   if need_cmd sshfs; then
     print_status_header INFO "SSHFS for Yazi is ready"
     [[ "$CURRENT_OS" != macos ]] || printf '  If mounts are blocked, allow macFUSE in System Settings -> Privacy & Security.\n'

@@ -38,20 +38,7 @@ release_is_current() {
 }
 
 install_neovim_ubuntu() {
-  install_neovim_release neovim/neovim
-}
-
-# For glibc older than the official builds need (bootstrap/requirements.tsv): the Neovim
-# project's own builds for older systems, in neovim/neovim-releases ("Unsupported Nvim
-# releases", glibc 2.17), with the same asset names.
-install_neovim_compat() {
-  install_neovim_release neovim/neovim-releases
-}
-
-# Usage: install_neovim_release <owner/repo>: its latest release, or "stable" if that cannot
-# be found out.
-install_neovim_release() {
-  local repo=$1 arch archive_name download_url tmp_archive install_dir version tag=stable
+  local arch archive_name download_url tmp_archive install_dir version
   should_install_cmd nvim || return 0
   arch="$(detect_arch)" || return 1
   case "$arch" in
@@ -59,12 +46,11 @@ install_neovim_release() {
     arm64) archive_name=nvim-linux-arm64.tar.gz ;;
     *) echo "Skipping Neovim install: unsupported architecture $(uname -m)" >&2; return 1 ;;
   esac
-  version="$(latest_github_version "https://api.github.com/repos/${repo}/releases/latest" || true)"
+  version="$(latest_github_version https://api.github.com/repos/neovim/neovim/releases/latest || true)"
   if release_is_current nvim "$version"; then
     return 0
   fi
-  ! is_release_version "$version" || tag="v${version}"
-  download_url="https://github.com/${repo}/releases/download/${tag}/${archive_name}"
+  download_url="https://github.com/neovim/neovim/releases/download/stable/${archive_name}"
   tmp_archive="/tmp/${archive_name}"
   install_dir="${HOME}/.local/opt/nvim-linux-${arch}"
   retry curl -fL "$download_url" -o "$tmp_archive" || return 1
@@ -77,13 +63,44 @@ install_neovim_release() {
 
 # Download, unpack, verify, and install binaries from one release asset.
 # Usage: unpack_github_release <url> <work-dir> <binary>...
+# The SHA-256 of a file, with sha256sum (Linux) or shasum -a 256 (macOS).
+file_sha256() {
+  local output
+  if need_cmd sha256sum; then
+    output="$(sha256sum "$1")" || return 1
+  else
+    output="$(shasum -a 256 "$1")" || return 1
+  fi
+  printf '%s\n' "${output%% *}"
+}
+
+# Check a downloaded archive against the line for exactly its name in a checksums file of the
+# release, as "<sha256>  <name>". Fails when the line is missing or the sums differ.
+verify_release_checksum() {
+  local archive=$1 checksums_url=$2 checksums expected actual name=${1##*/}
+  checksums="$(fetch_url "$checksums_url")" || { echo "Could not download ${checksums_url##*/}." >&2; return 1; }
+  expected="$(printf '%s\n' "$checksums" | awk -v name="$name" '{ file = $2; sub(/^\*/, "", file) } file == name && NF == 2 { print tolower($1); exit }')"
+  [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "${checksums_url##*/} has no SHA-256 for ${name}." >&2; return 1; }
+  actual="$(file_sha256 "$archive")" || return 1
+  [[ "$actual" == "$expected" ]] || { echo "SHA-256 of ${name} does not match ${checksums_url##*/}: ${actual}, expected ${expected}." >&2; return 1; }
+}
+
+# Usage: unpack_github_release [--checksums <url>] <url> <work_dir> <binary>...
 unpack_github_release() {
+  local checksums_url=""
+  if [[ "${1:-}" == --checksums ]]; then
+    checksums_url=$2
+    shift 2
+  fi
   local url=$1 work_dir=$2 archive unpacked binary binary_path
   shift 2
   archive="${work_dir}/${url##*/}"
   unpacked="${work_dir}/unpacked"
   mkdir -p "$unpacked" "${HOME}/.local/bin" || return 1
   retry curl -fL "$url" -o "$archive" || return 1
+  if [[ -n "$checksums_url" ]]; then
+    verify_release_checksum "$archive" "$checksums_url" || return 1
+  fi
   case "$archive" in
     *.tar.gz) tar -C "$unpacked" -xzf "$archive" || return 1 ;;
     *.zip) unzip -q "$archive" -d "$unpacked" || return 1 ;;
@@ -106,8 +123,17 @@ unpack_github_release() {
 # Usage: install_github_release <label> <owner/repo> <x86_64-asset> <arm64-asset> <binary>...
 # {version} in an asset name is replaced with the release version. The first
 # binary is the main command and decides whether the tool is already current.
+# Usage: install_github_release [--checksums <asset name>] <label> <owner/repo> <x86_64 asset>
+# <arm64 asset> <binary>...; {version} in the asset names stands for the latest version. With
+# --checksums, the archive is checked against that checksums file of the release first.
 install_github_release() {
-  local label=$1 repo=$2 asset_x86_64=$3 asset_arm64=$4 asset version work_dir result=0
+  local checksums=""
+  if [[ "${1:-}" == --checksums ]]; then
+    checksums=$2
+    shift 2
+  fi
+  local label=$1 repo=$2 asset_x86_64=$3 asset_arm64=$4 asset version work_dir result=0 base
+  local -a verify=()
   shift 4
   # An apt copy is usually much older, so it does not count as installed.
   should_install_cmd "$1" || need_apt_package "$1" || return 0
@@ -122,8 +148,10 @@ install_github_release() {
     return 0
   fi
 
+  base="https://github.com/${repo}/releases/download/v${version}"
+  [[ -z "$checksums" ]] || verify=(--checksums "${base}/${checksums//\{version\}/$version}")
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-release.XXXXXX")" || return 1
-  unpack_github_release "https://github.com/${repo}/releases/download/v${version}/${asset//\{version\}/$version}" "$work_dir" "$@" || result=1
+  unpack_github_release ${verify[@]+"${verify[@]}"} "${base}/${asset//\{version\}/$version}" "$work_dir" "$@" || result=1
   rm -rf "$work_dir"
   return "$result"
 }
@@ -158,6 +186,11 @@ install_fzf_ubuntu() {
 install_lazygit_ubuntu() {
   install_github_release LazyGit jesseduffield/lazygit \
     "lazygit_{version}_linux_x86_64.tar.gz" "lazygit_{version}_linux_arm64.tar.gz" lazygit
+}
+
+install_gh_ubuntu() {
+  install_github_release --checksums "gh_{version}_checksums.txt" "GitHub CLI" cli/cli \
+    "gh_{version}_linux_amd64.tar.gz" "gh_{version}_linux_arm64.tar.gz" gh
 }
 
 install_yazi_ubuntu() {

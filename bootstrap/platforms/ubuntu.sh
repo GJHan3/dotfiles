@@ -14,8 +14,9 @@ collect_apt_manifest_row() {
 run_ubuntu_release_installers() {
   tool_selected tmux && run_optional_step Tmux install_tmux_ubuntu
   tool_selected fzf && run_optional_step fzf install_fzf_ubuntu
-  tool_selected neovim && install_tool_or_fallback neovim Neovim install_neovim_ubuntu
+  tool_selected neovim && run_optional_step Neovim install_neovim_ubuntu
   tool_selected lazygit && run_optional_step LazyGit install_lazygit_ubuntu
+  tool_selected gh && run_optional_step "GitHub CLI" install_gh_ubuntu
   tool_selected stylua && run_optional_step StyLua install_stylua_ubuntu
   tool_selected yazi && run_optional_step Yazi install_yazi_ubuntu
   tool_selected agy && run_optional_step "Antigravity CLI" install_agy_ubuntu
@@ -28,13 +29,13 @@ needs_admin_ubuntu() {
   [[ $UPDATE_ONLY -eq 0 ]] || return 0
   for_each_manifest_tool collect_apt_manifest_row
   (( ${#APT_PACKAGES[@]} == 0 )) || return 0
-  if tool_selected node && ! tool_requirement_unmet node && ! need_apt_package nodejs; then return 0; fi
+  if tool_selected node && ! need_apt_package nodejs; then return 0; fi
   if tool_selected tailscale && { [[ ! -f "$TAILSCALE_SOURCE_FILE" ]] || ! need_apt_package tailscale; }; then return 0; fi
   return 1
 }
 
 install_packages_ubuntu() {
-  local can_install_tailscale=0 package node_installer=""
+  local can_install_tailscale=0 package node_fallback=0
   local -a APT_PACKAGES=()
 
   if tool_selected lazygit && [[ -f /etc/apt/sources.list.d/lazygit-team-ubuntu-release-jammy.list ]]; then
@@ -43,13 +44,10 @@ install_packages_ubuntu() {
       record_install_failure lazygit "could not remove the old LazyGit PPA"
     fi
   fi
-  # Node.js: NodeSource, or the official binary where the system is too old for it
-  # (bootstrap/requirements.tsv) or NodeSource failed.
+  # Node.js from NodeSource, or the official binary if NodeSource failed.
   if tool_selected node; then
-    if tool_requirement_unmet node; then
-      node_installer=$TOOL_FALLBACK
-    elif ! ensure_nodesource_ubuntu; then
-      node_installer=install_node_official_tarball
+    if ! ensure_nodesource_ubuntu; then
+      node_fallback=1
     elif should_install_apt_package nodejs; then
       APT_PACKAGES+=(nodejs)
     fi
@@ -89,11 +87,7 @@ install_packages_ubuntu() {
       fi
     fi
   fi
-  if [[ "$node_installer" == - ]]; then
-    print_warning "Node.js skipped" "It needs ${TOOL_REQUIREMENT} ${TOOL_MINIMUM}, and this system has ${TOOL_HAVE}; install it by hand if you need it."
-  elif [[ -n "$node_installer" ]]; then
-    run_optional_step "Node.js" "$node_installer"
-  fi
+  (( node_fallback == 0 )) || run_optional_step "Node.js" install_node_official_tarball
   refresh_command_paths
   if tool_selected fd && ! need_cmd fd && [[ -x /usr/bin/fdfind ]]; then
     if ! { mkdir -p "${HOME}/.local/bin" && ln -sfn /usr/bin/fdfind "${HOME}/.local/bin/fd"; }; then
