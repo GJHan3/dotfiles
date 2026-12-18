@@ -655,6 +655,31 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
    - `looksLikeMirror(dir)`（repo.mjs）只用 stat，不跑 git：`.repo/manifests.git` 存在，并且 `.repo/project-objects` 或 `.repo/worktrees` 下至少有一个 `*.git`；`--mirror` 镜像则是 `.repo/manifests.git` 加顶层至少一个 `*.git` 目录。每个列表最多查前 200 个子目录。真正的判断仍以 checkMirror 为准。
    - 测试：空的 `.repo`（没 sync）在浏览页被拒、底部有原因；合格的普通工作区和 `--mirror` 能选，列表里有 🪞。
 
+7. （#1069，用户：“不是提示，直接不让”）**撤销**上面第 1、2 条和 #1010 的“普通工作区也接受”：
+   - 镜像只接受 `repo init --mirror` 建的、已经 sync 过的镜像。`checkMirror` 恢复原来的规则：`repo.mirror = true`，并且至少有一个项目。普通工作区、`--worktree` 工作区、partial 或 depth 工作区一律拒绝，Use this、Open 都不可用。
+   - 去掉 `Use leader ws` 按钮和 No mirror 那一项（设置页 📦 Repo 小节少这一行），存储里也没有 `noMirror`。没有镜像时和现在一样：开关 on，镜像行 `none`，加“会从服务器完整下载”的 🔔 提醒。
+   - 上面第 6 条的 `looksLikeMirror` 只认 `--mirror` 的布局，🪞 只标真正的镜像。
+   - 15.1 的实证仍保留，作为“为什么普通工作区可以当 `--reference` 来建镜像”的依据。15.2、15.3、15.4 里关于 workspace 类型、No mirror、Use leader ws 的内容作废。
+8. **How to mirror 卡片**（#1066、#1069）。选到普通 repo 工作区被拒时，原因写“这是普通 repo 工作区，不能当镜像”，旁边一个 `How to mirror` 按钮，打开一页命令卡片。
+   - 卡片出现在三处：镜像浏览页的底部原因行；设置页 Mirrors 列表里以前记住的普通工作区（标 ❌“不是 --mirror 镜像”，可以 Clear）；申请页记住的镜像失效、而且是普通工作区时的镜像行。
+   - 卡片内容（repo-view.mjs，界面英文标题，说明中文）：用这个工作区的真实值填好的命令，每行一条完整命令，加上中文说明，另有一个 `📎 Copy` 按钮复制全部命令（换行分隔，和 Buildroot 的 Copy 同一做法）。AI Hub 只显示，不执行。
+     ```
+     mkdir -p ~/mirror/<工作区名> && cd ~/mirror/<工作区名>
+     repo init --mirror -u <url> -b <branch> -m <file> [-g <groups>] --reference=<工作区> --dissociate
+     repo sync -j8
+     ```
+     说明：从这个工作区借对象，只从服务器补缺的；`--dissociate` 让镜像把对象拷成自己的，之后原工作区怎么 gc 都不影响镜像；以后在镜像里定期 `repo sync`；建好后回到申请页点 Pick 选这个新目录。`--dissociate` 是 repo v1.13.0（2018，提交 09f0abb）加的，更旧的 repo 没有它，镜像会一直依赖原工作区，卡片里写一句“repo 太旧时先升级 repo”。
+   - 取值（repo.mjs `mirrorRecipe(ws) => { commands: string[], notes: string[] }`，只读文件，不跑 repo）：
+     - `-u`：`<ws>/.repo/manifests.git/config` 的 `remote.origin.url`。
+     - `-b`：同一文件的 `branch.default.merge`，去掉 `refs/heads/`。
+     - `-m`：`<ws>/.repo/manifest.xml`。新版 repo 里它是 `<include name="X"/>`，取 X；旧版是符号链接，取链接目标的文件名。
+     - `-g`：`manifest.groups`，只有在它不是 repo 的默认值（空、`default`，或 `default,platform-<系统>`）时才加。
+     - 读不到的值在命令里写成 `<url>` 这样的占位符，说明里提一句“这一项读不到，请自己填”。
+     - 路径和值都用单引号转义，目标目录用绝对路径，`~/mirror/<名>` 只出现在说明里。
+     - 镜像带不带 `-g`、partial 和 depth 工作区作参考时的结果，以测试成员的实证为准，到时候再修改本条。
+   - 工作区状态检查（在拒绝原因下面加 dim 说明，同样附上卡片入口）：partial clone 或 depth（`.repo/manifests.git/config` 的 `repo.partialclone`、`repo.depth`）时写“这个工作区是 partial/浅克隆，借到的对象少”；有 `.repo/**/*.lock` 或 `.repo/repo/.lock` 时写“这个工作区可能正在 sync，等它结束再建镜像”；manifest 地址和领导的不同时写“manifest 地址和领导的不同：建出的镜像只有同名项目能借”。
+   - 测试：普通工作区被拒且出现命令卡片；命令里的值从工作区正确读出；有 groups 时带 `-g`、默认 groups 时不带；`--mirror` 镜像照常可选；没 sync 的空镜像被拒；设置页旧记录里的普通工作区标无效、能 Clear、有卡片入口；状态检查的三种提示。
+
 下面 15.2、15.4、15.5、15.6 里关于 Isolate 和 Buildroot 的行、键、草图和建议以本节为准，作废。
 
 ### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
