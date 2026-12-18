@@ -84,15 +84,16 @@ function hasProject(dir, depth = 1) {
   } catch {
     return false;
   }
-  const dirs = entries.filter((entry) => entry.isDirectory() && entry.name !== ".repo");
+  const dirs = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")); // .repo, and the .git of a checkout
   if (dirs.some(({ name }) => name.endsWith(".git"))) return true;
   return depth < 3 && dirs.some(({ name }) => hasProject(join(dir, name), depth + 1));
 }
 
-// Whether repo can borrow objects from a directory with --reference: { ok, note, kind }. kind is
-// "mirror" for one made by "repo init --mirror", "workspace" for a repo workspace with its
-// projects in .repo/project-objects or .repo/worktrees (see project.py in repo). Quick enough to
-// call whenever the sidebar draws. url is the manifest of the leader's workspace.
+// Whether a directory is a mirror made by "repo init --mirror" that was synced: { ok, note, kind }.
+// kind is "mirror", "workspace" for an ordinary repo workspace (also --worktree, partial or
+// depth: none of them is taken), or "none"; with "workspace" the sidebar shows how to make a
+// mirror from it. Quick enough to call whenever the sidebar draws. url is the manifest of the
+// leader's workspace.
 const checked = new Map(); // "dir url" -> { time, result }
 const CHECK_MS = 5000;
 export function checkMirror(dir, url) {
@@ -101,16 +102,111 @@ export function checkMirror(dir, url) {
   if (cached && Date.now() - cached.time < CHECK_MS) return cached.result;
   const config = join(dir, ".repo/manifests.git/config");
   let result;
-  const kind = existsSync(config) && gitConfigSync(config, "repo.mirror") === "true" ? "mirror" : "workspace";
-  const projects = kind === "mirror" ? hasProject(dir) : hasProject(join(dir, ".repo/project-objects")) || hasProject(join(dir, ".repo/worktrees"));
-  if (!isDirectory(dir) || !existsSync(config)) result = { ok: false, note: "不像 repo 镜像或工作区：没有 .repo/manifests.git", kind: "" };
-  else if (!projects) result = { ok: false, note: kind === "mirror" ? "镜像里还没有项目，先在镜像里 repo sync" : "工作区里还没有项目，先在里面 repo sync", kind };
+  if (!isDirectory(dir) || !existsSync(config)) result = { ok: false, note: "不是 repo 镜像", kind: "none" };
+  else if (gitConfigSync(config, "repo.mirror") !== "true") result = { ok: false, note: "这是普通 repo 工作区，不能当镜像", kind: "workspace" };
+  else if (!hasProject(dir)) result = { ok: false, note: "镜像里还没有项目，请先 repo sync", kind: "mirror" };
   else {
     const other = gitConfigSync(config, "remote.origin.url");
-    result = { ok: true, note: url && other && other !== url ? `它的 manifest 是 ${other}，和领导工作区的不同：只有同名项目能借用` : "", kind };
+    result = { ok: true, note: url && other && other !== url ? `镜像的 manifest 是 ${other}，和领导工作区的不同：只有同名项目能借用` : "", kind: "mirror" };
   }
   checked.set(key, { time: Date.now(), result });
   return result;
+}
+
+// Whether a directory looks like a mirror, for a mark in the directory browser: only stat and
+// readdir, no git. An ordinary workspace has .repo/projects. checkMirror still decides.
+export function looksLikeMirror(dir) {
+  return isDirectory(join(dir, ".repo/manifests.git")) && !isDirectory(join(dir, ".repo/projects")) && hasProject(dir);
+}
+
+// The value of a key in a git config file, read as text, for files that must not run anything.
+function configValue(path, section, key) {
+  let text = "";
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+  let inside = false;
+  for (const line of text.split("\n")) {
+    const head = line.match(/^\s*\[\s*([^\]]+?)\s*\]/);
+    if (head) inside = head[1].replace(/\s+"/, ".").replace(/"$/, "").toLowerCase() === section.toLowerCase();
+    const pair = inside && !head && line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/);
+    if (pair && pair[1].toLowerCase() === key.toLowerCase()) return pair[2].replace(/^"(.*)"$/, "$1");
+  }
+  return "";
+}
+const sq = (text) => `'${text.replace(/'/g, `'\\''`)}'`;
+
+// How to make a --mirror mirror from an ordinary workspace: { commands, notes }, for the sidebar
+// to show and copy; nothing runs them. Read from the files of ws only. It borrows the objects of
+// ws and then copies them (--dissociate), so the mirror does not depend on ws afterwards; a
+// partial or shallow workspace has nothing to lend. See docs/repo-isolation-design.md 15.5.
+export function mirrorRecipe(ws) {
+  const config = join(ws, ".repo/manifests.git/config");
+  const url = configValue(config, "remote.origin", "url");
+  const branch = configValue(config, "branch.default", "merge").replace(/^refs\/heads\//, "");
+  const groups = configValue(config, "manifest", "groups");
+  const manifestFile = join(ws, ".repo/manifest.xml");
+  let manifest = "";
+  try {
+    manifest = lstatSync(manifestFile).isSymbolicLink() ? basename(readlinkSync(manifestFile)) : (readFileSync(manifestFile, "utf8").match(/<include\s+name="([^"]+)"/)?.[1] ?? "");
+  } catch {}
+  const thin = Boolean(configValue(config, "repo", "partialclone") === "true" || configValue(config, "repo", "depth"));
+  const usual = !groups || groups === "default" || /^default,platform-\w+$/.test(groups);
+  const missing = [["-u", url, "<url>"], ["-b", branch, "<branch>"], ["-m", manifest, "<file>"]].filter(([, value]) => !value);
+  const value = (text, placeholder) => (text ? sq(text) : placeholder);
+  const target = join(homedir(), "mirror", basename(ws));
+  const init = ["repo init --mirror", `-u ${value(url, "<url>")}`, `-b ${value(branch, "<branch>")}`, `-m ${value(manifest, "<file>")}`, ...(usual ? [] : [`-g ${sq(groups)}`]), ...(thin ? [] : [`--reference=${sq(ws)}`, "--dissociate"])];
+  return {
+    commands: [`mkdir -p ${sq(target)} && cd ${sq(target)}`, init.join(" "), "repo sync -j8"],
+    notes: [
+      thin
+        ? "这个工作区是 partial/浅克隆，借不到对象，镜像要从服务器完整下载。"
+        : "用这个工作区建一个 --mirror 镜像：对象从本地借，只从服务器补缺的；--dissociate 让镜像拷成自己的，之后原工作区怎么 gc 都不影响它。",
+      `目录 ~/mirror/${basename(ws)} 只是建议，可以改。`,
+      ...(usual ? [] : ["-g 和这个工作区一样，下载最少；去掉 -g 可以建全量镜像，但要从服务器多下载。"]),
+      ...missing.map(([flag]) => `${flag} 这一项读不到，请自己填。`),
+      `以后在镜像里定期 repo sync；建好后回申请页点 Pick 选它。${thin ? "" : "repo 太旧（没有 --dissociate）时先升级 repo。"}`,
+    ],
+  };
+}
+
+const GIT_LOCK = /^(index|HEAD|config|packed-refs|shallow|FETCH_HEAD|ORIG_HEAD)\.lock$|^\.lock$/;
+// What to know about a workspace before making a mirror from it: notes, maybe none.
+export function workspaceState(ws, url = "") {
+  const config = join(ws, ".repo/manifests.git/config");
+  const notes = [];
+  if (configValue(config, "repo", "partialclone") === "true" || configValue(config, "repo", "depth")) notes.push("这个工作区是 partial/浅克隆，建镜像时借到的对象少，更多要从服务器下载");
+  // Only the tops of .repo/repo, .repo/manifests.git and the git directories of the projects, and
+  // only the locks git takes: repo's own source has files such as run_tests.uv.lock.
+  const locked = (dir) => {
+    try {
+      return readdirSync(dir).some((name) => GIT_LOCK.test(name));
+    } catch {
+      return false;
+    }
+  };
+  const projects = [".repo/project-objects", ".repo/projects", ".repo/worktrees"].flatMap((top) => {
+    const found = [];
+    const walk = (dir, depth) => {
+      let entries = [];
+      try {
+        entries = readdirSync(dir, { withFileTypes: true });
+      } catch {}
+      for (const entry of entries) {
+        if (!entry.isDirectory() || found.length >= 500) continue;
+        if (entry.name.endsWith(".git")) found.push(join(dir, entry.name));
+        else if (depth < 3) walk(join(dir, entry.name), depth + 1);
+      }
+    };
+    walk(join(ws, top), 1);
+    return found;
+  });
+  if ([join(ws, ".repo/repo"), join(ws, ".repo/manifests.git"), ...projects].some(locked)) notes.push("这个工作区可能正在 sync，等它结束再建镜像");
+  const other = configValue(config, "remote.origin", "url");
+  if (url && other && other !== url) notes.push("manifest 地址和领导的不同，建出的镜像只有同名项目能借");
+  return notes;
 }
 
 // Where the team workspaces go: AGENT_MSG_REPO_WORKSPACES, else repo.workspaces in the settings
