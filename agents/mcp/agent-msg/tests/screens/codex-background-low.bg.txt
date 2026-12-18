@@ -1,0 +1,9 @@
+2|4|1|0|x|启动后台终端实验 | dotfiles
+
+  1 background terminal runnin
+
+──────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────
+  GPT-6.3-Astra medium · ~/do…
+  ← for agents       ⚠ 1 · f2

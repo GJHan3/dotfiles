@@ -1,0 +1,14 @@
+2|9|1|0|xb|生成纯文本显示测试标题 | dotfiles
+
+• ✻ Brewed for 12s · done 上午11:28 · 1 shell still running
+  ⏵⏵ auto mode on · 2 shells · ↓ to manage
+  Waiting for background terminal (7s • esc to interrupt)
+  1 background terminal running · /ps to view · /stop to close
+
+  Worked for 3s • 11:42 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra medium · ~/dotfiles · 生成纯文本显示测试标题
+  ← for agents · ? for shortcuts                                       ⚠ 1 warning · f2 to view

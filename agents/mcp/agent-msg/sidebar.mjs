@@ -33,11 +33,12 @@ const ICONS = {
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
-  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥",
+  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥", background: "🌀",
   prompts: "🙋", lowRisk: "🤝",
 };
-// An agent that is busy waits for the user: a dialog is open, or somebody is typing.
-const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
+// An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
+// its prompt while commands run in the background, such as tests; it takes messages.
+const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"] };
 
 Object.assign(color, {
   on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
@@ -221,7 +222,9 @@ function parseAgents(list) {
     if (team && found.length) Object.assign(found.at(-1), { team: clean(team[1]), lead: Boolean(team[2]) });
     if (text.startsWith("        leader of: ") && found.length) found.at(-1).leader = true;
     if (text === "        architect of the team" && found.length) found.at(-1).architect = true;
-    if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state: match[3], name: clean(name), host });
+    // "bg:2": in the background, with the number of commands.
+    const [state, background] = match?.[3].split(":") ?? [];
+    if (match) found.push({ session: group, window, pane: match[1], kind: match[2], state, background, name: clean(name), host });
   }
   return found;
 }
@@ -1133,7 +1136,7 @@ function build(height, width) {
       });
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
-          const { pane, state, kind, name, host, role, leader } = agent;
+          const { pane, state, background, kind, name, host, role, leader } = agent;
           const [, mark, quiet, text] = states[state] ?? ["dim", ICONS.unknown, "dim", "?"]; // another machine may have a newer version
           const branch = index === agents.length - 1 ? "└ " : "├ ";
           const below = `${indent}${index === agents.length - 1 ? "  " : "│ "}   `; // under the name
@@ -1141,7 +1144,8 @@ function build(height, width) {
           const roleText = role || (leader && local ? "+ role" : "");
           const roleStyle = role ? "dim" : "link";
           const parts = [["rule", `${indent}${branch}`], ["text", `${mark} `], [kind, name], titles(agent, width), giving(["dim", host ? ` · ${clean(host)}` : ""], 5)];
-          const right = [[quiet, ` ${text} `]];
+          // Narrow, the number of commands in the background goes first.
+          const right = background ? [[quiet, ` ${text}`], giving([quiet, ` ${background}`], 1), [quiet, " "]] : [[quiet, ` ${text} `]];
           // In a wide pane the role is cut before anything else, and some dots stay.
           const room = width - widthOf(parts) - widthOf(right) - 8;
           if (wide && roleText && room > 4) parts.push([roleStyle, `  ${cut(roleText, room)}`, ...(changing ? [changing] : [])]);

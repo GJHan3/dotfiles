@@ -6,6 +6,7 @@ set -euo pipefail
 # CI runs this script on both platforms, including tmux versions without modal panes.
 "$(dirname "$0")/layout.sh"
 "$(dirname "$0")/plans.sh"
+"$(dirname "$0")/background.sh"
 source "$(dirname "$0")/team-fixture.bash"
 
 # The program behind a pane, and its arguments.

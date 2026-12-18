@@ -62,7 +62,10 @@ args="$(cat "$TEST_DIR/args-$developer")"
 for word in 'repo 工作区' team/内核 'repo sync' 'repo upload' BR2_CCACHE_USE_BASEDIR 'make O=' local.mk; do
   expect "briefing" "$args" "$word"
 done
-expect "lead briefing" "$(cat "$TEST_DIR/args-$(named 内核:架构)")" 'repo forall'
+expect "member test reporting" "$args" '注明提交号、每个测试的最后一行和退出码'
+lead_args="$(cat "$TEST_DIR/args-$(named 内核:架构)")"
+expect "lead briefing" "$lead_args" 'repo forall'
+expect "lead test delegation" "$lead_args" '测试交给负责测试的成员跑'
 for cache in dl ccache; do
   path="$XDG_CACHE_HOME/buildroot/$cache"
   [[ -d "$path" ]] && grep -Fxq "$path" "$TEST_DIR/args-$developer" || fail "missing Buildroot $path"

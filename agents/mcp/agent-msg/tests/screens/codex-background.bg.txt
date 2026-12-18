@@ -1,0 +1,13 @@
+2|8|1|0|x|启动后台终端实验 | dotfiles
+
+▸ Worked for 6s • 11:41 AM
+
+• 已启动
+
+  2 background terminals running · /ps to view · /stop to close
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.3-Astra medium · ~/dotfiles · 启动后台终端实验
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view
