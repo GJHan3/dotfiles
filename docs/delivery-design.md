@@ -49,14 +49,13 @@ paste（不变）
 等最多 4 秒：holds text → 继续；超时 → 退出码 STUCK_UNSEEN（见下），不按 Enter
 ssh 目标：沿用 in_input_box 的检查（不变）
 for try in 1..3:
-  sleep  WAIT[try]  (0.3, 1, 2 秒，按 Q2 结论调整)
+  sleep  WAIT[try]  (0.2, 1, 2 秒；复现结论：0.2 秒已够)
   send-keys Enter
   submitted target text (最多 3 秒：screen_ready 或 !holds) → 成功
-仍未提交且面板矮（pane_height < 15）且窗口有多个面板：resize-pane -Z，sleep 0.5，Enter，确认，再 -Z 还原
-  （只在 Q2 证明放大有效时加；还原必须在 trap 里保证）
 仍未提交 → 退出码 STUCK（见下），stdout 输出一行状态说明（卡在什么状态，例如 "the text is in the box, Enter did nothing"）
 ```
 
+- 不做临时 `resize-pane -Z` 放大：复现里放大和不放大一样有效，没有证据需要它，且会打扰正在看的用户。
 - 新增退出码（agent-msg.sh 顶部，和 `NOT_READY=75` 并列；common.mjs 不改，daemon.mjs 自己写常量）：
   - `STUCK=76`：文字已打进输入框，没提交。
   - `STUCK_UNSEEN=77`：粘贴后看不到文字（可能被别的东西吃掉，也可能在屏幕外），没按 Enter。
@@ -67,7 +66,7 @@ for try in 1..3:
 
 守护进程对“卡住的”任务定期调用：
 - `read_screen`；`holds text` 为假 → 退出 0（输入框里已没有这条消息：被提交了，或用户处理了）。
-- `holds` 为真 → 按上面同样的 Enter 重试（一次 Enter + 确认，可含放大）；提交了退出 0，没提交退出 `STUCK`。
+- `holds` 为真 → 按一次 Enter 并确认；提交了退出 0，没提交退出 `STUCK`。
 - 这条命令从不粘贴，只按 Enter，且只在输入框里是“我们自己的那条消息”时按。用户在别的消息上打字时
   `holds` 为假 → 不会按。用户在我们的消息后面又接着打字的情况：`tail_key` 不在末尾了，也视为假，不按。
   这里用“box_text 以 tail_key 结尾”而不是“包含”。
@@ -150,4 +149,18 @@ for try in 1..3:
 
 ## 复现结论
 
-（测试填写，架构审核后据此修订第二部分。）
+测试于 32d3592 实测（证据 /tmp/deltest.0V8esT/，可能已清理），Codex 0.177.4、Claude 2.1.352，391 字节五行正文，
+单窗 30x8/40x10/80x12 和真实三分屏团队窗口（80x24、pane-border-status top、无客户端：39x10/40x10/80x12）：
+
+- Q1 根因一：Codex 在 30x8、40x10、39x10、团队窗口 40x10 下，粘贴后 0.05 秒输入框只显示后半段（光标 x=26，有 ↑），
+  `deliver` 在 `grep -qE 'agent-msg|Pasted'` 处 die：没 notice、没按 Enter，之后 `ready` 一直返回 75，后续消息永久排队。
+  这就是领导看到的现象。80x12 开头可见，一次 Enter 成功。Claude 各尺寸都把粘贴折成 `[Pasted text #1 +4 lines]`，都成功。
+  所以团队窗口的边框行并不是必要条件：只要 Codex 面板高度到 10 行左右就会出问题。
+- Q2 Enter 本身没有问题：卡住后补一次 Enter，0.04 秒内清空并收到；等 0.5/1/2 秒再按、`C-m`、放大后按都一样有效；
+  两次 Enter 的第二次多余但无害。领导看到的“Working (7s)”：Codex 在工作中收到 Enter 时把消息放进
+  “Messages to be submitted after next tool call”，输入框清空，属正常接受。没有证据需要放大或长等。
+- Q3 根因二（潜在）：窄面板里消息末尾 6 个字符被折行拆开时，光标行不含完整尾部，旧 `left_box` 在按 Enter 前就返回
+  “已提交”。新 `holds` 去掉空白后跨行拼接，解决这一点。
+- Q4 `screen_ready` 在各尺寸下对空输入框判断正确；输入框有内容时判为不就绪也正确。
+
+修订：重试等待改为 0.2/1/2 秒，不做临时放大（见第二部分）。
