@@ -226,8 +226,8 @@ place=$(tmux capture-pane -p -t "$sidebar" | MODULE="${PROGRAM_DIR}/markdown.mjs
 [[ -n "$place" ]] || fail "no Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
 ((${place%;*} <= 80)) || fail "Settings is at column ${place%;*} in a wide window"
 tmux send-keys -t "$sidebar" -l $'\e[<0;'"${place}M"$'\e[<0;'"${place}m"
-for ((i = 0; i < 50; i++)); do [[ "$(tmux capture-pane -p -t "$sidebar")" != *'🔧 Settings'* ]] && sleep 0.2 || break; done
-[[ "$(tmux capture-pane -p -t "$sidebar")" == *'🔧 Settings'* ]] || fail "a click on Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
+for ((i = 0; i < 50; i++)); do [[ "$(tmux capture-pane -p -t "$sidebar")" != *'Msg limit'* ]] && sleep 0.2 || break; done
+[[ "$(tmux capture-pane -p -t "$sidebar")" == *'Msg limit'* ]] || fail "a click on Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
 tmux send-keys -t "$sidebar" -l $'\e[<0;3;1M\e[<0;3;1m' # Back
 tmux resize-window -t one: -x 120 -y 40
 expect_alive "a wide window" 1

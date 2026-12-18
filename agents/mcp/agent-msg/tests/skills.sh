@@ -62,7 +62,7 @@ for mode in color NO_COLOR; do
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     wait_sidebar 'Skill exp' # cut at 26 columns
     for ((i = 0; i < 8; i++)); do
-      [[ "$(t capture-pane -pt "$button")" != *'New skill'*'Accept'* ]] && break
+      [[ "$(t capture-pane -pt "$button")" == *'New skill'*'Accept'* ]] && break
       t send-keys -t "$button" -l $'\e[B'
       sleep 0.5
     done

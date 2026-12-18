@@ -164,7 +164,8 @@ wait_sidebar 'R3'
 wait_sidebar 'S2'
 [[ "$(steady | grep -F 'R3')" == *'trial 1/3'* ]] || fail "the state of R3: $(view)"
 [[ "$(steady | grep -F 'R4')" == *effective* ]] || fail "the state of R4: $(view)"
-[[ "$(steady)" != *'R2'* ]] || fail "a revoked rule is active: $(view)"
+# Besides the line "R2 revoked" for a few seconds, R2 is not listed.
+[[ -z "$(steady | grep -F 'R2' | grep -vF 'R2 revoked')" ]] || fail "a revoked rule is active: $(view)"
 aligned "Active"
 click 'R3'
 wait_sidebar 'target stuck'

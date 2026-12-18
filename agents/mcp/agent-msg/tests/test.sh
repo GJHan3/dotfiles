@@ -565,12 +565,12 @@ wait_for "$sidebar" 'Connect'
 wait_for "$sidebar" '[Connect]'
 aligned "a machine to connect"
 touch "${TEST_DIR}/down"
-click 'Connect' at
+click '[Connect]' at # the title above says Connect, too
 wait_for "$sidebar" 'connection refused'
 rm "${TEST_DIR}/down"
 click ' nas '
-wait_for "$sidebar" 'Connect'
-click 'Connect' at
+wait_for "$sidebar" '[Connect]'
+click '[Connect]' at # the title above says Connect, too
 wait_card nas '🟢 on'
 click ' nas '
 wait_card nas '⚪ off'

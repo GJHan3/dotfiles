@@ -84,7 +84,7 @@ for mode in color NO_COLOR; do
     if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
     # The settings have one row for the rules, which opens 🌱 Active.
     click '🔧'
-    check_view '🔧 Settings' '🌱 Rules'
+    check_view '🌱 Rules' 'Msg limit'
     click 'Open'
     check_view 'R3' 'trial'
     click 'R3'

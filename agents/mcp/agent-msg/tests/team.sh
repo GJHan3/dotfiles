@@ -529,7 +529,8 @@ for _ in $(seq 12); do last="$(msg tell --from %0 支付:审查 x)"; done
 expect "no limit in a team" "$last" 'sent to'
 # Between other agents they are; the user changes the limit and clears the counts in the sidebar.
 click '🔧 Settings'
-wait_for '30 条'
+wait_for 'Others'
+[[ "$(shown | grep -F 'Others')" == *' 30 '* ]] || fail "the limit between other agents: $(shown)"
 aligned "the settings at 36 columns"
 # Narrow, the buttons keep only their icons, and the rows still fit.
 t resize-pane -t "$(sidebar_pane)" -x 26
@@ -537,7 +538,7 @@ aligned "the settings at 26 columns"
 [[ "$(shown)" != *Edit* ]] || fail "words on buttons in a narrow sidebar: $(shown)"
 t resize-pane -t "$(sidebar_pane)" -x 36
 wait_for '📝 Edit'
-click '30 条'
+click 'Others'
 wait_box '30'
 screen send-keys -t screen C-u
 screen send-keys -t screen -l 2
@@ -546,7 +547,7 @@ for _ in $(seq 50); do ! grep -q '"messages":2' "${XDG_CONFIG_HOME}/agent-msg/te
 expect "the new limit" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"messages":2'
 for _ in 1 2 3; do last="$(msg tell --from "$member_of_team" 资料 x)"; done
 expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
-wait_for '已到上限'
+wait_for 'hit msg limit'
 click '🔄 Reset'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
