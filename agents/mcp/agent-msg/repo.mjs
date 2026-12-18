@@ -1,7 +1,7 @@
 // Google repo workspaces: a team can work in a repo workspace of its own, made from the manifest
 // of the leader's workspace and a mirror that the user downloaded. team.mjs makes it in the
 // background, and the sidebar shows how far it is. Nothing here runs when it is imported, because
-// the sidebar imports it too. See docs/design.md.
+// the sidebar imports it too. See docs/repo-isolation-design.md.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, appendFileSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -238,7 +238,7 @@ export async function syncWorkspace({ workspace, path, branch, mirror, log }, on
   await run("start", ["start", branch, "--all"]);
 }
 
-// A workspace being made, one file each in <state>/sync: see "job" in docs/design.md.
+// A workspace being made, one file each in <state>/sync: see "job" in docs/repo-isolation-design.md.
 export const jobFile = (id) => file(`sync/${id}.json`);
 const ID = /^[\w-]+$/; // ids come from randomUUID; nothing else may name a file
 export function writeJob(job) {

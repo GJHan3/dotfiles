@@ -47,7 +47,7 @@
 | `docs/agent-msg.md` | 研发 | 新增“repo 工作区隔离”一节；改 git 隔离“局限”那句。 |
 | `.github/workflows/ci.yml` | 研发 | 测试写好后，在 Ubuntu 和 macOS 两处加跑 `tests/repo.sh`。 |
 | `agents/mcp/agent-msg/tests/repo.sh`（新）及 `tests/` 下其他文件 | 测试 | 本地 repo 测试环境和全部新测试。 |
-| `docs/design.md` | 架构 | 本文。 |
+| `docs/repo-isolation-design.md` | 架构 | 本文。 |
 
 两个人不改同一个文件。研发不改 `tests/`，测试只改 `tests/`。
 
