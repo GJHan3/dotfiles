@@ -25,7 +25,7 @@ no_members() {
   [[ -z "$(named "$team:架构")$(named "$team:开发")" ]] || fail "$team opened"
 }
 check_failed() {
-  local log reason color rows i
+  local log reason color rows i asked
   wait_for ' failed'
   wait_for 'Close'
   job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')"
@@ -47,8 +47,9 @@ check_failed() {
     tail -n 1 <<<"$reason" | grep -Eq '… *│$' || problem "truncation not marked at end: $reason"
     t resize-pane -t "$sidebar" -x 112
   fi
+  asked="$(node -p 'require(process.argv[1]).open.proposal.id' "$job")"
   for ((i=0; i<150; i++)); do
-    [[ "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」的 repo 工作区同步失败"*"$log"* ]] || break
+    [[ "$(t capture-pane -p -J -S - -t "$active")" != *"「$team」的组队申请（#$asked）已批准，但 repo 工作区同步失败"*"$log"* ]] || break
     sleep 0.2
   done
   ((i < 150)) || fail "$team leader missing failure or log: $(t capture-pane -p -J -S - -t "$active")"
