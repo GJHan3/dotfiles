@@ -56,6 +56,8 @@ for project in kernel buildroot extra manifest; do
   <project name="buildroot" />
 </manifest>
 XML
+    mkdir "$seed/boards"
+    sed 's|name="buildroot"|name="buildroot" path="board/buildroot"|' "$seed/default.xml" >"$seed/boards/foo.xml"
   else
     mkdir -p "$seed/src"
     echo "$project" >"$seed/src/file"
@@ -223,11 +225,11 @@ notice() {
 }
 check_projects() {
   local project alternate
-  for project in kernel buildroot extra; do
+  for project in kernel "${4:-buildroot}" extra; do
     [[ "$(git -C "$1/$project" branch --show-current)" == "team/$2" ]] || fail "$project on wrong branch"
     alternate="$1/$project/.git/objects/info/alternates"
     if [[ "$3" == mirror ]]; then
-      grep -Fxq "$mirror/$project.git/objects" "$alternate" || fail "$project not borrowing objects"
+      grep -Fxq "$mirror/${project##*/}.git/objects" "$alternate" || fail "$project not borrowing objects"
     else
       [[ ! -e "$alternate" ]] || fail "unexpected alternate for $project"
     fi
@@ -342,6 +344,12 @@ rm "$TEST_DIR/hold"
 [[ -z "$(named 取消组:架构)$(named 取消组:开发)" ]] || fail "canceled team opened"
 close_job '已取消'
 
+# Old repo releases linked directly to a manifest. Only boards/foo.xml checks
+# buildroot out under board/, so falling back to default.xml is observable.
+[[ "$(snapshot)" == "$before" ]] || fail "leader changed"
+ln -sf manifests/boards/foo.xml "$leader/.repo/manifest.xml"
+before="$(snapshot)"
+
 # A project is a Git repository too. The outer repo workspace takes precedence.
 sub="$(t new-window -P -F '#{pane_id}' -t work: -c "$leader/kernel/src" 'exec /bin/bash -ic claude')"
 sleep 1
@@ -350,8 +358,10 @@ if [[ "$(view)" == *不用镜像* ]]; then click '不用镜像' right; fi
 wait_for '未选择'
 click '打开 2 个' right
 wait_team 全量
-check_projects "$base/全量" 全量 none
+check_projects "$base/全量" 全量 none board/buildroot
+grep -Fq 'boards/foo.xml' "$base/全量/.repo/manifest.xml" || fail "nested manifest not selected"
 check_dir 全量:架构 "$base/全量/kernel/src"
+[[ "$(readlink "$leader/.repo/manifest.xml")" == manifests/boards/foo.xml ]] || fail "manifest link changed"
 [[ "$(snapshot)" == "$before" ]] || fail "leader changed"
 
 echo "agent-msg repo tests passed"
