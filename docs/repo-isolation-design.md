@@ -406,3 +406,35 @@ source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不
 - `status` 的数量：workspace 按 `repo list -p --all`，mirror 按 manifest 的项目名数镜像里的 `<名字>.git`，remotes 写“8 个仓库（7 个项目 + manifest）”。
 - 不人为放慢演示的同步（几秒就完成），所以用户多半来不及点 Cancel；取消由 `repo-cancel.sh` 验证，说明里照实写。
 - `clean` 列出演示目录下所有顶层条目及大小，不是演示建的标出来。
+
+## 11. 成员的信任框和拒绝通知（#614）
+
+领导在真实 AI中心里走演示时发现两件事。
+
+### 11.1 repo 团队成员停在信任框上
+
+现象：repo 团队的成员（Claude 和 Codex）在团队工作区里必然停在 “Accessing workspace … Yes, I trust this folder” / “Trust this folder?” 上，默认设置下要用户去点。
+
+先查清再改（研发）：
+- `openAgent()` 传的 `$3 = {"trustedWorkspaces":[dir]}` 目前只有 agy 用到（`--settings "$3"`），对 Claude 和 Codex 不起作用；`team.mjs` 顶部注释说 Claude 和 Codex 的信任框“kept on purpose”（fbd70ee）。git 团队不弹框，很可能是因为 Codex 按主仓库根信任、Claude 继承了已信任的上级目录，而 repo 团队工作区的每个项目都是一个新的 git 根。要用实际的 Claude 和 Codex 版本核实。
+- 找出只信任一个目录、不改全局信任范围的办法：Codex 优先用命令行 `-c` 覆盖（`projects."<路径>".trust_level="trusted"`，只对这次启动有效）；Claude 若没有命令行办法，只能在 `~/.claude.json` 的 `projects["<团队工作区根>"]` 记 `hasTrustDialogAccepted: true`，这要考虑和正在运行的 Claude 同时写这个文件的风险，先报告再做。
+
+定下的规则：
+- 只信任这个团队自己的 repo 工作区（`@team_worktree` 的第 2 段，即团队工作区根；成员 dir 都在它里面，Claude 按上级目录继承）。Codex 按项目的 git 根判断，所以对团队工作区里 manifest 的每个项目路径都要信任（`repo list -p --all` 的结果，在工作区根下拼成绝对路径）。不信任领导目录、镜像、`workspaces/` 上级目录。
+- 打开成员（`launch`）和恢复（`restore`）都走 `openAgent()`，在那里按 `parseTree(worktree).kind === KIND` 加上，所以两条路径一致。
+- 工作区不在了（恢复时回退到领导目录）就不加。
+- `prompts.mjs` 的 Low risk 代答：`classify()` 取 `@team_worktree` 第 2 段，对 repo 规格就是团队工作区根，规则一致；但 Codex 在项目里弹的框可能写着 “will apply to the repository root”，那会被判为 other。要核实：信任的是项目的 git 根且它在团队工作区里时，应算 trust-dir。不一致就改 `classify()`，并在 docs/agent-msg.md 写明。
+
+### 11.2 拒绝组队的通知没写团队名
+
+`refuse()` 发的“用户没有批准组队，没有打开任何成员”不说是哪个团队、哪条申请。改成“用户拒绝了「<团队>」的组队申请（#<编号>），没有打开任何成员。…”。同时盘点所有让申请结束或部分失败的出口（`refuse`、批准后没有全部打开、申请被同一领导的新申请替换、领导离开时申请被清掉等），给领导的通知都要有团队名和申请编号；没有通知、又会让领导误会的出口一并报告。
+
+### 11.3 分工
+
+| 文件 | 负责 |
+|---|---|
+| `team.mjs`、`prompts.mjs`、`daemon.mjs`、`docs/agent-msg.md` | 研发 |
+| 新测试或在 `tests/repo*.sh`、`tests/team.sh` 里加断言（会先失败） | 测试 |
+| 本文、CI | 架构 |
+
+完成标准：§9、§10 的全部测试加新断言通过，`git diff --check` 无输出；测试成员在最终提交上跑。
