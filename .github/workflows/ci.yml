@@ -65,6 +65,7 @@ jobs:
           ./agents/mcp/agent-msg/tests/repo-demo.sh
           ./agents/mcp/agent-msg/tests/repo-trust.sh
           ./agents/mcp/agent-msg/tests/repo-root.sh
+          ./agents/mcp/agent-msg/tests/repo-reference.sh
           ./agents/mcp/agent-msg/tests/tmux-missing.sh
           ./agents/mcp/agent-msg/tests/integration.sh
           ./agents/mcp/agent-msg/tests/background.sh
@@ -112,6 +113,7 @@ jobs:
           ./agents/mcp/agent-msg/tests/repo-demo.sh
           ./agents/mcp/agent-msg/tests/repo-trust.sh
           ./agents/mcp/agent-msg/tests/repo-root.sh
+          ./agents/mcp/agent-msg/tests/repo-reference.sh
           ./agents/mcp/agent-msg/tests/tmux-missing.sh
           ./agents/mcp/agent-msg/tests/integration.sh
           ./agents/mcp/agent-msg/tests/background.sh
