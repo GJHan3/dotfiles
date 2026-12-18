@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
 
 // Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
 // Submitting "work" shows the line of a working agent until the next message.
@@ -167,6 +167,30 @@ function promptKey(key) {
   if (key === "\r" && process.env.FAKE_PROMPT_STUCK) return;
   if (key === "\r") return closePrompt(`CONFIRMED ${prompt.at + 1}`);
   if (key === "\x1b") return closePrompt("CANCELLED");
+}
+
+// Set the screen independently of stdin so even an unexpected Escape is observable.
+// The fixture controls the review clock in seconds, including a narrow pane with no time.
+if (process.env.FAKE_REVIEW) {
+  const file = process.env.FAKE_REVIEW;
+  watchFile(file, { interval: 100 }, () => {
+    if (!existsSync(file)) return;
+    const scene = readFileSync(file, "utf8").trim();
+    if (!scene) return;
+    const secs = Number(scene);
+    const duration = [
+      secs >= 3600 && Math.floor(secs / 3600) + "h",
+      secs >= 60 && Math.floor((secs % 3600) / 60) + "m",
+      String(secs % 60).padStart(secs >= 60 ? 2 : 1, "0") + "s",
+    ].filter(Boolean).join(" ");
+    const line = scene === "narrow" ? "◦ Reviewing approval request …"
+      : scene === "working" ? "• Working (8m 00s • esc to interrupt)"
+      : `• Reviewing approval request (${duration} • esc to interrupt)`;
+    const command = scene === "working" ? "" : "\r\n  └ /usr/bin/zsh -lc 'touch review-demo.txt'";
+    const busy = scene !== "ready";
+    process.stdout.write(`\x1b]2;${busy ? "⠇ Test" : "Test"}\x07\x1b[2J\x1b[H` +
+      (busy ? line + command + "\r\n\r\n" : "") + inputPrompt());
+  });
 }
 
 process.stdin.setRawMode(true);
