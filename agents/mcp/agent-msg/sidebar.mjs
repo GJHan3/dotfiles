@@ -319,7 +319,7 @@ function machineRows({ name, on }, width) {
   if (confirm) {
     const rows = [
       { parts: [["bold", `Connect ${ICONS.machine} `], named(["bold", clean(name)]), ["bold", "?"]] },
-      { parts: [["dim", "需要时会在那里安装 agent-msg"]] },
+      ...wrapText("需要时会在那里安装 agent-msg", noteWidth(width) - 4).map((line) => ({ parts: [["dim", line]] })),
       { parts: [button("secondary", "Cancel")], right: [button("primary", "Connect")], rightAct: () => switchMachine(name, true) },
     ];
     return frame(rows, "wait", "card", act);
@@ -342,7 +342,7 @@ function buildMachines(height, width) {
     { ...back, act: () => ((choosing = false), (asking = "")) },
     {},
     heading(`${ICONS.machine} Machines`, 0, [["onCount", `${machines.filter(({ on }) => on).length}`], ["dim", ` / ${machines.length}`]]),
-    { parts: [["dim", "  来自 ~/.ssh/config，点一行切换"]] },
+    ...wrapText("来自 ~/.ssh/config，点一行切换", noteWidth(width) - 2).map((line) => ({ parts: [["dim", `  ${line}`]] })),
     {},
   ];
   const room = Math.max(height - top.length, 1);
@@ -759,9 +759,9 @@ function memberCard(member, width, remove) {
       ? [{ parts: [["text", `${ICONS.expert} `], [member.expert ? "wait" : "dim", member.expert ? clean(member.expert) : "none"]], right: [button("secondary", member.expert ? "Change" : "Pick")], act: pick, rightAct: pick }]
       : []),
     { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
-    { parts: [[style, text]] },
+    ...wrapText(text, inside).map((line) => ({ parts: [[style, line]] })),
   ];
-  if (builtIn) rows.splice(1, 0, { parts: [["dim", architect ? "团队自带，不能删除" : "删除后由架构兼任组长"]] });
+  if (builtIn) rows.splice(1, 0, ...wrapText(architect ? "团队自带，不能删除" : "删除后由架构兼任组长", inside).map((line) => ({ parts: [["dim", line]] })));
   const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
   return [{ ...first, right: [...(remove ? [[on ? "on" : "rule", ` ${ICONS.remove} `]] : []), ...first.right], rightAct: remove }, ...rest];
 }
@@ -1036,8 +1036,14 @@ function buildSettings(height, width) {
   const rows = [["Window", `${minutes}m`, "minutes"], ["Same team", most(teamMessages), "teamMessages"], ["Others", most(messages), "messages"]];
   // The three Edit buttons are shortened together, when one of the rows needs it.
   const edit = button("secondary", "Edit", { icon: ICONS.edit });
-  const short = rows.some(([title, value]) => widthOf([["text", `  ${title} ${value} `], edit]) > width);
-  const limit = ([title, value, key]) => ({ parts: [["text", `  ${title}`]], right: [["bold", value], ["text", " "], short ? [edit[0], edit.short] : [edit[0], edit[1]]], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) });
+  // A name keeps a column before its value; narrow, "unlimited" is written "off".
+  const fits = (title, value, shown) => widthOf([["text", `  ${title} ${value} `], shown]) <= width;
+  const short = rows.some(([title, value]) => !fits(title, value, edit));
+  const shownEdit = short ? [edit[0], edit.short] : [edit[0], edit[1]];
+  const limit = ([title, value, key]) => {
+    const shown = value === "unlimited" && !fits(title, value, shownEdit) ? "off" : value;
+    return { parts: [["text", `  ${title} `]], right: [["bold", shown], ["text", " "], shownEdit], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) };
+  };
   const [style, , , text] = LEVELS[defaultAccess()];
   const failed = settingFailed;
   const list = [
@@ -1055,7 +1061,7 @@ function buildSettings(height, width) {
     {},
     { parts: [["text", `  ${ICONS.team} `], ["bold", "Default access"]] },
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
-    { parts: [[style, `  ${text}`]] },
+    ...wrapText(text, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
     ...promptRows(width),
     ...leaveRows(width),
     // Rules and skills are seen and revoked in 🌱 Evolve only.
@@ -1309,7 +1315,7 @@ function build(height, width) {
         // Not while the lead plans a new task: the team has one then.
         if (pause && inside.every((agent) => agent.state === "ready") && !plans()[teamIds.get(team)]?.stale) {
           const steps = plans()[teamIds.get(team)]?.steps ?? [];
-          const hint = steps.some(({ status }) => status !== "done") ? `${ICONS.work} steps left, all idle` : `${ICONS.idleTeam} idle, needs a task`;
+          const hint = steps.some(({ status }) => status !== "done") ? `${ICONS.work} idle, plan open` : `${ICONS.idleTeam} idle, needs a task`;
           out.push({ parts: [["rule", under], ["wait", cut(hint, width - widthOf([["rule", under]]))]] });
         }
         rows(inside, under);
@@ -1331,7 +1337,8 @@ function build(height, width) {
     out.push(...frame(rows, "wait", "card", () => showTeam(id)));
   }
   // What waits in 🌱 Evolve for the user, on one row; see retro-view.mjs.
-  out.push(...evolveNotice(width, () => chooseTab("evolve", "notice")));
+  // Not while 🌱 is the tab: it shows all of that already.
+  if (tabs?.tab !== "evolve") out.push(...evolveNotice(width, () => chooseTab("evolve", "notice")));
   const openSettings = () => ((configuring = true), (scrolled = 0));
   section("Agent", agents.length, [button("secondary", "Settings", { icon: ICONS.settings })]);
   out[out.length - 1].rightAct = openSettings;
@@ -1614,11 +1621,17 @@ process.stdin.on("data", (data) => {
   const order = Object.keys(TABS);
   const tab = /^[1-4]$/.test(data) ? order[data - 1] : data === "\t" || data === "\x1b[Z" ? order[(order.indexOf(tabs?.tab) + (data === "\t" ? 1 : order.length - 1)) % order.length] : undefined;
   if (tab) return main && (chooseTab(tab), draw());
-  if (data === "\x1b[C" || data === "\x1b[D") {
-    if (main && tabs?.tab === "evolve") chooseSub(SUBS[Math.min(Math.max(SUBS.indexOf(evolveSub) + (data === "\x1b[C" ? 1 : -1), 0), SUBS.length - 1)]);
-    return main && draw();
+  // Keys that come together, such as a held arrow key, count one by one.
+  const arrows = [...data.matchAll(/\x1b\[([ABCD])/g)];
+  if (arrows.length && arrows.map(([text]) => text).join("") === data) {
+    if (!main) return;
+    for (const [, key] of arrows) {
+      if (key === "A" || key === "B") scroll(key === "B" ? 1 : -1);
+      else if (tabs?.tab === "evolve") chooseSub(SUBS[Math.min(Math.max(SUBS.indexOf(evolveSub) + (key === "C" ? 1 : -1), 0), SUBS.length - 1)]);
+      draw(); // scroll() is set again by each draw
+    }
+    return;
   }
-  if (data === "\x1b[A" || data === "\x1b[B") return main && (scroll(data === "\x1b[B" ? 1 : -1), draw());
   const wheel = [...data.matchAll(/\x1b\[<6([45]);/g)]; // 64 is up, 65 is down
   if (wheel.length) {
     for (const [, direction] of wheel) {

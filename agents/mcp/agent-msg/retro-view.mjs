@@ -174,6 +174,30 @@ const lines = (text, width, style = "text", indent = 0, hang = 0) =>
   wrapParts(typeof text === "string" ? [[style, text]] : text, Math.max(width - indent, 1), hang).map((parts) => ({ parts: [["text", " ".repeat(indent)], ...parts] }));
 // "label rest", the rest wrapped below the start of the rest.
 const labeled = (label, text, width, style = "dim", indent = 0) => lines(`${label} ${text}`, width, style, indent, widthOf([["text", `${label} `]]));
+// Phrases such as "rule chars" or "seen 2/3" in lines, each kept whole where it fits: lines break
+// between them, after the label, and inside one only when it is longer than a line.
+function phrases(label, list, width, style = "dim", indent = 0, sep = " · ") {
+  const hang = label ? widthOf([["text", `${label} `]]) : 0;
+  const room = Math.max(width - indent, 1);
+  const size = (text) => widthOf([["text", text]]);
+  const out = [];
+  let line = label;
+  for (const phrase of list.filter(Boolean)) {
+    const next = line === label ? `${line}${label ? " " : ""}${phrase}` : `${line}${sep}${phrase}`;
+    if (size(next) <= room) line = next;
+    else if (line !== label && size(" ".repeat(hang) + phrase) <= room) {
+      out.push(line);
+      line = " ".repeat(hang) + phrase;
+    } else {
+      const broken = wrapText(next, room, hang);
+      out.push(...broken.slice(0, -1));
+      line = broken.at(-1);
+    }
+  }
+  if (line.trim()) out.push(line);
+  return out.map((text) => ({ parts: [["text", " ".repeat(indent)], [style, text]] }));
+}
+const metrics = (list) => list.map((key) => METRIC_WORDS[key] ?? key);
 const statusRows = (item, inner) => (status.id === item.id && status.text ? lines(status.text, inner, status.ok ? "good" : "bad") : []);
 // The status of an item whose card is gone, such as after Accept, for a few seconds.
 export function evolveLeftOver(shown, width) {
@@ -183,8 +207,9 @@ export function evolveLeftOver(shown, width) {
 const choiceButton = (mark, label, kind, run) => {
   const part = button(kind, label, { act: run });
   part[1] = plain ? `[${mark} ${label}]` : ` ${mark} ${label} `;
-  // Narrow, only the mark, last of all.
-  return giving(part, 7, plain ? `[${mark}]` : ` ${mark} `);
+  // Narrow, only the mark, last of all; one that waits for its second click keeps its "?".
+  const short = label.endsWith("?") ? `${mark}?` : mark;
+  return giving(part, 7, plain ? `[${short}]` : ` ${short} `);
 };
 const working = (inner) => lines("working…", inner, "dim");
 const refsOf = (source) => (source.refs ?? []).join(" ");
@@ -194,7 +219,7 @@ function proposalButtons(item, inner) {
   const dangerous = item.dangers?.length ?? 0;
   const asking = dangerous && confirmed(`${item.id}:accept`);
   return [
-    ...(asking ? lines(`含 ${dangerous} 条危险命令（红色 ! 行），再点一次批准`, inner, "bad") : []),
+    ...acceptNote(item, inner),
     busy === item.id
       ? working(inner)[0]
       : {
@@ -203,6 +228,11 @@ function proposalButtons(item, inner) {
           rightAct: act(item, "accept", dangerous > 0),
         },
   ];
+}
+// Above an Accept that waits for its second click: which steps have dangerous commands.
+function acceptNote(item, inner) {
+  if (!item.dangers?.length || !confirmed(`${item.id}:accept`)) return [];
+  return lines(`第 ${item.dangers.map(({ step }) => step).join("、")} 步含危险命令（红色 ! 行），再点一次批准`, inner, "bad");
 }
 // ! Revoke, always after a second click; "left" puts it on the left, with Accept on the right.
 function revokeButton(item) {
@@ -227,7 +257,7 @@ function ruleProposal(rule, rules, width) {
     ...lines(clean(rule.text), inner, "text", 2),
     ...(refsOf(source) ? labeled("refs", refsOf(source), inner, "dim", 2) : []),
     ...labeled("target", METRIC_WORDS[rule.target] ?? rule.target, inner, "dim", 2),
-    ...(rule.guards?.length ? labeled("guard", rule.guards.map((guard) => METRIC_WORDS[guard] ?? guard).join(" "), inner, "dim", 2) : []),
+    ...(rule.guards?.length ? phrases("guard", metrics(rule.guards), inner, "dim", 2, " ") : []),
     ...(same.length ? lines(`same target as ${same.map(({ id }) => id).join(" ")} — merge?`, inner, "wait", 2) : []),
     ...(rule.replaces ? lines(`replaces ${rule.replaces}`, inner, "wait", 2) : []),
     ...statusRows(rule, inner),
@@ -281,6 +311,7 @@ function suggestionCard(item, width) {
     ...(item.evidence ? labeled("evidence", clean(item.evidence), inner, "dim", 2) : []),
     ...statusRows(item, inner),
     ...revokeNote(item, inner),
+    ...(expired ? acceptNote(item, inner) : []),
     ...(busy === item.id
       ? working(inner)
       : expired
@@ -304,15 +335,20 @@ function activeCard(item, width) {
   const inner = width - 4;
   const toggle = () => ((opened.active = ""), clearConfirm());
   const { source = {} } = item;
+  // Narrow, the roles go to a row of their own instead of being left out.
+  const head = { parts: [["bold", item.id], ...(isSkill(item) ? [named(["text", ` ${clean(item.name)}`])] : [])], right: [[STATUS_STYLE[item.status] ?? "dim", ` ${statusWord(item)}`]] };
+  const roles = ["text", ` · ${roleWords(item.roles)}`];
+  const together = widthOf([...head.parts, roles, ...head.right]) <= inner;
   const rows = [
-    { parts: [["bold", item.id], ...(isSkill(item) ? [named(["text", ` ${clean(item.name)}`])] : []), giving(["text", ` · ${roleWords(item.roles)}`], 3)], right: [[STATUS_STYLE[item.status] ?? "dim", ` ${statusWord(item)}`]] },
+    together ? { ...head, parts: [...head.parts, roles] } : head,
+    ...(together ? [] : lines(roleWords(item.roles), inner)),
     ...lines(clean(item.text ?? item.description), inner),
     ...(isSkill(item) ? skillSteps(item, inner) : []),
     ...(item.target ? labeled("target", METRIC_WORDS[item.target] ?? item.target, inner) : []),
-    ...(item.guards?.length ? labeled("guard", item.guards.map((guard) => METRIC_WORDS[guard] ?? guard).join(" "), inner) : []),
+    ...(item.guards?.length ? phrases("guard", metrics(item.guards), inner, "dim", 0, " ") : []),
     ...(item.selfcheck ? labeled("check", clean(item.selfcheck), inner) : []),
-    ...labeled("from", [roundName(source), refsOf(source)].filter((text) => text.trim() !== "#").join(" · "), inner),
-    ...lines([item.added && `since ${day(item.added)}`, `seen ${item.seen?.length ?? 0}/${item.window}`].filter(Boolean).join(" · "), inner, "dim"),
+    ...phrases("from", [roundName(source), refsOf(source)].filter((text) => text.trim() && text.trim() !== "#"), inner),
+    ...phrases("", [item.added && `since ${day(item.added)}`, `seen ${item.seen?.length ?? 0}/${item.window}`], inner),
     ...(item.evidence ? labeled("evidence", clean(item.evidence), inner) : []),
     ...statusRows(item, inner),
     ...revokeNote(item, inner),
@@ -356,7 +392,7 @@ function retroCard(round, width) {
   const used = [round.rules?.length && `active ${round.rules.join(" ")}`, round.skills?.length && `skills ${round.skills.join(" ")}`, round.proposals?.length && `proposed ${round.proposals.join(" ")}`].filter(Boolean);
   const rows = [
     { parts: [named(["bold", roundName(round)])], right: [giving(["dim", ` ${new Date(round.end).toLocaleString("sv-SE").slice(5, 16)}`], 1)] },
-    ...(facts.length ? lines(facts.join(" · "), inner, "dim") : []),
+    ...(facts.length ? phrases("", facts, inner) : []),
     ...(items.length ? items : lines("no retro yet", inner, "dim")),
     ...(used.length ? lines(used.join(" · "), inner, "dim") : []),
   ];
@@ -434,7 +470,8 @@ export function evolveNotice(width, open) {
   const row = {
     base: danger ? "dangerCard" : "alert",
     act: open,
-    parts: [[style, ` ${ICONS.retro} ${pending} pending${danger && plain ? " !" : ""}`], ...(what ? [giving([style, ` · ${what}`], 8)] : []), ["text", " "]],
+    // Without colors, " !" stands for what is harmful once there is no room to say it.
+    parts: [[style, ` ${ICONS.retro} ${pending} pending`], ...(what ? [giving([style, ` · ${what}`], 8, plain ? " !" : undefined)] : []), ["text", " "]],
     right: [button("primary", "Open")],
     rightAct: open,
   };
@@ -444,5 +481,6 @@ export function evolveNotice(width, open) {
 // The row of the settings that leads to Active.
 export function evolveLink(width, open) {
   const { active } = evolveCount();
-  return [{}, { act: open, parts: [["text", `  ${ICONS.retro} `], ["bold", "Rules & skills"], ["dim", ` ${active}`], ["text", " "]], right: [button("secondary", "Open")], rightAct: open }];
+  // Narrow, "Rules N": the number stays, and a column before the button.
+  return [{}, { act: open, parts: [["text", `  ${ICONS.retro} `], giving(["bold", "Rules & skills"], 3, "Rules"), ["dim", ` ${active}`]], right: [["text", " "], button("secondary", "Open")], rightAct: open }];
 }
