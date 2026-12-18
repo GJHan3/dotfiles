@@ -144,7 +144,12 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
     }
     state.questions = state.questions.filter((question) => now - question.created < KEEP_QUESTIONS_MS);
     state.outbox = state.outbox.filter((item) => now - item.time < KEEP_QUESTIONS_MS);
-    state.proposals = state.proposals.filter((proposal) => now - proposal.time < KEEP_QUESTIONS_MS);
+    // A leader waits for the decision on its proposal: it learns that nobody will decide. A notice
+    // for a leader that is gone is dropped like any other, see dropGone.
+    const expired = state.proposals.filter((proposal) => now - proposal.time >= KEEP_QUESTIONS_MS);
+    state.proposals = state.proposals.filter((proposal) => !expired.includes(proposal));
+    for (const { tmux, lead, from, team, id } of expired)
+      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: "AI中心", to: from, route: `AI中心 → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
   };
   return { tick, remind, busy };
 }
