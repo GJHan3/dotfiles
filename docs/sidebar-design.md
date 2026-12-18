@@ -456,3 +456,24 @@ plain 时所有 ANSI 颜色去掉，只留加粗/下划线/反显。emoji 的颜
   - 计划行先省时间，再省当前步骤行。
   - 可恢复团队收起行写 `👑 + N 人`。
 - 测试后决定（f19ab16）：展开的可恢复团队卡片里，右侧的时间和 `new` 贴着框线，和草图一致，暂不改；收起行的 `🔁 Resume` 只负责展开卡片，和改版前一样，真正恢复要点卡片里的 `🔁 Resume`；成员卡名字很长时，先把类型按钮缩短，再截断名字，这是 4.7 规定的顺序；未知状态 ❔ 在本地造不出来，没有测试。
+
+## 8. 合并 main（d747005）后新增的界面
+
+main 新增了 repo 工作区隔离（`repoIsolation()`、`syncRows()`、申请页的镜像行和同步卡片）和只剩侧边栏时的面板名（`markAlone()`）。它们按本文的规则重画，不保留旧样式。
+
+ICONS 新增：
+
+| 键 | Emoji | Code point | 含义 |
+|---|---|---|---|
+| `repo` | 📦 | U+1F4E6 | repo 工作区 |
+| `mirror` | 🪞 | U+1FA9E | 本地镜像 |
+| `sync` | 📥 | U+1F4E5 | 同步中 |
+| `center` | 🤖 | U+1F916 | AI中心本身（面板名） |
+
+三项都已验证 `Emoji_Presentation` 为真、`widthOf` 为 2。
+
+- **repo 工作区隔离行**（`repoIsolation`）：和 git 隔离行同一种写法：`📦 repo 工作区`，右侧开关 `🟢 on` / `⚪ off`（`button("on"|"off")`），点行或开关都会切换。下面是说明文字（dim，`wrapText`，`noteWidth`），缩进对齐到图标后面。读不出工作区时，写一行 bad 色的 `❌ 读不出 repo 工作区：原因`。已经在工作区里的团队，写一行 on 色的 `📦 repo 工作区 名字`。
+- **镜像行**：`🪞 镜像`，后面是 `shortPath(镜像)`；没选时写 dim 色的 `none`；镜像不对时路径用 bad 色。右侧是次要按钮：没选时 `Pick`，选了以后是 `Clear`（替换原来的“不用镜像”）。点行仍然打开目录选择页。提示文字缩进对齐到图标后面，用 `wrapText`。缺镜像时底部的提示改成“镜像不对，点镜像行重选或点 Clear”。
+- **同步卡片**（`syncRows`）：放在树的最上面、组队申请卡的前面。卡片首行是 `📦 「团队名」`，右侧是状态词：`syncing`、`opening`（wait 色）或 `failed`、`canceled`（bad 色）。同步中时第二行是 `📥 步骤 进度`，步骤用英文短词 `init` / `sync` / `branch` / `open`；打开成员时第二行是 `⏳ 正在打开成员`。失败时写 `❌ 原因`，取消时写 `已取消`；然后是 dim 色的 `📂 工作区路径`（`shortPath`）和日志路径（`shortPath`）。按钮在卡片最后一行右侧：同步中是 `Cancel`（次要），失败或取消后是 `Close`（次要）。点击后的提示写在按钮上面一行。失败和取消时用 bad 框，其余用 wait 框。所有文字用 `wrapText`，36、26、60 列下都要对齐。
+- **面板名**（`markAlone`）：`${ICONS.center} AI中心`，只剩侧边栏时加上 ` · q hide`。前半部分要和 agent-msg.sh 里 open_sidebar 设的名字一致。
+- `refresh`、`quit`、信号处理、`restoreWidth` 都不改样式，照 main 原样保留。
