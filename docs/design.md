@@ -488,3 +488,38 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   - restore.sh:127 的断言不放宽；把 `sleep 3` 换成按条件等待：等 teams.json 里 **id 为这个团队**的记录 `paused === true`（现在用 `const [team]` 取第一条，改成按 id 找），最多 20 秒。
   - 新增回归用例：暂停的同时在后台反复跑 `team.mjs save`（如 10 次、每次间隔 0.1 秒），暂停后这条记录仍是 `paused: true` 且成员 3 个。先在旧代码上确认会失败（或至少能复现覆盖；Linux 上若复现不了，在 saveTeams 里不能加延迟——就照实说明）。
 - 相关检查：syntax.sh、restore.sh、team.sh、test.sh、git diff --check。
+
+# 设计：macOS 上 layout.sh 侧边栏只剩 1 列（领导 #1291，run 50385672762）
+- 现象：layout.sh:70 期望 204x50、侧边栏 10 列，实际侧边栏 1x49，成员占了其余 202 列。
+- 根因（产品）：size.mjs `arrangeTeam` 在窗口尺寸变了之后，会把侧边栏设回 `@agent_msg_arranged` 里记下的旧宽度 `before`，用来撤销 tmux 改窗口大小时分给或拿走侧边栏的那部分宽度。但窗口很窄（18 列）时，daemon 每 3 秒一次的排版正好碰上，记下的是被挤扁的宽度 `sidebar=1`。窗口再变宽后，侧边栏进程的 restoreWidth 先把宽度设回（真实情况是 36，测试里用 `resize-pane -x 10` 模拟）。daemon 下一次排版时看到宽度和 before=1 不同，就把侧边栏又设回 1。restoreWidth 已经清掉了 squeezed 标记，不会再设一次，侧边栏就一直是 1 列。macOS 慢，窄窗口这一段更容易碰上 daemon 的那次排版，所以只在 macOS 出现。在 Linux 上让测试先等 daemon 排过 18x50 的窗口，就 100% 复现，输出和 CI 完全一样。用户把终端拉得很窄，3 秒后再拉宽，也会碰到。
+- 修法（产品，研发）：
+  1. size.mjs 导出 `SQUEEZED_WIDTH = 12`：侧边栏窄于它，就是被窄窗口挤扁的。
+  2. `arrangeTeam` 只在 `before >= SQUEEZED_WIDTH` 时才设回 before；被挤扁的宽度不设回，宽度交给侧边栏自己的 restoreWidth。
+  3. sidebar.mjs `restoreWidth` 里的 `width < 12` 改用从 size.mjs 导入的 `SQUEEZED_WIDTH`，两处用同一个阈值。在 size.mjs 开头的说明和 `arrangeTeam` 的注释里写明原因。
+- 测试（测试成员，tests/layout.sh）：
+  - 断言不放宽。把窗口拉回 204 之前（`client resize-window -x 204 -y 50` 那行之前），先按条件等待 `@agent_msg_arranged` 以 `18x50` 开头，最多 8 秒。这样 daemon 一定排过挤扁的窗口，把原来偶发的情况变成每次都会发生。
+  - 在等到 `@agent_msg_arranged` 含 `204x50` 的循环之后、`resize-pane -x 36` 之前，再加一次 `check_grid work:small 4 204x50 attached 10`。daemon 排版之后侧边栏也必须仍是 10。
+  - 先在旧代码上确认新用例会失败。
+- 相关检查：syntax.sh、layout.sh 连跑 3 次、restore.sh（它先跑 layout.sh）、git diff --check。
+
+# 设计：第十四轮 CI 的两处失败（领导 #1333，run 50396506835）
+## 1. Real install (Ubuntu)：第二次 `--update` 后 agy 的 mtime 变了
+- 结论：不是产品问题，是两次运行之间官方正好发布了新版本。
+  - 第一次安装（21:56:07）下载了 123.7M 的包，装好后 `agy --version` 是 1.6.0（compare-versions 那张表里也是 1.6.0）。
+  - 第二次运行（22:02:12）下载了 124.9M。现在的官方清单（AGY_MANIFEST_URL，查了 12 次都一样）是 1.6.1，它的包正好 124.904 MiB；在不联网的容器里运行这个包里的程序，`--version` 输出 1.6.1。
+  - 所以第二次运行时清单已经是 1.6.1，release_is_current 拿 1.6.1 和已装的 1.6.0 比较，判为需要更新，这是对的。“健康且最新就跳过”没有被违反。
+- 不改产品，也不改比较断言。重跑一次就会通过：现在两次运行都会拿到 1.6.1。
+- 可选、需要领导或用户决定：把断言细化成“二进制变了，就必须是 `--version` 也变了”，以后正好碰上发布时不再误报。这会放松对“发布当天重复下载”的检查，所以先不做。
+
+## 2. macOS team 组：evolve.sh 没有任何 fail 消息就以 1 退出
+- 定位：CI 的 team 组按顺序跑 team、restore、integration、background、evolve。日志里 background 打印 passed 之后就没有 evolve 的输出，2 分钟后退出码 1。Ubuntu 上 evolve.sh 要跑 1 分 40 秒，所以是 evolve.sh 中途被 `set -e` 悄悄结束了。
+- 最可能的一行：evolve.sh:268 `styled="$(t capture-pane -ept "$button" | grep -F '🌱')"`。
+  - 前面 258–260 行关掉侧边栏再重开（`msg sidebar` 两次），然后 `button="$(sidebar)"`，没有等新侧边栏画出来。
+  - `gone 'pending'` 在屏幕还是空白时也会立即通过。
+  - 这时截屏里没有 🌱，grep 返回 1。这是一个赋值，所以 `set -e` 直接结束脚本，不打印任何东西。
+  - macOS 上侧边栏重启慢，所以只在 macOS 出现。
+- 修法（测试成员）：
+  1. evolve.sh 第 260 行 `button="$(sidebar)"` 之后加 `wait_sidebar '🌱'`，和 232–233 行一样，先等新侧边栏画出来，再拒绝规则和检查。
+  2. 第 268 行改成 `grep -F '🌱' || true`，没有匹配时由下一行的断言带着内容失败，不再悄悄退出。断言本身不变。
+  3. team-fixture.bash 加 `trap '...' ERR`：被 `set -e` 结束时打印“脚本名: line N: exit S”，所有用 fixture 的测试以后都不会再悄悄失败。只是诊断。
+- 相关检查：syntax.sh、evolve.sh 连跑 3 次、background.sh、git diff --check。

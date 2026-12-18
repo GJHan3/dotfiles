@@ -16,6 +16,8 @@ cleanup() {
   rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
+# When set -e ends a test, say at which line.
+trap 'echo "${0##*/}: line $LINENO: exit $?" >&2' ERR
 fail() {
   echo "${0##*/} failed: $*" >&2
   [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg team test::%s\n' "${*//$'\n'/%0A}"

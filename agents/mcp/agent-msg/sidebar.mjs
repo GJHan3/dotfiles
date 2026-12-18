@@ -15,6 +15,7 @@ import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, re
 import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
 import { reviewingNow } from "./reviewing.mjs";
 import { memberModelCell, modelPayload, modelsSection } from "./sidebar-models.mjs";
+import { SQUEEZED_WIDTH } from "./size.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
@@ -1562,7 +1563,7 @@ async function markAlone(alone) {
 let squeezed = false;
 async function restoreWidth(paneWidth, windowWidth) {
   const width = Number(paneWidth);
-  if (width < 12) squeezed = true;
+  if (width < SQUEEZED_WIDTH) squeezed = true;
   if (!squeezed || Number(windowWidth) < 56) return;
   squeezed = false;
   if (width !== SIDEBAR_WIDTH) await run("tmux", ["resize-pane", "-t", own, "-x", String(SIDEBAR_WIDTH)]);

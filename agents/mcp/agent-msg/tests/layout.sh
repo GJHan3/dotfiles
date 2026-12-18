@@ -3,9 +3,11 @@
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
 client() { tmux -u -S "$TEST_DIR/client" "$@"; }
+# The daemon arranges the windows every 3 seconds (FOLLOW_MS in size.mjs), and slower on a slow
+# machine: wait up to 10 seconds for it.
 wait_grid() {
   local i
-  for ((i=0; i<30; i++)); do
+  for ((i=0; i<100; i++)); do
     if grid_matches "$@"; then return; fi
     sleep 0.1
   done
@@ -61,6 +63,13 @@ for _ in $(seq 30); do
   sleep 0.1
 done
 [[ "$(t display-message -pt "$side" '#{pane_width}')" -lt 12 ]] || fail "sidebar did not shrink"
+# The narrow window is arranged before it grows again.
+for _ in $(seq 80); do
+  [[ "$(t display-message -pt "$side" '#{@agent_msg_arranged}')" == 18x50* ]] && break
+  sleep 0.1
+done
+[[ "$(t display-message -pt "$side" '#{@agent_msg_arranged}')" == 18x50* ]] ||
+  fail "the narrow window was not arranged: $(t display-message -pt "$side" '#{@agent_msg_arranged}')"
 client resize-window -x 204 -y 50
 for _ in $(seq 30); do
   [[ "$(t display-message -pt "$side" '#{window_width}')" == 204 ]] && break
@@ -72,6 +81,7 @@ for _ in $(seq 40); do
   [[ "$(t display-message -pt "$side" '#{@agent_msg_arranged}')" == *204x50* ]] && break
   sleep 0.1
 done
+check_grid work:small 4 204x50 attached 10
 t resize-pane -t "$side" -x 36
 sleep 4
 [[ -z "$(t display-message -pt "$side" '#{@agent_msg_user_layout}')" ]] ||

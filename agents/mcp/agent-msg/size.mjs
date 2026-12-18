@@ -6,6 +6,8 @@
 // The members of a team window are kept the same size, in a grid that depends only on their
 // number, with the AI Hub pane at the right as it is. Once the user drags a border or splits
 // a pane there, the window is left as it is.
+// A sidebar narrower than SQUEEZED_WIDTH was squeezed by a narrow window: that width is never
+// given back to it, as the sidebar widens itself again once there is room (restoreWidth).
 
 import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -13,6 +15,7 @@ import { file, readJson } from "./common.mjs";
 
 export const MIN_WIDTH = 60;
 export const MIN_HEIGHT = 20;
+export const SQUEEZED_WIDTH = 12; // a sidebar narrower than this was squeezed by a narrow window
 const DEFAULT_SIZE = { width: 194, height: 43 }; // until a terminal was seen
 const FOLLOW_MS = 3000; // how often the daemon looks at the windows
 const SIZE_FILE = "window-size.json"; // the size of the window that a terminal showed last
@@ -142,10 +145,12 @@ export async function arrangeTeam(tmux, window, { force = false } = {}) {
   const [width, height] = size.split("x").map(Number);
   let sidebar = panes.find((pane) => pane.sidebar);
   // When the window was resized, tmux took or gave the sidebar part of the difference: it gets
-  // its width from before again, where the members still have room beside it.
+  // its width from before again, where the members still have room beside it. Not a width it
+  // had while squeezed by a narrow window: the sidebar widened itself since, and would be made
+  // narrow again for good, as it only widens itself once.
   const before = Number(/ sidebar=(\d+) /.exec(arranged)?.[1]);
   const cols = columns(members.length);
-  if (sidebar && before && before !== sidebar.width && !arranged.startsWith(`${size} `) && width - before - 1 >= cols * 3)
+  if (sidebar && before >= SQUEEZED_WIDTH && before !== sidebar.width && !arranged.startsWith(`${size} `) && width - before - 1 >= cols * 3)
     sidebar = { ...sidebar, width: before };
   const sidebarWidth = sidebar ? String(sidebar.width) : "-";
   if (!force) {
