@@ -331,3 +331,6 @@ Codex 的暗淡占位符同样光标在 x=2。
 不是任何输入。我们的消息在框里时光标在消息末尾（Claude 折成 `[Pasted …]` 时在它后面），不会是 x=2。
 不改 `read_screen`、不用 `capture-pane -e`。测试加：fake-agent 的暗淡建议模式（含建议恰好等于消息尾部的情况）、
 `tests/screens/claude-suggestion.ready.txt`。
+
+实现（#421）：6058f52（size.mjs：`@agent_msg_arranged` 记为 `<情境> sidebar=<宽|-> <布局>`；另外窗口尺寸变化时，若成员仍有空间，
+AI中心 恢复到变化前记录的宽度，架构认可）、e1e81fe（holds 空框返回假）；测试 94ecb86（两条新用例在 b677e31 上先失败）。
