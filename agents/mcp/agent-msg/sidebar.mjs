@@ -1101,8 +1101,13 @@ function build(height, width) {
         out.push(row);
         if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
         if (plan) out.push(...(wide ? [] : [plan.progress]), ...plan.rows);
-        // Nobody works and nobody waits for the user: say so, because then only the user can go on.
-        if (pause && inside.every((agent) => agent.state === "ready")) out.push({ parts: [["rule", under], ["wait", `${ICONS.idleTeam} 全队待命，等你派任务`]] });
+        // Nobody works and nobody waits for the user. With steps of the plan left, the members wait
+        // for something, such as a command in the background; else only the user can go on.
+        if (pause && inside.every((agent) => agent.state === "ready")) {
+          const steps = plans()[teamIds.get(team)]?.steps ?? [];
+          const hint = steps.some(({ status }) => status !== "done") ? `${ICONS.work} 计划未完成，成员都在等` : `${ICONS.idleTeam} 全队待命，等你派任务`;
+          out.push({ parts: [["rule", under], ["wait", cut(hint, width - widthOf([["rule", under]]))]] });
+        }
         rows(inside, under);
       });
     }
