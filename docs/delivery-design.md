@@ -265,6 +265,56 @@ Claude Code 在空输入框里用暗淡样式（ESC[2m）显示“输入建议�
 测试（测试负责）：fake-agent 能在空输入框后显示暗淡建议（光标在建议之前）；有建议时 `ready` 为就绪、能投递、
 投递后不把建议当成我们的消息或用户输入；真实输入仍判为“用户在打字”。
 
+## 第八部分：收到新任务时标记旧计划（领导 #430，研发 + 测试）
+
+现象：领导给组长发新任务后，组长读代码、写设计期间没更新计划，AI中心 一直显示上一个任务的“全部完成”。
+
+### 数据（plans.json，archive.mjs）
+
+- 计划对象新增可选字段 `stale: { since: <毫秒时间>, question: <问题编号> }`。旧步骤保留不删。
+- 该团队还没有计划时，建一个 `{ team, now: "", steps: [], updated: <时间>, stale }` 的条目。
+- 组长调用 update_team_plan（team.mjs `plan`）整个对象重写，`stale` 随之消失（现有代码已是整写，不需另加清除逻辑，加一行注释说明）。
+- `planSummary(plan)`：有 `stale` 时返回 `planning a new task (#<question>) since <n> min; the old plan is out of date`，
+  不再报旧步骤的完成数。`steps` 为空时不能除以 0。
+
+### 触发（只对“领导 → 组长”的 question）
+
+- `store.mjs` 的 `finish`：`status === "delivered"`、`job.type === "question"`、本机 job（无 `host`、无 `remote`、无 `via`）时，
+  `runScript(job, ["task-arrived", job.sender, job.target, String(job.id)])`，结果忽略。在投递成功（含卡住后提交成功）时触发，
+  而不是发送时：组长真正看到任务才算。
+- `agent-msg.sh task-arrived <sender> <target> <id>`：目标 `@team_lead` 为 1，且目标的 `@agent_lead` 等于 sender（即发起团队的
+  领导）时，执行 `node team.mjs stale <team_id> <id>`；否则什么都不做、退出 0。因此成员之间、组长发给成员、notice、reply、
+  AI中心 发的系统通知（sender 为空）都不触发。
+- `team.mjs stale <id> <question>`：按上面的“数据”规则写 `stale`，团队名取组长面板的 `@team_name`。
+
+### 暂停与恢复
+
+- 暂停（team.mjs 的 pause）：任务已作废，清除该团队计划的 `stale`（若因此只剩空的 steps 且无旧计划，删掉这个条目）。
+- 恢复：不动计划（现有逻辑）。恢复后领导重新派任务时，按触发规则再次标记。
+
+### 显示（sidebar.mjs，最小改动；先 git merge main 拿到界面重设计的最新待命提示再改）
+
+- `planRows` 开头加一个小函数（例如 `planningRows(plan, start, inline)`）：`plan.stale` 时进度行显示
+  `📥 planning`（图标按 docs/sidebar-design.md 的规范加进 ICONS；窄面板省略顺序：先省略后面的时间/编号，最后只留图标+planning），
+  不显示进度条、`✓ 全部完成` 和当前步骤行。宽面板同样放在团队行上。
+- “全队待命，等你派任务”那一行（或合并后它的新写法）在计划 `stale` 时不显示：团队收到了任务，还在规划。
+- 点开计划页（buildPlan）：`stale` 时在顶部加一行 `📥 new task #<n>, planning…`，下面仍列旧步骤供参考，标题注明是旧计划。
+- 26/36/60 列和 NO_COLOR 下对齐。不改 sidebar.mjs 其他绘制。
+
+### 说明文字
+
+- team.mjs 给组长的简报（“接到任务后先用 update_team_plan 写下计划…”那句）和 mcp.mjs 的 update_team_plan 描述加上：
+  收到新任务后第一件事是写计划；在写出之前，AI中心 显示“规划中”。
+- docs/agent-msg.md 写明这一行为。
+
+### 分工
+
+- 研发：store.mjs、agent-msg.sh（task-arrived）、team.mjs（stale、pause 清除、简报）、archive.mjs（planSummary）、mcp.mjs（描述）、
+  sidebar.mjs（只限上面三处小改）、docs/agent-msg.md。
+- 测试：tests/ 下：收到任务→标记；写新计划→清除；notice、reply、成员间消息、组长发给成员的 question 不触发；
+  暂停清除、恢复后再派任务再标记；list_agents 的 planSummary；侧边栏 26/36/60 列和 NO_COLOR 下的显示，不出现“全部完成”和待命提示。
+- 提交与 #421 两项分开。
+
 ## 结论（#421）
 
 （核实后填写。）
