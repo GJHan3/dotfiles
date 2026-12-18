@@ -18,6 +18,9 @@ const usualType = (key) => (key === "architect" || key === "developer" ? "claude
 const SHORT_EFFORT = { none: "no", minimal: "mn", low: "lo", medium: "md", high: "hi", xhigh: "xh", max: "mx", ultra: "ul" };
 const shortModel = (model) => model.replace(/^gpt-/, "");
 const price = (tier) => (tier ? "$".repeat(tier) : "?");
+// Text on the right of a row ends where the buttons of other rows end: before their padding, or
+// on the "]" that stands for it without colors.
+const edge = (text) => (plain ? ` ${text}` : ` ${text} `);
 
 // A model and effort as a short label: wide "6.2-sol·low", narrow "6.2-sol·lo".
 function label({ model = "", effort = "" } = {}, narrow) {
@@ -73,13 +76,13 @@ function pickerRows(type, chosen, choose, width, key) {
       const recommended = key && recommend.includes(key);
       return {
         parts: [["text", "  "], [on ? "on" : "text", `${mark(on)} ${narrow ? shortModel(id) : id}`], ...(recommended ? [giving(["good", " 推荐"], 3, " ★")] : [])],
-        right: [["dim", ` ${price(tier)}`]],
+        right: [["dim", edge(price(tier))]],
         act: () => choose({ model: id, effort: chosen.effort }),
       };
     }),
   ];
   // A model that the user typed or an old setting has, which the list does not.
-  if (chosen.model && !list.some(({ id }) => id === chosen.model)) rows.push({ parts: [["text", "  "], ["on", `● ${chosen.model}`]], right: [["bad", " ?"]] });
+  if (chosen.model && !list.some(({ id }) => id === chosen.model)) rows.push({ parts: [["text", "  "], ["on", `● ${chosen.model}`]], right: [["bad", edge("?")]] });
   if (list.stale) rows.push(...wrapText("Codex 的清单没读到，用的是内置清单，可能过时", inner - 2).map((text) => ({ parts: [["dim", `    ${text}`]] })));
   const efforts = list.find(({ id }) => id === chosen.model)?.efforts ?? catalog(type).flatMap(({ efforts: own }) => own).filter((level, index, all) => all.indexOf(level) === index);
   // The efforts on a row of their own, short when the pane is not wide: "default" is the model's.

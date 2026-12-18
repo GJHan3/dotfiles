@@ -596,6 +596,12 @@ proposed_models() {
     const proposal = proposals.find(({ team }) => team === process.env.TEAM);
     if (proposal) console.log(proposal.members.map(({ name, model, effort }) => `${name}=${model ?? "?"}/${effort ?? "?"}`).join(" "));' "${AGENT_MSG_STATE_DIR}/queue.json"
 }
+# The Models section has a row "Review" too: the proposal's button is clicked outside Settings.
+review() {
+  [[ "$(shown)" != *'🤖 Models'* ]] || click 'Back'
+  for _ in $(seq 25); do [[ "$(shown)" == *'🤖 Models'* ]] || break; sleep 0.2; done
+  click 'Review'
+}
 default_model() { [[ "$1" == Default ]]; } # an option of a pane: "Default", never empty (see restore.sh)
 args_in() { arguments_of "$(named "$1")"; } # <team>:<name>
 # The leader asks for a model and an effort; neither counts.
@@ -607,10 +613,10 @@ shown_models=" $(proposed_models 模型组) "
 expect "the tester by Settings" "$shown_models" ' 测试=gpt-6-luna/'
 expect "the leader cannot choose a model" "$shown_models" ' 研发=/'
 expect "changing a model as an agent" "$(msg team --from %0 model "$models_id" 审查 gpt-6.2-astra high)" 'only the user can do this'
-msg team --from "$(sidebar_pane)" model "$models_id" 审查 gpt-6.2-astra high >/dev/null
-expect "this time only" " $(proposed_models 模型组) " ' 审查=gpt-6.2-astra/high '
-click 'Review'
-wait_for '只这一次'
+# Kept apart from the proposal until it opens; the members' arguments below show it was used.
+# (The page shows what was chosen on it, so "只这一次" appears only after a click there.)
+expect "this time only" "$(msg team --from "$(sidebar_pane)" model "$models_id" 审查 gpt-6.2-astra high)" 'gpt-6.2-astra·high'
+review
 click '🚀 Open 4'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 模型组 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
@@ -635,7 +641,7 @@ printf '{"type":"claude","description":"测模型","role":"写代码","model":"s
 printf '写代码。' >"${experts}/模型专家/instructions.md"
 model_expert='{"expert":"模型专家"}'
 propose %0 "$(team 设置组 "$(member 测试 claude 写测试)" "$(member 研发 claude 写代码)" "$model_expert")" >/dev/null
-click 'Review'
+review
 click '🚀 Open 4'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 设置组 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
@@ -652,7 +658,7 @@ SETTINGS="$settings_file" node -e '
   fs.writeFileSync(file, JSON.stringify(settings));'
 broken="$(propose %0 "$(team 坏模型组 "$(member 测试 codex 检查改动)" "$(member 写手 claude 写文档)")")"
 msg team --from "$(sidebar_pane)" model "$(proposal_number "$broken")" 写手 claude-missing-model low >/dev/null
-click 'Review'
+review
 click '🚀 Open 3'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 坏模型组 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
@@ -663,6 +669,15 @@ told="$(t capture-pane -p -J -S - -t %0)"
 expect "the leader is told what the member said" "$told" 'model "claude-missing-model" not found'
 expect "the leader is told who" "$(grep -B 8 -F 'not found' <<<"$told" | tr -d '\n')" '写手'
 expect "a log of the launch" "$(cat "${AGENT_MSG_STATE_DIR}/model-launches.jsonl" 2>&1)" 'claude-missing-model'
+# The model teams go again, so that the tree below fits on the screen as before.
+model_teams=()
+for name in 模型组 设置组 坏模型组; do model_teams+=("$(t display-message -p -t "$(named "${name}:架构")" '#{@team_id}')"); done
+for name in 模型组 设置组 坏模型组; do t kill-window -t "$(t display-message -p -t "$(named "${name}:架构")" '#{window_id}')"; done
+sleep 3 # the daemon saves meanwhile
+for team_id in "${model_teams[@]}"; do msg team --from "$(sidebar_pane)" forget "$team_id" >/dev/null; done
+for team_id in "${model_teams[@]}"; do
+  [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *"$team_id"* ]] || fail "a model team is still in the archive"
+done
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
 repo="${TEST_DIR}/仓库"
 git init -q "$repo"
