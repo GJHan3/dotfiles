@@ -226,3 +226,162 @@ for try in 1..3:
    split 报 no space 时先 `select-layout tiled` 再试一次，全部开完后 `arrangeTeam` 统一排版。
 5. 系统通知（`job.system`）卡住时只发状态栏提示；`STUCK_UNSEEN` 的 job 之后输入框为空时重投一次，第二次标为失败；
    发送者还在等回执时立即告诉它“在对方输入框里没提交，不要重发”。
+
+# 任务 #421：AI中心 宽度复原误判为拖动、Claude 的灰色输入建议
+
+## 第六部分：AI中心 宽度变化不算用户拖动（size.mjs，研发）
+
+现象：窗口窄到 AI中心 被挤到 12 列以下再变宽，sidebar.mjs 的 restoreWidth 把它 resize 回 36 列。若 daemon 已按新尺寸
+排好并记录，这次复原改变了 AI中心 和相邻成员的宽度，被当成用户拖动，之后该窗口不再自动重排。
+只“忽略 AI中心 的宽度”不够：它变宽时相邻成员会同时变窄。
+
+规则（改 `arrangeTeam` 第 4 步）：
+- `@agent_msg_arranged` 的布局部分照旧记录全部面板的 `left,top,宽x高`，并能从中取出 AI中心 面板的宽度（例如单独追加
+  `sidebar=<宽>` 字段，或按面板 id 找到它那一项，研发定，写进注释）。
+- 情境相同、布局不同时：
+  - AI中心 宽度与记录不同 → 不是用户拖成员边框（是 restoreWidth 或用户拖了 AI中心 的边框）：按当前 AI中心 宽度重新等分
+    成员，并重新记录；不设 `@agent_msg_user_layout`。
+  - AI中心 宽度与记录相同（或没有 AI中心）→ 用户拖过成员边框：照旧设 `@agent_msg_user_layout 1`。
+- 已知取舍：用户同时拖了 AI中心 边框和成员边框（3 秒内），会被重排一次；之后再拖成员边框仍会被保留。
+- 不改 sidebar.mjs。
+
+## 第七部分：灰色输入建议（agent-msg.sh 的屏幕判断，先核实再决定）
+
+Claude Code 在空输入框里用暗淡样式（ESC[2m）显示“输入建议”，例如 `❯ ESC[39m ESC[2mmain 已更新，可以合并了ESC[0m`
+（`❯` 后是不换行空格）。capture-pane 纯文本里它和用户输入一样。Codex 的占位符 “Ask Codex to do anything” 也是暗淡的。
+
+先核实（测试）：用真实 Claude 触发建议（或用 `capture-pane -p -e` 的真实画面构造），检查：
+- `screen_ready`：靠光标 x=2 判断，建议文字在光标后面。核实有建议时光标是否仍在 x=2，判为 ready。
+- `holds`/`box_text`：投递后 Claude 若在空框里显示建议，`holds` 应为假（框不以消息结尾），按“已提交”处理。核实不会因此
+  误判、也不会把建议当成我们的消息。
+- `in_input_box`、`screen_state`、AI中心 显示的状态（sidebar 用的状态来自 agent-msg.sh）是否受影响。
+
+决定：
+- 若全部判断正确：不改实现，只加测试和 `tests/screens/claude-suggestion.ready.txt`，结论记入下文。
+- 若有误判：`read_screen` 改用 `capture-pane -p -e`，在 `parse_screen` 里把 ESC[2m 到下一个 SGR 重置（ESC[0m 或 ESC[22m）
+  之间的文字换成空格，再去掉其余 ESC 序列；其他函数照旧用纯文本。self-check 保存的画面也用同样处理后的文本。
+  研发实现，测试补用例。
+
+测试（测试负责）：fake-agent 能在空输入框后显示暗淡建议（光标在建议之前）；有建议时 `ready` 为就绪、能投递、
+投递后不把建议当成我们的消息或用户输入；真实输入仍判为“用户在打字”。
+
+## 第八部分：收到新任务时标记旧计划（领导 #430，研发 + 测试）
+
+现象：领导给组长发新任务后，组长读代码、写设计期间没更新计划，AI中心 一直显示上一个任务的“全部完成”。
+
+### 数据（plans.json，archive.mjs）
+
+- 计划对象新增可选字段 `stale: { since: <毫秒时间>, question: <问题编号> }`。旧步骤保留不删。
+- 该团队还没有计划时，建一个 `{ team, now: "", steps: [], updated: <时间>, stale }` 的条目。
+- 组长调用 update_team_plan（team.mjs `plan`）整个对象重写，`stale` 随之消失（现有代码已是整写，不需另加清除逻辑，加一行注释说明）。
+- `planSummary(plan)`：有 `stale` 时返回 `planning a new task (#<question>) since <n> min; the old plan is out of date`，
+  不再报旧步骤的完成数。`steps` 为空时不能除以 0。
+
+### 触发（只对“领导 → 组长”的 question）
+
+- `store.mjs` 的 `finish`：`status === "delivered"`、`job.type === "question"`、本机 job（无 `host`、无 `remote`、无 `via`）时，
+  `runScript(job, ["task-arrived", job.sender, job.target, String(job.id)])`，结果忽略。在投递成功（含卡住后提交成功）时触发，
+  而不是发送时：组长真正看到任务才算。
+- `agent-msg.sh task-arrived <sender> <target> <id>`：目标 `@team_lead` 为 1，且目标的 `@agent_lead` 等于 sender（即发起团队的
+  领导）时，执行 `node team.mjs stale <team_id> <id>`；否则什么都不做、退出 0。因此成员之间、组长发给成员、notice、reply、
+  AI中心 发的系统通知（sender 为空）都不触发。
+- `team.mjs stale <id> <question>`：按上面的“数据”规则写 `stale`，团队名取组长面板的 `@team_name`。
+
+### 暂停与恢复
+
+- 暂停（team.mjs 的 pause）：任务已作废，清除该团队计划的 `stale`（若因此只剩空的 steps 且无旧计划，删掉这个条目）。
+- 恢复：不动计划（现有逻辑）。恢复后领导重新派任务时，按触发规则再次标记。
+
+### 显示（sidebar.mjs，最小改动；先 git merge main 拿到界面重设计的最新待命提示再改）
+
+- `planRows` 开头加一个小函数（例如 `planningRows(plan, start, inline)`）：`plan.stale` 时进度行显示
+  `📥 planning`（图标按 docs/sidebar-design.md 的规范加进 ICONS；窄面板省略顺序：先省略后面的时间/编号，最后只留图标+planning），
+  不显示进度条、`✓ 全部完成` 和当前步骤行。宽面板同样放在团队行上。
+- “全队待命，等你派任务”那一行（或合并后它的新写法）在计划 `stale` 时不显示：团队收到了任务，还在规划。
+- 点开计划页（buildPlan）：`stale` 时在顶部加一行 `📥 new task #<n>, planning…`，下面仍列旧步骤供参考，标题注明是旧计划。
+- 26/36/60 列和 NO_COLOR 下对齐。不改 sidebar.mjs 其他绘制。
+
+### 说明文字
+
+- team.mjs 给组长的简报（“接到任务后先用 update_team_plan 写下计划…”那句）和 mcp.mjs 的 update_team_plan 描述加上：
+  收到新任务后第一件事是写计划；在写出之前，AI中心 显示“规划中”。
+- docs/agent-msg.md 写明这一行为。
+
+### 分工
+
+- 研发：store.mjs、agent-msg.sh（task-arrived）、team.mjs（stale、pause 清除、简报）、archive.mjs（planSummary）、mcp.mjs（描述）、
+  sidebar.mjs（只限上面三处小改）、docs/agent-msg.md。
+- 测试：tests/ 下：收到任务→标记；写新计划→清除；notice、reply、成员间消息、组长发给成员的 question 不触发；
+  暂停清除、恢复后再派任务再标记；list_agents 的 planSummary；侧边栏 26/36/60 列和 NO_COLOR 下的显示，不出现“全部完成”和待命提示。
+- 提交与 #421 两项分开。
+
+## 结论（#421）
+
+第六部分：测试的新用例在 b677e31 上失败（`layout.sh failed: sidebar restoration marked as a manual resize`），研发新代码上通过。
+
+第七部分核实（测试 #433，证据 /tmp/suggest.kBmIDd/，可能已清理）：真实 Claude 一轮对话后显示暗淡建议，光标仍在 x=2；
+Codex 的暗淡占位符同样光标在 x=2。
+- `screen_ready`、`in_input_box`、`check_ready`、`screen_state`、`agent-msg list` 和 AI中心 的状态：有建议时都判为 ready，正确；
+  从建议状态投递成功，提交后建议再现也不影响；真实输入仍判为 busy（ready=75）。
+- 一个边界误判：`box_text` 含完整建议，`holds` 只看结尾；若消息末尾恰好与建议相同，空输入框会被当成“还有我们的消息”，
+  `press_enter`/`submit_left` 可能在空框按 Enter（`submitted` 有 `screen_ready` 短路，不受影响）。
+- NO_COLOR=1 时 Claude 的建议和提示完全没有颜色，所以“按暗淡样式排除”在那时不可靠，不采用。
+
+决定：`holds` 开头加 `screen_ready && return 1`——光标在提示符后第 2 列就是空输入框，后面显示的只可能是建议或占位符，
+不是任何输入。我们的消息在框里时光标在消息末尾（Claude 折成 `[Pasted …]` 时在它后面），不会是 x=2。
+不改 `read_screen`、不用 `capture-pane -e`。测试加：fake-agent 的暗淡建议模式（含建议恰好等于消息尾部的情况）、
+`tests/screens/claude-suggestion.ready.txt`。
+
+实现（#421）：6058f52（size.mjs：`@agent_msg_arranged` 记为 `<情境> sidebar=<宽|-> <布局>`；另外窗口尺寸变化时，若成员仍有空间，
+AI中心 恢复到变化前记录的宽度，架构认可）、e1e81fe（holds 空框返回假）；测试 94ecb86（两条新用例在 b677e31 上先失败）。
+
+实现（#430 数据与触发）：ba2827a。与设计的出入（架构认可）：`team.mjs stale <id> <question> <组长 pane>` 多一个参数，用来在还没有
+计划时读 `@team_name`。
+
+# 任务 #494：空闲但后台有命令在跑（bg）
+
+现象：Claude 一轮结束、停在提示符上，但后台还有命令（如一轮测试）。屏幕线索：
+- 回复结束行：`✻ Brewed for 12s · done 上午11:28 · 1 shell still running`
+- 底部状态栏：`⏵⏵ auto mode on · install gh for PR status · 1 shell · ↓ to manage`
+agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导用户。Codex 的 `Waiting for background terminal (… • esc to interrupt)`
+已判为 working（待核实其他写法）。
+
+## 第一步：核实真实屏幕（测试）
+
+私有 tmux、临时目录，用真实 Claude 和 Codex 让后台命令跑起来（例如让它在后台 `sleep 120`），录 `capture-pane -p` 和 `-e`：
+- Claude：两处文字的准确写法（单复数 `shell`/`shells`、`N shells still running`）、在 30/40/80 列下状态栏是否被截断、
+  后台命令结束后两处是否消失或更新（结束行是快照，可能不更新）、光标位置（应仍是 x=2，screen_ready 为真）。
+- Codex：后台终端在空闲提示符时的所有写法（`Waiting for background terminal`、`Background terminal running` 等），现有
+  `screen_working` 是否已覆盖。
+- 对话正文里出现 “1 shell still running” 时不能误判：线索只在状态区域。
+
+## 第二步：判断（agent-msg.sh，研发）
+
+- 新函数 `screen_background`（在 `read_screen` 之后用）：设全局 `BG`（后台命令个数，0 表示没有），返回 0/1。
+  - Claude 状态栏：只看 `BELOW`（输入框下方）里的行，匹配 `(^|· )([0-9]+) shells?( ·|$)`。状态栏是实时的，优先用它。
+  - Claude 结束行：只看 `ABOVE` 里输入框上边框之前的最后一个非空行，整行匹配
+    `^✻ .+ · ([0-9]+) shells? still running$`；仅在状态栏没有这一项（例如被截断）时作为后备。核实结束行会过期的话，
+    不用它（以第一步结论为准）。
+  - Codex：以第一步结论为准；若空闲提示符下有后台终端的写法而 `screen_working` 没覆盖，就在这里识别。
+- `judge_screen`：`busy` → `ready`（screen_ready）→ 若 ready 且 `screen_background` → `STATE=bg` → `working` 覆盖。
+- `agent-msg list` 的状态列：bg 时打印 `bg:<N>`（一个词，不含空格）。mcp.mjs 的 list_agents 描述加上
+  `bg: idle at its prompt while N background commands run; it takes messages`。
+- 投递不变：`check_ready` 只看 `screen_ready`，bg 的成员照常能收消息；daemon 的排队逻辑不需要改（核对并在测试中断言）。
+- self-check 不受影响（空闲画面没有后台命令）。
+
+## 第三步：显示（sidebar.mjs，研发，最小改动）
+
+- ICONS 表加 `background`（图标按 docs/sidebar-design.md 规范选，与 idle、work、wait 区分），`states` 加
+  `bg: [<色>, ICONS.background, <色>, "bg"]`；解析 list 时把 `bg:N` 拆成状态 `bg` 和个数 N，成员行显示 `bg` 和个数（窄面板
+  先省略个数）。26/36/60 列和 NO_COLOR 下对齐。
+- 团队待命提示：现有逻辑是“所有成员 ready 才显示”，bg 不是 ready，自然不显示；只核对，不另写。
+
+## 第四步：测试（测试）
+
+fake-agent 模拟：回复结束行带 `1 shell still running`、状态栏带 `1 shell`、两者都带、只有正文里出现这几个字；断言状态为
+bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR 下的显示、后台结束后回到 idle。tests/screens 加真实画面
+（`claude-background.bg.txt` 等；self-check 的画面测试若按文件名中的状态断言，同步支持 bg）。docs/agent-msg.md 写明新状态。
+
+## 分工
+
+研发：agent-msg.sh、mcp.mjs、sidebar.mjs（上述两处）、docs/agent-msg.md。测试：tests/。单独提交、单独回复。

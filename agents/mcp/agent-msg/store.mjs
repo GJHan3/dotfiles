@@ -55,6 +55,9 @@ export function createStore() {
     if (question && status === "delivered" && job.type === "reply") supersede(question, job);
     save();
     record(job, status, detail);
+    // A task that reached a team lead from its leader makes the plan of that team out of date, see
+    // "task-arrived" in agent-msg.sh. Only once the lead has it, not when it was sent.
+    if (status === "delivered" && job.type === "question" && !job.host && !job.remote && !job.via) runScript(job, ["task-arrived", job.sender, job.target, String(job.id)]);
     const answer = waiting.get(job.id);
     waiting.delete(job.id);
     if (answer) answer({ status, detail });

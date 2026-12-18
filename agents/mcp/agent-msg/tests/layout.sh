@@ -3,17 +3,6 @@
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
 client() { tmux -u -S "$TEST_DIR/client" "$@"; }
-open_team() { # name, total size including architect
-  local proposal id members
-  members='{"name":"开发","type":"codex","role":"实现"},{"name":"测试","type":"claude","role":"验证"}'
-  if [[ $2 == 4 ]]; then members+=',{"name":"审查","type":"claude","role":"检查"}'; fi
-  proposal="$(printf '{"team":"%s","goal":"检查排版","members":[%s]}' "$1" "$members" | msg propose --from %0)"
-  [[ $proposal =~ Proposal\ #([0-9]+) ]] || fail "$proposal"
-  id=${BASH_REMATCH[1]}
-  printf '{"team":"%s","members":[{"name":"架构","expert":"架构","type":"claude","role":"设计"},%s]}' "$1" "$members" |
-    msg team --from "$button" open "$id"
-  wait_list "team: $1 (lead)"
-}
 wait_grid() {
   local i
   for ((i=0; i<30; i++)); do
@@ -64,6 +53,33 @@ wait_grid work:small 4 200x50 attached
 side="$(t split-window -dhf -l 36 -t work:small -P -F '#{pane_id}' 'exec cat')"
 t set-option -pt "$side" @agent_msg_sidebar 1
 wait_grid work:small 4 200x50 attached 36
+# Model restoreWidth after the daemon has recorded the wider window. tmux
+# itself may expand the sidebar early, so keep it narrow until that first pass.
+client resize-window -x 18 -y 50
+for _ in $(seq 30); do
+  [[ "$(t display-message -pt "$side" '#{pane_width}')" -lt 12 ]] && break
+  sleep 0.1
+done
+[[ "$(t display-message -pt "$side" '#{pane_width}')" -lt 12 ]] || fail "sidebar did not shrink"
+client resize-window -x 204 -y 50
+for _ in $(seq 30); do
+  [[ "$(t display-message -pt "$side" '#{window_width}')" == 204 ]] && break
+  sleep 0.1
+done
+t resize-pane -t "$side" -x 10
+wait_grid work:small 4 204x50 attached 10
+for _ in $(seq 40); do
+  [[ "$(t display-message -pt "$side" '#{@agent_msg_arranged}')" == *204x50* ]] && break
+  sleep 0.1
+done
+t resize-pane -t "$side" -x 36
+sleep 4
+[[ -z "$(t display-message -pt "$side" '#{@agent_msg_user_layout}')" ]] ||
+  fail "sidebar restoration marked as a manual resize: $(t list-panes -t "$side" -F '#{pane_width}x#{pane_height}')"
+check_grid work:small 4 204x50 attached 36
+client resize-window -x 164 -y 46
+wait_grid work:small 4 164x46 attached 36
+
 t select-window -t work:remembered
 client resize-window -x 201 -y 51
 wait_grid work:remembered 3 201x51 attached

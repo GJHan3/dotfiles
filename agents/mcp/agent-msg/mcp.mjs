@@ -54,7 +54,7 @@ const tools = [
   {
     name: "update_team_plan",
     description:
-      "Only for a team lead: save the plan of your team, which the user and your leader see. Write it when you get a task, and again whenever a step starts, ends, or is blocked. Give the whole plan each time, also the steps that are done. Members report to you; they do not write it.",
+      "Only for a team lead: save the plan of your team, which the user and your leader see. Write it first thing when you get a task: until then the user sees your team as planning a new task. Write it again whenever a step starts, ends, or is blocked. Give the whole plan each time, also the steps that are done. Members report to you; they do not write it.",
     inputSchema: {
       type: "object",
       properties: {

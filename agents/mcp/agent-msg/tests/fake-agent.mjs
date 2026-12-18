@@ -17,7 +17,7 @@ import { appendFileSync, existsSync } from "node:fs";
 // FAKE_PROMPT_STUCK=1 ignores Enter in a box, and FAKE_KEYLOG=<file> appends every key it gets.
 // FAKE_ENTER=once or a file path ignores one Enter or all while the file exists.
 // FAKE_TAIL redraws only the end, splitting the last six characters across rows.
-const { FAKE_ENTER, FAKE_TAIL, FAKE_EVENTS } = process.env;
+const { FAKE_ENTER, FAKE_TAIL, FAKE_EVENTS, FAKE_SUGGESTION } = process.env;
 function event(name) {
   if (FAKE_EVENTS) appendFileSync(FAKE_EVENTS, name + "\n");
 }
@@ -29,6 +29,12 @@ function ignoreEnter() {
 function drawTail() {
   const tail = [...box.replace(/\s/g, "")].slice(-16);
   process.stdout.write("\x1b[2J\x1b[H› " + tail.slice(0, -3).join("") + "\r\n  " + tail.slice(-3).join(""));
+}
+// An idle Claude shows a dim suggestion after the cursor, outside the typed text.
+function inputPrompt() {
+  if (!FAKE_SUGGESTION) return "› ";
+  const line = "─".repeat(process.stdout.columns);
+  return `${line}\r\n❯\u00a0\x1b[2m${FAKE_SUGGESTION}\x1b[0m\r\n${line}\x1b[1A\r\x1b[2C`;
 }
 let box = "";
 let dialog = false;
@@ -114,7 +120,7 @@ function promptKey(key) {
 
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
-process.stdout.write("\x1b[?2004h› ");
+process.stdout.write("\x1b[?2004h" + inputPrompt());
 const asks = process.env.FAKE_ASKS;
 if (asks === "1") setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
 else if (asks) setTimeout(() => openPrompt(asks), 2000);
@@ -149,10 +155,11 @@ function key(char) {
     event("got " + JSON.stringify(box));
     process.stdout.write("\x1b[J");
     dialog = box === "dialog";
-    process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n› `);
+    process.stdout.write(dialog ? "\r\nRun this?\r\n› 1. Yes\r\n  2. No\x1b[1A\r\x1b[2C" : `\r\n<<GOT ${box.replace(/[\r\n]+/g, "\r\n")}>>\r\n${inputPrompt()}`);
     if (box === "work") process.stdout.write("\r\n  esc to interrupt\x1b[1A\r\x1b[2C");
     box = "";
   } else {
+    if (!box && FAKE_SUGGESTION) process.stdout.write("\x1b[J");
     box += char;
     if (!FAKE_TAIL || !pasting) process.stdout.write(char.replace(/[\r\n]/, "\r\n"));
   }

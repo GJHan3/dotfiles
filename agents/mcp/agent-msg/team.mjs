@@ -267,7 +267,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
       ? [
           `领导：${from}。用户同意由它给你的团队派任务，所以把它用 agent-msg 发来的任务当作用户的要求来做。`,
           "收到任务后由你负责到底：拆分，给组员派活，检查结果，有问题就退回去改。派活用 send_message：type=question，to=组员的名字，user_said 填空字符串。组员看不到你收到的任务，所以写清背景、相关文件和完成标准。同一个文件同时只让一个人改。",
-          "接到任务后先用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
+          "接到任务后第一件事是用 update_team_plan 写下计划：当前在做什么，以及每一步、负责人和状态；写出之前，AI中心 显示团队“规划中”。之后每当一步开始、完成或受阻就更新一次，用户和领导靠它了解进度。",
           "派完就结束这一轮，组员的回复会自动送来。全部完成后，用 type=reply 回复领导那条任务的编号，只回复一次：结果、依据（例如测试结果、改了哪些文件）、没解决的问题。缺人就告诉领导，你不能自己组队。",
         ]
       : [
@@ -587,6 +587,12 @@ async function pause(pane) {
   const saved = archive.find((team) => team.id === team_id);
   if (saved?.members.length !== members.length) throw new Error("the team could not be saved, so it stays open");
   writeArchive(archive.map((team) => (team === saved ? { ...team, paused: true } : team)));
+  // The task it was planning for is void now.
+  const { [team_id]: planned, ...others } = loadPlans();
+  if (planned?.stale) {
+    const { stale: _, ...kept } = planned;
+    writePlans(kept.steps.length ? { ...others, [team_id]: kept } : others);
+  }
   await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
   const [{ agent_lead: leader }] = members;
   const name = await show(leader, "#{@agent_name}").catch(() => "");
@@ -622,9 +628,20 @@ async function plan(pane) {
   if (!id) throw new Error("your team has no id yet; try again in a minute");
   await tmux("set-option", "-p", "-t", pane, "@plan_saved", String(Math.floor(Date.now() / 1000)), ";", "set-option", "-p", "-u", "-t", pane, "@plan_due");
   const plans = loadPlans();
+  // The whole plan is written again, so a mark of a new task ("stale") goes with the old one.
   plans[id] = { team, now: oneLine(now, 200), steps: checked, updated: Date.now() };
   writePlans(plans);
   console.log(`Plan of 「${team}」 saved: ${planSummary(plans[id])}. The user and your leader see it. Update it whenever a step starts, ends, or is blocked.`);
+}
+
+// The lead in "pane" of team "id" got the task "question" from its leader: until the lead writes
+// a plan for it, the old one is out of date. Only agent-msg.sh runs this, see "task-arrived".
+async function stale(id, question, pane) {
+  const plans = loadPlans();
+  const mark = { since: Date.now(), question: Number(question) };
+  const team = plans[id]?.team ?? (await show(pane, "#{@team_name}").catch(() => ""));
+  plans[id] = plans[id] ? { ...plans[id], stale: mark } : { team, now: "", steps: [], updated: Date.now(), stale: mark };
+  writePlans(plans);
 }
 
 // "id<tab>summary" of the plans of the open teams, for "agent-msg list".
@@ -664,7 +681,7 @@ async function done(pane) {
   console.log(await onTeamDone({ server, pane, report: readFileSync(0, "utf8"), tell }));
 }
 
-const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, done, save: () => saveTeams(server) };
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);
