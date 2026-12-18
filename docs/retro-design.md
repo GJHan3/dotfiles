@@ -152,3 +152,10 @@ git diff --check 无输出；由测试成员在最终提交上跑。
 - 规则是全机共享还是按项目：第一期全机共享（rules 带来源团队），按项目区分留到有需要时再加。
 - 判定阈值（20%、3 轮、10 轮）是初值，没有数据支撑，先写成常量。
 - 一个团队一轮里领导发了多个 question：每个 question 各算一轮，可能把一件事切成多轮。
+
+## 13. 实现记录
+
+- A 段 aa109b6。与设计的出入（架构认可）：round_start 不由 agent-msg.sh 写文件——`task-arrived` 打印 `round <team_id>`，由 daemon 记事件、
+  建轮次，只有 daemon 写 events.jsonl，E 号不冲突；开放中的轮次存在 queue.json 的 `rounds`，重启后保留；回复早于 task-arrived 时先记在
+  60 秒的 early 表里。分钟向上取到 0.1（301 秒 = 5.1，开窗；300 秒 = 5.0，不开）。开窗时在 write_retro 的返回里告诉组长，不另发通知。
+  `answered`：框消失时 prompt-answers.jsonl 里没有领导的成功代答，就算用户答的（面板关掉也会算进去，偏高）。
