@@ -315,4 +315,19 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 
 ### 9.4 发现和已知限制
 
-（做的过程中由架构补充。）
+发现并修掉的问题（每个都有修之前会失败的测试）：
+
+| 问题 | 怎么发现 | 修复 |
+|---|---|---|
+| 批准之后、启动同步进程之前出错（写不了任务文件、spawn 失败）：申请已结束，没有卡片也没有通知，什么都看不到 | 研发查 9.2 c | 4271a07：建目录和写任务文件挪到 settle 之前，出错留在申请页；settle 之后 spawn 失败记为 failed 并通知领导 |
+| 同步完成时领导的 pane 已经不在，仍然打开成员 | 9.2 b | 4b97f4c |
+| 失败原因里有 URL | 9.2 a | 8e87830，后并入 `reason()`（5b996a8） |
+| 失败原因中间还有 `Repo command failed: UpdateManifestError`、`fatal:` | repo-fail.sh | 5b996a8：`reason()` 去掉任何位置的这些前缀 |
+| 没有 repo 命令等在 repo 运行之前的失败，日志是空的 | repo-fail.sh | 1ffcfc9：任何失败先往日志写“同步失败：原因” |
+| 同步时没有进度：`repo list -p` 在还没检出时为空 | repo-fail.sh 时读 git-repo 源码，repo-large.sh 复现 | 2323fc1：`repo list -p --all` |
+
+核实后没有问题的：真实点击 Cancel 杀掉整个进程组（包括 git 孙进程），侧边栏关开不影响同步，暂停恢复和工作区被删后恢复都不重新同步、队列没有残留，13 个项目的大工作区，六种界面状态在 26/36/60 列和 NO_COLOR 下对齐。
+
+已知限制：只在本地 `file://` 远端和缓存的 git-repo 版本上测过；没有在真实 Gerrit、慢网络、需要认证的服务器或几百个项目的 manifest 上试过。进度按已检出的项目数算，大项目下载时会长时间不动。取消或失败后工作区目录留着，需要手动删除。镜像在同步中途（而不是批准前）被移走的情况没有测过，预计只会按 git 的报错显示失败。
+
+测试中的偶发：repo-cancel.sh 第一版的慢 git 按参数匹配没拦到 fetch（测试本身的问题，改成只在 sync 阶段开启后稳定）；repo-large.sh 第一版的辅助函数从 kernel/src 往上只能到 kernel（测试本身的问题，已改）。
