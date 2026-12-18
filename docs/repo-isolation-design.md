@@ -1,0 +1,264 @@
+# 设计：AI中心的 repo 工作区隔离
+
+负责人：架构（「repo隔离」团队）。接口和文件边界只由架构改；要改先在这里改，再通知受影响的人。
+
+## 1. 目标和不做的事
+
+**目标**：领导在 Google repo 管理的多仓库工作区（根目录有 `.repo/`）里组队时，用户可以让团队在**独立的 repo 工作区**里干活：
+
+1. 申请页识别 repo 工作区，隔离行变成 `📦 repo 工作区隔离`，多一行 `镜像`。
+2. 用户选一个已下载好的 `repo init --mirror` 镜像；校验它，记住上次的选择。
+3. 批准后在后台 `repo init --reference=<镜像>` + `repo sync` + `repo start team/<团队> --all`，侧边栏显示进度、失败原因，可取消。
+4. 成员的环境带上 Buildroot 共享下载目录和 ccache，简报里写清 Buildroot 的用法和汇报要求。
+5. 暂停/恢复沿用 `@team_worktree`；工作区不在了不自动重新同步。
+
+**不做**：
+
+- 不创建、不同步、不清理镜像；不自动删除团队的工作区（永远不删）。
+- 不改用户工程的代码、defconfig、manifest；不 `repo upload`、不 `git push`、不碰 Gerrit。
+- 不识别 Buildroot 工程本身：repo 模式一律带上环境变量和简报说明，不用 Buildroot 的工程不受影响。
+- 不改单个 git 仓库的 git 隔离行为。
+- 不把 `repo` 加进 `bootstrap/tools.tsv`：运行时优先用 PATH 上的 `repo`，没有就用领导工作区自带的启动器 `.repo/repo/repo`（用户既然有 repo 工作区，这个文件一定在）。
+
+## 2. 关键决定和理由
+
+| 决定 | 理由 |
+|---|---|
+| repo 工作区优先于 git 仓库识别 | repo 工作区里每个项目本身是 git 仓库；在 `<ws>/kernel` 里组队若按 git 隔离只隔离一个项目，其他项目仍共用。 |
+| 先同步、再开成员 | 成员先开会在空目录里乱找、乱改领导目录；同步只是等待。批准后立即告诉领导“正在同步，完成后打开成员”。 |
+| `repo start team/<团队> --all` | 事先不知道团队会改哪些项目；没 `repo start` 的项目处于 detached HEAD，提交容易在下次 sync 时丢。只开分支不复制文件，代价很小；`repo upload` 只上传有新提交的分支，多开的分支无害。 |
+| `repo init --repo-url=<领导>/.repo/repo --no-repo-verify` | repo 工具本身从领导的本地副本取，不访问外网，版本与领导一致；本地副本是用户自己的，不需要再验签。 |
+| `repo sync -c --no-tags --no-clone-bundle -j<N> --fail-fast` | `-c` 只取当前分支；`--no-tags`、`--no-clone-bundle` 少走网络；`--reference` 让对象尽量从镜像借用（“本地优先”）。N = min(8, max(2, CPU 数))。 |
+| 后台工作进程，不经守护进程 | repo sync 可能几十分钟。`team.mjs open` 只做校验、结算申请、写任务文件，然后 `spawn` 一个 detached 的 `node team.mjs build <id>` 立即返回；侧边栏和守护进程都不等它。守护进程按磁盘更新自动重启时也不会打断它。 |
+| 进度放在每个任务一个文件 `<state>/sync/<id>.json` | 只有一个写者（工作进程）；取消时先杀进程再写，避免两个进程同时改一个大 JSON。 |
+| Buildroot 变量在成员的 shell 里设默认值 | 成员用交互式 shell 启动，会先读用户的 rc 文件，所以用户自己设的 `BR2_DL_DIR`/`BR2_CCACHE_DIR` 自然沿用；没设才用公共目录。默认值是固定字符串，不拼接用户输入，没有注入问题。 |
+| 改动 `agent-msg.sh` 两处一行 | 新模块 `repo.mjs` 要加进 `PROGRAM_FILES`（否则别的机器上 team.mjs 导入失败）；`team` 允许的动作加上 `cancel`。都是单行改动，与其他团队改的 refresh/quit 不重叠。 |
+
+## 3. 模块划分和文件
+
+| 文件 | 负责人 | 内容 |
+|---|---|---|
+| `agents/mcp/agent-msg/repo.mjs`（新） | 研发（架构给骨架） | repo 工作区的识别、manifest 信息读取、镜像校验、同步命令、任务文件、Buildroot 环境。**导入时无副作用**，供 team.mjs 和 sidebar.mjs 共用。 |
+| `agents/mcp/agent-msg/team.mjs` | 研发 | propose 带上 `workspace`；open 在 repo 模式下创建任务并启动工作进程；新动作 `build`、`cancel`；useWorktrees/ensureWorktree/restore 认识 repo 规格；openAgent 加 Buildroot 环境；briefing 的 repo 段落。 |
+| `agents/mcp/agent-msg/daemon.mjs` | 研发 | `propose` 处理里把 `workspace` 字段存进申请（白名单加一个字段），别的不改。 |
+| `agents/mcp/agent-msg/sidebar.mjs` | 研发 | 只加两个新函数 `repoIsolation()`、`syncRows()`，以及三处调用点（见 §5.4）；不动其他绘制代码。 |
+| `agents/mcp/agent-msg/agent-msg.sh` | 研发 | `PROGRAM_FILES` 加 `repo.mjs`；`team` 的 case 加 `cancel`。别的不改。 |
+| `agents/mcp/agent-msg/archive.mjs` | 研发 | 预计不用改：`@team_worktree` 原样存成字符串。若要改先问架构。 |
+| `docs/agent-msg.md` | 研发 | 新增“repo 工作区隔离”一节；改 git 隔离“局限”那句。 |
+| `.github/workflows/ci.yml` | 研发 | 测试写好后，在 Ubuntu 和 macOS 两处加跑 `tests/repo.sh`。 |
+| `agents/mcp/agent-msg/tests/repo.sh`（新）及 `tests/` 下其他文件 | 测试 | 本地 repo 测试环境和全部新测试。 |
+| `docs/repo-isolation-design.md` | 架构 | 本文。 |
+
+两个人不改同一个文件。研发不改 `tests/`，测试只改 `tests/`。
+
+## 4. 数据和格式
+
+### 4.1 `@team_worktree` 规格
+
+沿用分隔符 `‖`（不是 tab），增加可选的第四段：
+
+```
+git 隔离（不变）：<领导仓库根>‖<工作树>‖team/<名>
+repo 隔离：        <领导 repo 工作区根>‖<团队工作区根>‖team/<名>‖repo
+```
+
+`parseTree(spec)` 返回 `{ root, path, branch, kind }`，`kind` 是 `"repo"` 或 `undefined`（git）。archive.mjs 照旧把整个字符串存进 `teams.json` 的 `worktree`。
+
+### 4.2 申请里的 `workspace`（propose → daemon → sidebar）
+
+领导目录（往上）找到 repo 工作区时，申请的 `repo` 为空字符串（不出现 git 隔离行），并多一个字段：
+
+```js
+workspace = {
+  root: "/abs/领导工作区根",          // realpath
+  url: "ssh://gerrit/manifest",      // .repo/manifests.git 的 remote.origin.url
+  branch: "main",                    // branch.default.merge 去掉 refs/heads/
+  manifest: "boards/foo.xml",        // .repo/manifest.xml 指向的文件，相对 .repo/manifests 的路径（-m 的值）；旧版符号链接也要保留子目录
+  groups: "default,-notdefault",     // manifest.groups，没有为 ""
+  localManifests: ["a.xml"],         // .repo/local_manifests/*.xml 的文件名
+  problem: "",                        // 读不出时的原因；非空则不能隔离，申请页显示它
+}
+```
+
+`shared` 的计算改为：有别的团队成员的目录在 `workspace.root`（或 git 仓库根）里面。已有团队加人时 `worktree` 字段照旧给出规格。
+
+### 4.3 sidebar → `team open` 的输入
+
+在现有 `{ team, isolate, members }` 上加 `mirror`：
+
+```json
+{ "team": "x", "isolate": true, "mirror": "/abs/镜像 或 空字符串", "members": [...] }
+```
+
+`isolate=true` 且申请有 `workspace` 时走 repo 隔离；`mirror` 为空表示不用 `--reference`。team.mjs 用 `checkMirror` 再校验一次，`ok=false` 直接报错（申请保持未结算，用户可改）。
+
+### 4.4 同步任务文件 `<state>/sync/<id>.json`
+
+`id` 就是将来团队的 `@team_id`（randomUUID）。权限 0600，写临时文件再 rename。
+
+```js
+{
+  id, tmux,                    // tmux = AGENT_MSG_TMUX，侧边栏按它过滤
+  team, branch,                // "team/<slug>"
+  root, path, mirror,          // 领导工作区根、团队工作区根、镜像（可为 ""）
+  log,                         // <path>.sync.log，完整的命令输出
+  status: "syncing" | "opening" | "failed" | "canceled",
+  step: "init" | "sync" | "start" | "open",
+  progress: "45% (9/20)",      // 最近一次从 repo 输出里解析到的，可为 ""
+  error: "",                   // failed 时：最后几行有意义的输出，<= 300 字
+  pid,                         // 工作进程 pid（进程组长）
+  started, updated,            // ms
+  open: { proposal, members, there }, // 打开成员需要的全部内容（settle 返回的 proposal、检查过的 members）
+}
+```
+
+成功打开成员后工作进程删除该文件。失败、取消的文件留着，直到用户在侧边栏点“关闭”。
+
+## 5. 接口
+
+### 5.1 `repo.mjs`（骨架已提交，研发实现）
+
+```js
+export const KIND = "repo";
+export const workspaceSpec = (root, path, branch) => [root, path, branch, KIND].join("‖");
+
+// dir 往上第一个含 .repo/manifests.git 目录的祖先，realpath；没有返回 ""。同步、只用 fs。
+export function findWorkspace(dir): string
+
+// 读 §4.2 的信息。失败不抛，填 problem。
+export async function readWorkspace(root): Workspace
+
+// 镜像校验，同步、只用 fs 和 `git config --file`（侧边栏在绘制时调用，要快，可按路径缓存）。
+// 依据，按顺序：
+//   1. 是目录，且有 .repo/manifests.git/config               否则 "不像 repo 镜像：没有 .repo/manifests.git"
+//   2. 该 config 里 repo.mirror = true（repo init --mirror 写的） 否则 "这是普通 repo 工作区，不是 repo init --mirror 建的镜像"
+//   3. 镜像根下（.repo 之外，深度 <= 3）至少有一个 *.git 目录    否则 "镜像里还没有项目，先在镜像里 repo sync"
+//   4. 镜像的 remote.origin.url 与 url 不同：ok 仍为 true，note 提醒“只有同名项目能借用”
+// 通过时 note 为 "" 或第 4 条的提醒。
+export function checkMirror(dir, url): { ok: boolean, note: string }
+
+// 团队工作区的位置：<state>/workspaces/<basename(root)>-<sha1(root) 前 8 位>/<slug>，
+// slug 规则同 createWorktree；目录已存在就加 -2、-3。用不带 recursive 的 mkdirSync 建出这个空目录来占位
+// （EEXIST 就试下一个），所以两个同名团队同时批准也不会拿到同一个目录。调用方在 settle 失败时用 rmdirSync 删掉
+// 这个自己刚建的空目录（只删空目录，不算“删除工作区”）。
+export function workspacePath(root, team): { path, branch }
+
+// 依次运行 init、复制 local_manifests、sync、start；输出追加到 log；
+// onProgress({ step, progress }) 最多每秒一次（换步骤时立即报告一次，可以不受这一秒限制）。任何一步失败 reject(Error(简短原因))。
+// repo 不接终端时不输出进度，所以 init 之后允许跑一次 `repo list -p` 取项目列表，按已检出的项目数算进度；
+// 它的命令和出错信息也要写进 log，失败只是没有进度，不算同步失败。它是本地操作，可以有 60 秒超时；init/sync/start 不设超时。
+// repo 命令：PATH 上的 repo，否则 <root>/.repo/repo/repo；都没有 reject("没有 repo 命令…")。
+// 子进程 stdin 为 ignore，env 加 GIT_TERMINAL_PROMPT=0，cwd 为 path，不设超时。
+export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress): void
+
+// 任务文件，§4.4。
+export function writeJob(job), loadJob(id), removeJob(id)
+export function loadJobs(tmux): Job[]   // 侧边栏用；pid 已不在的 syncing/opening 当作 failed("同步进程已中断")；pid 为 0 且 started 在 5 秒内的当作 syncing（正在启动）
+
+// 成员 shell 里的前缀，见 §6。
+export const BUILDROOT_ENV: string
+```
+
+`repo init` 的完整参数：
+
+```
+repo init -u <url> -b <branch> -m <manifest> [-g <groups>] [--reference=<mirror>]
+          [--repo-url=<root>/.repo/repo --no-repo-verify [--repo-rev=<.repo/repo 当前分支>]]
+```
+
+`.repo/repo` 不存在时省略 `--repo-url` 一组。之后把领导的 `.repo/local_manifests/*.xml` 复制到新工作区的 `.repo/local_manifests/`，再 `repo sync -c --no-tags --no-clone-bundle --fail-fast -j<N>`，再 `repo start <branch> --all`。
+
+### 5.2 `team.mjs`
+
+- `propose`：先 `findWorkspace(dir)`；找到就 `readWorkspace`，`repo = ""`，`shared` 按 §4.2 算；没找到走原来的 git 逻辑。请求里多传 `workspace`。
+- `open`：现有顺序不变。repo 模式（`input.isolate && proposal 有 workspace && 新团队`）时：
+  1. `checkMirror`（若给了 mirror）；`workspacePath` 算路径；
+  2. `settle` 申请；
+  3. 生成 id，写任务文件（status=syncing, step=init, pid=0）；
+  4. `spawn(process.execPath, [team.mjs, "build", id], { detached: true, stdio: "ignore", env: process.env }).unref()`，**立即**把 `child.pid` 写进任务（detached 的子进程是自己进程组的组长，pgid = child.pid）。任务里的 pid 永远只会是 0 或工作进程，绝不会是 open 自己的 pid；工作进程不用写 pid、open 也不用等它（工作进程写进度时带上的 process.pid 与 child.pid 相同，允许）；
+  5. 告诉领导：已批准，正在同步 `<path>`（镜像 X / 没选镜像会更慢），同步完自动打开成员；用户可在侧边栏取消；然后返回。
+  给已有 repo 团队加人：用保存的规格，不再同步，直接打开（和 git 隔离一样）。
+- `build <id>`（只由 open 启动，不进 agent-msg.sh 的允许列表）：`syncWorkspace`，进度写任务文件；成功后 status=opening，用 `useWorktrees` 的同一套映射（成员目录对应到团队工作区里的同一子目录，不存在就用工作区根）给**目录在领导工作区里的**成员设 `worktree = workspaceSpec(...)`（用户把某个成员的目录改到工作区外时，它照旧在那个目录里、不带 Buildroot 环境，与 git 隔离对仓库外成员的处理一致），调用 open 里“settle 之后”的同一段代码打开成员、`saveTeams`、通知领导，删除任务文件。失败：status=failed、error=原因，通知领导“同步失败：原因，日志在 <log>，工作区留在 <path>，没有打开任何成员”。SIGTERM：杀掉自己的进程组后退出。
+  → 研发把 open 里 settle 之后的部分抽成一个函数 `launch(proposal, members, there, made)` 两处共用，git 隔离的行为不能变。
+- `cancel <id>`（sidebar 调用，经 agent-msg.sh）：pid 为 0 → 报错“同步正在启动，请稍后再取消”；任务 syncing → `process.kill(-pid, "SIGTERM")`，最多等 3 秒，status=canceled，通知领导“用户取消了同步，工作区留在 <path>，可手动删除”；任务已是 failed/canceled → 删除任务文件；opening → 报错“正在打开成员，不能取消”。
+- `parseTree` 返回 `kind`；`ensureWorktree` 遇到 `kind === "repo"` 什么都不做（不自动 sync）。
+- `restore`：成员目录不在时回退到 `parseTree(...).root`（已是现状）。repo 规格的工作区不在时：领导的通知里加一句“团队的 repo 工作区 <path> 不在了，成员暂时回到你的目录；需要隔离就重新组队”，成员的恢复说明里加一句“工作区不在了，先不要改文件，等组长安排”；没有原对话、要重新给简报的成员，简报里不能再出现“你们在独立的 repo 工作区里工作”那一段（用去掉 worktree 的副本生成简报，pane 选项仍保留原规格）。
+- `openAgent`：成员的 `worktree` 是 repo 规格时，把 `BUILDROOT_ENV` 放在启动命令最前面（`${BUILDROOT_ENV} ${start}; exec "$0" -i`）。恢复时同样生效。
+- `briefing`：repo 规格时用 §7 的文字替换 git 那一段。
+- 打开成员后给领导的名单里，repo 模式写“团队在独立的 repo 工作区 <path>，每个项目都开了分支 team/<名>，不会动你的工作区”。
+
+### 5.3 `daemon.mjs`
+
+`propose` 处理：解构和存储的字段里加 `workspace`。其他不变。
+
+### 5.4 `sidebar.mjs`（只加这些）
+
+新函数：
+
+- `repoIsolation(proposal, draft, width)`：返回申请页的行。
+  - 已有团队（`proposal.worktree`）：`📦 repo 工作区 team/x`，不可改。
+  - `workspace.problem`：一行 bad 文字“读不出 repo 工作区：原因”，不能隔离。
+  - 否则：开关行 `📦 repo 工作区隔离`（按钮文字同 git 隔离：` 隔离 ` / ` ✓ 已隔离 `）；说明行：开着时“团队在独立的 repo 工作区里，按领导工作区的 manifest（<url> <branch> <manifest>）同步，每个项目开分支 team/<名>；同步完才打开成员。”关着时同 git 隔离的“共用目录”说明。
+  - 开着时多一行 `镜像 <路径或“未选择”>`，右侧按钮 ` 选择 `（没选时）/ ` 不用镜像 `（选了时）。点行或“选择”：调用现有 `browse()`，传一个对象 `{ name: "repo 镜像", dir: 起点 }`，选完从这个对象读回 `dir` 存到 `draft.mirror`，并 `saveSettings({ repoMirrors: { ...旧值, [workspace.url]: dir }, repoMirror: dir })`（仅当校验 ok）。
+  - 镜像下面一行说明：`checkMirror` 的 note；没选时 dim 提示“没选镜像：从服务器完整下载，更慢、更占空间”；校验不通过用 bad 样式。
+  - 默认镜像：`draft.mirror ??= settings().repoMirrors?.[url] ?? settings().repoMirror ?? ""`，然后若校验不通过就清空（不悄悄用坏镜像）。
+- `syncRows(width)`：`loadJobs(server)` 的每个任务一张小卡，放在首页组队申请卡片附近：
+  - syncing：`📦 「团队」同步工作区 <step> <progress>`，右侧 ` 取消 `；
+  - opening：`📦 「团队」正在打开成员`；
+  - failed/canceled：bad 样式“同步失败：error”或“已取消”，第二行 dim“工作区 <path>，日志 <log>”，右侧 ` 关闭 `。
+  - 取消/关闭都调用 `withInput(["team", "cancel", id], "")`，结果写到这一卡的状态里。
+
+三处调用点（各一行）：
+
+1. `buildTeam` 里 `...isolation(proposal, draft, width)` 改为 `...(proposal.workspace ? repoIsolation(proposal, draft, width) : isolation(proposal, draft, width))`；
+2. `settle()` 传给 team open 的 JSON 加 `mirror: isolate ? draft.mirror ?? "" : ""`（`settle` 的参数解构里加 `mirror`）；“打开”按钮在镜像校验不通过时不可点，提示“镜像不对，点镜像行重选或点‘不用镜像’”，用现有 `missing` 机制；
+3. `build()` 里组队申请卡片的循环前后插入 `out.push(...syncRows(width))`（按现有 section 样式）。
+
+不改 `buildBrowser` 等已有函数（标题会显示“repo 镜像 的工作目录”，可以接受）。
+
+### 5.5 `agent-msg.sh`
+
+- `PROGRAM_FILES` 加 `repo.mjs`。
+- `team)` 的 case：`open | refuse | types | pause | restore | forget | cancel) ;;`。
+
+## 6. Buildroot
+
+成员 shell 前缀（`BUILDROOT_ENV`，固定字符串）：
+
+```sh
+export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" BR2_CCACHE_DIR="${BR2_CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/ccache}"; mkdir -p "$BR2_DL_DIR" "$BR2_CCACHE_DIR";
+```
+
+- 共享下载目录、共享 ccache：环境变量，所有团队和领导（若领导也这样设）共用，Buildroot 的环境变量优先于 `.config`。
+- 打开 ccache：写进简报，由团队在**自己工作区的输出目录的 `.config`** 里 `make O=<out> menuconfig` 或 `scripts/config` 打开 `BR2_CCACHE`、`BR2_CCACHE_USE_BASEDIR`（工作区路径不同，靠它让不同工作区命中同一缓存），不改 defconfig。
+- 输出目录：写进简报。工作区本身是独立的，默认输出目录已经和领导分开；若工程的输出目录在工作区外，用 `make O=<团队工作区>/output/<名>`，不和领导或别的团队共用。
+- 改软件包源码：简报说明在输出目录放 `local.mk`，写 `<包>_OVERRIDE_SRCDIR = <团队工作区里的源码路径>`，用 `make O=… <包>-rebuild` 只重编改动的包。
+
+## 7. 简报（repo 规格时）
+
+替换 git 那一段，内容要点（研发按现有语气写成中文段落）：
+
+- 你们在独立的 repo 工作区 `<path>` 里工作，它按领导工作区 `<root>` 的 manifest 同步而来，每个项目都开了分支 `team/<名>`。只在这个工作区里改，只在 `team/<名>` 上提交；不要改领导的目录，不要切换分支、stash、`reset --hard`，不要再 `repo sync`（会动大家的分支，需要时先问组长）。
+- 不要 `repo upload`、`git push`，也不要改 Gerrit；上传由用户做。
+- Buildroot：§6 的四点，并说明 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 已在环境里设好（`echo` 可看）。
+- 组长额外：全部完成后向领导汇报改了哪些项目（`repo status`、`repo forall -p -c 'git log --oneline @{upstream}..HEAD'`）、每个项目的分支和提交，以及建议的 Gerrit topic 名（ASCII，例如 `team-<英文短名>`），上传由用户做。
+
+## 8. 完成标准和验证
+
+测试（`tests/repo.sh`，测试负责）在私有 tmux（`tmux -L <自己的名字> -f /dev/null`，`AGENT_MSG_STATE_DIR`、`XDG_CONFIG_HOME`、`XDG_CACHE_HOME` 用临时目录）里，用本地假的 manifest 裸仓库、2–3 个项目裸仓库，`repo init --mirror` 建镜像，`repo init` 建领导工作区，全程 `file://`/本地路径，不访问外网。repo 启动器和源码来自 git-repo 的本地克隆：环境变量 `AGENT_MSG_GIT_REPO` 指定，否则用 `${XDG_CACHE_HOME 原值:-~/.cache}/agent-msg-tests/git-repo`，都没有才从 `https://gerrit.googlesource.com/git-repo` 克隆一次缓存起来（之后离线）。必须覆盖：
+
+1. 在领导工作区根和子项目目录里都识别为 repo 工作区：申请页出现 `repo 工作区隔离`，不出现 `git 隔离`。
+2. 申请页出现镜像行；能经目录选择页选镜像；选普通工作区或空目录时提示不像镜像且不能打开；下一次申请默认是上次选的镜像。
+3. 批准后：任务文件出现、侧边栏显示同步中；完成后在 `<state>/workspaces/…/<团队>` 下有工作区，项目的 objects 借用镜像（`objects/info/alternates` 指向镜像）；每个项目有 `team/<团队>` 分支；成员目录在团队工作区里（子目录对应）；成员启动参数里有 repo 简报、环境里有 `BR2_DL_DIR`；领导工作区前后一致（各项目 `git status --porcelain`、HEAD、分支列表、`.repo/manifest.xml` 都不变）。
+4. 不选镜像也能建出工作区（没有 alternates）。
+5. 同步失败（例如批准前把一个项目的裸仓库挪走）：侧边栏显示失败原因，没有打开任何成员，领导收到通知；点“关闭”后消失；取消正在同步的任务：进程被杀、状态为已取消。
+6. 暂停/恢复后工作区和分支还在，成员回到原目录；删掉工作区后恢复：不会出现新的 repo 进程或工作区，成员回到领导目录，领导收到说明。
+7. 单 git 仓库的隔离：现有 `team.sh`、`restore.sh` 照样通过。
+
+全部通过才算完成：
+
+- `./bootstrap/tests/syntax.sh`
+- `agents/mcp/agent-msg/tests/test.sh`、`team.sh`、`restore.sh`、`repo.sh`
+- `git diff --check` 无输出
+
+架构逐项检查实现是否符合本文的接口、文件边界、命名和错误处理。
