@@ -458,6 +458,12 @@ async function build(id) {
     await tell(proposal.lead, proposal.from, `「${job.team}」的 repo 工作区同步失败：${oneLine(error.message, 300)}\n日志在 ${job.log}，工作区留在 ${job.path}。没有打开任何成员。先告诉用户，不要自己重试。`).catch(() => {});
     return;
   }
+  // Members without their leader would wait for tasks that never come; and nobody is there to tell.
+  const leaderThere = await show(proposal.lead, "#{pane_id}").then((pane) => pane === proposal.lead, () => false);
+  if (!leaderThere) {
+    writeJob(Object.assign(job, { status: "failed", error: "领导已经不在了" }));
+    return;
+  }
   writeJob(Object.assign(job, { status: "opening", step: "open", progress: "" }));
   const tree = { root: workspace.root, path: realpathSync(job.path), branch: job.branch, kind: KIND };
   for (const member of members) if (existsSync(member.dir) && inside(realpathSync(member.dir), tree.root)) moveMember(member, tree.root, tree, workspaceSpec(tree.root, tree.path, tree.branch));
