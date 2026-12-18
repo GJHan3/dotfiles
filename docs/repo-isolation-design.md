@@ -425,6 +425,19 @@ source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不
 - 工作区不在了（恢复时回退到领导目录）就不加。
 - `prompts.mjs` 的 Low risk 代答：`classify()` 取 `@team_worktree` 第 2 段，对 repo 规格就是团队工作区根，规则一致；但 Codex 在项目里弹的框可能写着 “will apply to the repository root”，那会被判为 other。要核实：信任的是项目的 git 根且它在团队工作区里时，应算 trust-dir。不一致就改 `classify()`，并在 docs/agent-msg.md 写明。
 
+### 11.1.1 查证结果和定下的做法（#648）
+
+- `$3` 的 `trustedWorkspaces` 只有 agy 用；Claude 和 Codex 都把链接的 git worktree 算到主仓库，用户早已信任主仓库，所以 git 团队不弹框。repo 项目的 `.git` 是指向 `.repo/projects/…` 的符号链接，git 根就是项目目录，是新目录，所以弹框。Codex 不认上级目录的信任，Claude 认（家目录除外）。
+- **Codex**：用内联表 `-c 'projects={"<路径>"={trust_level="trusted"}}'`（点分带引号的写法实测无效），只对这次启动有效，不写 `config.toml`。只信任成员目录所在项目的 git 根（`git -C <dir> rev-parse --show-toplevel`，且必须在团队工作区里；不在项目里就用成员目录本身），不列全部项目：框只针对启动目录弹一次，几百个项目的参数会超过 tmux 命令长度上限。副作用：这次运行看不到用户 `config.toml` 里其他目录的信任，成员只在自己目录里工作，可以接受。专家成员（`CODEX_HOME` 不同）同样加。
+- **Claude**：交互模式没有命令行或 `--settings` 的办法，只能写 `~/.claude.json` 的 `projects["<团队工作区根>"].hasTrustDialogAccepted`。这个文件每个运行中的 Claude 都在写，我们拿不到它的锁，有极小概率覆盖用户刚写的内容。这是改用户真实配置、可能丢数据的事，交给领导和用户决定（#614 的追问）；决定之前 Claude 成员照旧弹框，用户可以选 Low risk 让领导代答。
+- **classify()**：去掉“框里提到 repository root 就判 other”的一刀切。提到 repository root 时，要求框里列出的所有绝对路径（包括这个根）都在团队工作区（`@team_worktree` 第 2 段）里，才是 trust-dir；否则 other。git 团队的根算到主仓库、在工作区外，照样是 other。
+- 打开和恢复都走 `openAgent()`，按 `parseTree(worktree).kind === KIND` 且团队工作区存在时加；恢复时工作区不在就不加。
+
+### 11.1.2 另外两个没有通知的出口
+
+- 领导的 pane 关掉后申请还留在侧边栏，批准会给不存在的领导开成员（git 团队这条路不查领导）。改：`open()` 开始时（settle 之前）检查领导的 pane 还在，不在就报错“领导已经不在了”留在申请页上，并 settle 掉这条申请（侧边栏不再显示）。不改 daemon 的清理逻辑（其他团队也在改 daemon.mjs）。
+- 申请放 24 小时被删（daemon 的 `KEEP_QUESTIONS_MS`）时领导收不到通知：删除时给仍在的领导发“「团队」的组队申请（#N）放了 24 小时没有处理，已作废；需要就重新申请或问用户。”改动只在删除申请的那一处。
+
 ### 11.2 拒绝组队的通知没写团队名
 
 `refuse()` 发的“用户没有批准组队，没有打开任何成员”不说是哪个团队、哪条申请。改成“用户拒绝了「<团队>」的组队申请（#<编号>），没有打开任何成员。…”。同时盘点所有让申请结束或部分失败的出口（`refuse`、批准后没有全部打开、申请被同一领导的新申请替换、领导离开时申请被清掉等），给领导的通知都要有团队名和申请编号；没有通知、又会让领导误会的出口一并报告。
