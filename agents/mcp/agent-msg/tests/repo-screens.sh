@@ -55,6 +55,8 @@ check_card() {
 review() {
   printf '{"team":"%s","goal":"检查","members":[{"name":"开发","type":"claude","role":"检查"}]}' "$1" |
     msg propose --from %0
+  # The companion proposal may already have a Review button.
+  wait_for "$3 $1"
   click Review right
   wait_for "$2"
   [[ "$(view)" != *'🪞'* && "$(view)" != *'🟢 on'* && "$(view)" != *'⚪ off'* ]] || fail "unexpected controls: $(view)"
@@ -89,14 +91,14 @@ for mode in color plain; do
   rm "$TEST_DIR/opening"
   wait_team "$team"
   # Adding someone to an isolated team reuses the workspace and branch.
-  review "$team" "📦 repo 工作区 team/$team"
+  review "$team" "📦 repo 工作区 team/$team" 团队加人
   check_screen existing '📦 repo 工作区' '79;214;190'
   click Refuse
   msg team --from "$sidebar" pause "$(named "$team:开发")"
 
   config="$leader/.repo/manifests.git/config"
   mv "$config" "$TEST_DIR/saved-config"
-  review "共享$mode" '❌ 读不出 repo 工作区'
+  review "共享$mode" '❌ 读不出 repo 工作区' 组队申请
   check_screen unreadable '❌ 读不出' '255;117;127'
   click '🚀 Open 2' right
   wait_team "共享$mode"
