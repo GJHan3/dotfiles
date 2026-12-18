@@ -81,8 +81,8 @@ export function wrapParts(parts, width, hang = 0) {
         // Too long for a line: the part after its last "/" starts the next piece.
         const last = units.at(-1);
         const at = last.findLastIndex(([, text]) => text === "/") + 1;
-        units.push([...last.splice(at), [style, char]]);
-      } else units.push([[style, char]]);
+        units.push([...last.splice(at), [style, char]]); // whole, like a word of its own
+      } else units.push(Object.assign([[style, char]], { piece: joined })); // a piece of a word longer than a line
       before = char;
     }
   const lines = [[]]; // the units of each line
@@ -91,13 +91,16 @@ export function wrapParts(parts, width, hang = 0) {
     const size = widthOf(unit);
     if (used + size > width) {
       const current = lines.at(-1);
-      // A line does not start with closing punctuation: the unit before it comes along, or, when
-      // that is too long, its last characters up to one that is not closing punctuation.
+      // A line does not start with closing punctuation: the unit before it comes along. When the
+      // two do not fit in a line together, the unit gives only its last characters, but only if
+      // it may be broken: a piece of a word that is longer than a line, or a group with Chinese
+      // in it such as "（+160%）". A word that fits in a line is never broken: then, and only
+      // then, the punctuation starts the line.
       let carried = [];
       if (CLOSING.test(unit[0][1]) && current.length > (lines.length > 1 ? 1 : 0)) {
         const previous = current.at(-1);
         if (widthOf(previous) + size <= width - hang) carried = [current.pop()];
-        else {
+        else if (previous.piece || previous.some(([, text]) => wide.test(text))) {
           let at = previous.length - 1;
           while (at > 0 && CLOSING.test(previous[at][1])) at--;
           if (at > 0) carried = [previous.splice(at)];
