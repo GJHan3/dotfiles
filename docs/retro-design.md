@@ -236,3 +236,6 @@ refs, extends?: "已有技能名" }`。校验（任一不过就拒收并说明�
   3. 基线为 0 的 guard 不比较（rule_chars 的基线常为 0）。
   4. “建议撤销”卡片只给 ineffective、harmful、dormant；effective 不出卡片（设置页“规则”一节里能看到状态）。
   5. 图标 `retro` 用 📝（领导的需求原文就是“📝 复盘提议”），与 `edit` 同图标；卡片上的按钮用 ✓ ✎ ✗，不会混淆。
+- C 段 ac76151：sidebar.mjs 只加 ICONS.retro、import、主页一行 `retroCards`、设置页一行 `ruleRows`、末尾一行 export、codeVersion 加
+  retro-view.mjs。按钮顺序按 sidebar-design“主按钮在右”：✗ Reject、✎ Edit 在左，✓ Accept 在右（与 §7 草图不同，架构认可）。
+  撤销建议卡片 Keep / ! Revoke，harmful 用危险底色。Edit 用 display-popup + $VISUAL/$EDITOR，保存后 `agent-msg rules edit` 重新扫描。
