@@ -969,3 +969,15 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 验证：tests/experts-race.sh：临时 HOME/XDG/状态目录里放一个带 skills 的 Claude 专家，8 个 node 进程同时各调用 `expertOptions()` 30 次，全部不抛错，最后 `experts/<id>` 内容完整（plugin.json、skills 都在），没有残留的 `.tmp`、`.old`。旧代码上应能看到 ENOTEMPTY 或 ENOENT。加进 CI 的 team 组。
 
 分工：experts.mjs → 研发（这个文件 dotfiles开发 的模型功能也改过，只动这几行）；tests/experts-race.sh → 测试；ci.yml → 架构。
+
+## 19. 取消同步后点 [Close] 落空（#1380）
+
+集成第十六轮 macOS 的 repo.sh 连续两次失败在 `close_job 'canceled'`：点了「取消组」卡片的 [Close]，20 秒后卡片还在，卡片上也没有 “working…”（说明点击根本没触发 `syncAction`）。
+
+根因：点 [Cancel] 后，侧边栏 `syncAction` 给卡片加一行 “working…”，等 `team cancel` 整个跑完才去掉。而 `cancel()` 先把任务写成 canceled，再用 `tell` 通知领导；通知在 macOS 上要好几秒。于是卡片已经显示 “🚫 canceled” 和 [Close]，下面还多着一行 “working…”。测试（以及真实用户）这时点 [Close]：按当时屏幕算出的行号发出点击，等侧边栏处理时通知刚好完成，“working…” 那行没了，[Close] 上移一行，点击落在卡片下边的空行上，什么也没发生。不是 Close 删不掉文件，也和默认提案卡片（集成验证，在下方）无关。上一轮能过只是时机不同。
+
+修法（只改 sidebar.mjs 的 syncAction/syncRows 几行）：`syncBusy` 从 Set 改成 Map：job id → 点击时任务的 status。卡片上 “working…” 只在任务 status 还等于点击时的 status 时显示；status 一变（如 syncing → canceled），状态本身就是反馈，不再显示 “working…”，按钮位置随之稳定。命令结束后若有错误，照旧显示错误。
+
+验证：repo.sh 在 `wait_for '🚫 canceled'` 之后立刻断言卡片里没有 “working…”，再 `close_job`。先在旧代码上看能否看到失败（Linux 上通知可能太快，看不到要如实说）。相关测试：repo.sh、repo-cancel.sh、repo-fail.sh。
+
+分工：sidebar.mjs → 研发（只动这几行）；tests/repo.sh → 测试。

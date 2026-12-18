@@ -830,11 +830,15 @@ function repoIsolation(proposal, draft, width) {
 }
 
 // The repo workspaces that are being made for teams, see team.mjs: one card each.
-const syncStatus = new Map(); // job id -> what a click did, or why it failed
-const syncBusy = new Set(); // job ids whose click is carried out now
+const syncStatus = new Map(); // job id -> why its last click failed
+// Job id -> its status when a click on it started, while that click is carried out. "working…"
+// shows only while the status stays: once it changes, the card says so itself. A cancel tells the
+// leader after it marks the job canceled, which may take seconds; a "working…" line that went away
+// only then would move [Close] up under a click aimed at it.
+const syncBusy = new Map();
 async function syncAction(id) {
-  syncStatus.set(id, "working…");
-  syncBusy.add(id);
+  syncStatus.delete(id);
+  syncBusy.set(id, loadJobs(server).find((job) => job.id === id)?.status);
   draw();
   const problem = await withInput(["team", "cancel", id], "");
   syncBusy.delete(id);
@@ -857,7 +861,7 @@ function syncRows(width) {
   const inside = noteWidth(width) - 4;
   return loadJobs(server).flatMap(({ id, team, status, step, progress, error, path, log }) => {
     const done = status === "failed" || status === "canceled";
-    const said = syncStatus.get(id);
+    const said = syncBusy.has(id) ? (syncBusy.get(id) === status ? "working…" : "") : syncStatus.get(id);
     const lines = (text, style) => wrapText(text, inside, 3).map((line) => ({ parts: [[style, line]] }));
     const rows = [
       { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
