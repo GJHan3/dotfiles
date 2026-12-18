@@ -1078,8 +1078,8 @@ function buildMessage(height, width) {
   return [{ parts: [...back.parts, giving(["dim", ` ${more}`], 1)], right: [copy], rightAct: () => copyMessage(String(entry.body ?? "").trimEnd().replace(/[^\P{C}\n\t\u200d]/gu, "")) }, {}, ...lines.slice(scrolled, scrolled + room)].slice(0, height);
 }
 
-// On the title of 等待回复: empties the list after a second click.
-// TODO when merged with the new style (docs/sidebar-design.md): button("danger", "! Clear").
+// On the title of 等待回复: empties the list after a second click. Like the right side of
+// heading(): a space before the button, whose own spaces are its margin.
 let clearing = false;
 function clearWaitingButton(count) {
   if (!count) return (clearing = false), {};
@@ -1089,7 +1089,7 @@ function clearWaitingButton(count) {
     await run(script, ["clear-waiting"]);
     draw();
   };
-  return { right: [["text", " "], ["warnButton", clearing ? " ! Clear? " : " ! Clear "], ["text", " "]], rightAct: act };
+  return { right: [["text", " "], button("danger", clearing ? "! Clear?" : "! Clear")], rightAct: act };
 }
 
 function build(height, width) {
