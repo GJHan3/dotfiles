@@ -239,3 +239,9 @@ refs, extends?: "已有技能名" }`。校验（任一不过就拒收并说明�
 - C 段 ac76151：sidebar.mjs 只加 ICONS.retro、import、主页一行 `retroCards`、设置页一行 `ruleRows`、末尾一行 export、codeVersion 加
   retro-view.mjs。按钮顺序按 sidebar-design“主按钮在右”：✗ Reject、✎ Edit 在左，✓ Accept 在右（与 §7 草图不同，架构认可）。
   撤销建议卡片 Keep / ! Revoke，harmful 用危险底色。Edit 用 display-popup + $VISUAL/$EDITOR，保存后 `agent-msg rules edit` 重新扫描。
+- 第二期 D 段 e03141c。架构认可的实现选择：
+  1. 常用命令（cd、ls、cat、git status/diff/log/commit、node --check 等，列在 ops.mjs 的常量里）组成的签名不统计，否则它们永远是候选。
+  2. user_input 步骤的文字允许出现“密码”这类词（这种步骤本来就是“请用户输入 sudo 密码”）；凭证扫描和授权绕过类扫描对它照样生效。
+  3. 会话文件按 teams.json 里成员的 conversation 找；新开成员要等 save-teams（约 1 分钟）记下会话后才能提取，一轮极短时可能漏掉。
+  4. 与 ~/.claude/skills、仓库技能、skills.tsv 同名的提议拒收（改名或 extends）；描述二字组 Jaccard ≥0.6 只提示。
+  5. 凭证扫描：十六进制 ≥32 位都拦；base64 要求大小写混合且不以 / 开头（避免把长路径当密钥）。
