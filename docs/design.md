@@ -488,3 +488,16 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   - restore.sh:127 的断言不放宽；把 `sleep 3` 换成按条件等待：等 teams.json 里 **id 为这个团队**的记录 `paused === true`（现在用 `const [team]` 取第一条，改成按 id 找），最多 20 秒。
   - 新增回归用例：暂停的同时在后台反复跑 `team.mjs save`（如 10 次、每次间隔 0.1 秒），暂停后这条记录仍是 `paused: true` 且成员 3 个。先在旧代码上确认会失败（或至少能复现覆盖；Linux 上若复现不了，在 saveTeams 里不能加延迟——就照实说明）。
 - 相关检查：syntax.sh、restore.sh、team.sh、test.sh、git diff --check。
+
+# 设计：macOS 上 layout.sh 侧边栏只剩 1 列（领导 #1291，run 50385672762）
+- 现象：layout.sh:70 期望 204x50、侧边栏 10 列，实际侧边栏 1x49，成员占了其余 202 列。
+- 根因（产品）：size.mjs `arrangeTeam` 在窗口尺寸变了之后，会把侧边栏设回 `@agent_msg_arranged` 里记下的旧宽度 `before`，用来撤销 tmux 改窗口大小时分给或拿走侧边栏的那部分宽度。但窗口很窄（18 列）时，daemon 每 3 秒一次的排版正好碰上，记下的是被挤扁的宽度 `sidebar=1`。窗口再变宽后，侧边栏进程的 restoreWidth 先把宽度设回（真实情况是 36，测试里用 `resize-pane -x 10` 模拟）。daemon 下一次排版时看到宽度和 before=1 不同，就把侧边栏又设回 1。restoreWidth 已经清掉了 squeezed 标记，不会再设一次，侧边栏就一直是 1 列。macOS 慢，窄窗口这一段更容易碰上 daemon 的那次排版，所以只在 macOS 出现。在 Linux 上让测试先等 daemon 排过 18x50 的窗口，就 100% 复现，输出和 CI 完全一样。用户把终端拉得很窄，3 秒后再拉宽，也会碰到。
+- 修法（产品，研发）：
+  1. size.mjs 导出 `SQUEEZED_WIDTH = 12`：侧边栏窄于它，就是被窄窗口挤扁的。
+  2. `arrangeTeam` 只在 `before >= SQUEEZED_WIDTH` 时才设回 before；被挤扁的宽度不设回，宽度交给侧边栏自己的 restoreWidth。
+  3. sidebar.mjs `restoreWidth` 里的 `width < 12` 改用从 size.mjs 导入的 `SQUEEZED_WIDTH`，两处用同一个阈值。在 size.mjs 开头的说明和 `arrangeTeam` 的注释里写明原因。
+- 测试（测试成员，tests/layout.sh）：
+  - 断言不放宽。把窗口拉回 204 之前（`client resize-window -x 204 -y 50` 那行之前），先按条件等待 `@agent_msg_arranged` 以 `18x50` 开头，最多 8 秒。这样 daemon 一定排过挤扁的窗口，把原来偶发的情况变成每次都会发生。
+  - 在等到 `@agent_msg_arranged` 含 `204x50` 的循环之后、`resize-pane -x 36` 之前，再加一次 `check_grid work:small 4 204x50 attached 10`。daemon 排版之后侧边栏也必须仍是 10。
+  - 先在旧代码上确认新用例会失败。
+- 相关检查：syntax.sh、layout.sh 连跑 3 次、restore.sh（它先跑 layout.sh）、git diff --check。
