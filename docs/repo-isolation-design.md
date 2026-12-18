@@ -262,3 +262,55 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 - `git diff --check` 无输出
 
 架构逐项检查实现是否符合本文的接口、文件边界、命名和错误处理。
+
+## 9. 第二轮验证（#419）
+
+上一轮只在 `repo.sh` 里走通了主路径，取消、各种失败、界面状态、大工作区和暂停没有逐个验证。这一轮把它们逐个做成测试；发现的 bug 当场修，每个 bug 一个小提交，提交里附一个修之前会失败的测试。
+
+### 9.1 测试的公共部分
+
+`tests/repo-fixture.bash`（架构，已提交 ec47bc0）是从 `repo.sh` 抽出来的公共部分，各个 repo 测试都 `source` 它：私有 tmux、本地裸仓库、镜像、领导工作区、带 hold 的 repo 包装，以及 `view`、`wait_for`、`click`、`aligned`、`at_widths`、`proposal`、`select_mirror`、`named`、`check_dir`、`wait_team`、`notice`、`check_projects`、`job_field`、`hold_sync`、`close_job`。source 之前设置 `REPO_PROJECTS` 就可以在 default.xml 里放更多项目；`extra` 始终来自 local_manifests。`check_projects` 的第 4 个参数是要检查的项目列表（默认 `$REPO_PROJECTS`），`extra` 总会加上。
+
+需要新的公共函数时告诉架构，由架构加进 fixture，成员不改它。每个测试文件自己就能单独运行，最后一行是 `agent-msg repo-xxx tests passed`。
+
+**一次只跑一套测试**：机器上还有别的团队在跑测试。全队都用同一把锁：`flock /tmp/agent-msg-repo隔离-tests.lock <测试>`。测试太慢或偶发失败时重跑一次，并把偶发记到 9.4。
+
+### 9.2 分工（一个文件只有一个人改）
+
+| 文件 | 负责 | 内容 |
+|---|---|---|
+| `tests/repo-cancel.sh`（新） | 测试 | 9.3 第 1、5 项 |
+| `tests/repo-fail.sh`（新） | 测试 | 9.3 第 2 项 |
+| `tests/repo-large.sh`（新） | 测试 | 9.3 第 4 项 |
+| `tests/repo-screens.sh`（新） | 研发 | 9.3 第 3 项 |
+| `repo.mjs`、`team.mjs`、`daemon.mjs` | 研发 | 修 bug |
+| `sidebar.mjs` 里**只有** `repoIsolation()`、`syncRows()`、`syncStatus`/`syncAction` | 研发 | 修界面 bug；别的部分其他团队在改，一行都不要动 |
+| `tests/repo.sh`、`tests/repo-fixture.bash`、`.github/workflows/ci.yml`、`docs/agent-msg.md`、本文 | 架构 | 公共部分、CI、文档 |
+
+测试发现 bug 时：先把会失败的测试写好、提交在自己的文件里（失败的那一段可以先用 `REPO_KNOWN_BUG=1` 才跑），把现象、位置和复现命令报给架构；架构定修法后交给研发。研发修好后去掉开关。
+
+### 9.3 要验证什么，以及期望的结果
+
+1. **Cancel（真实点击）**：PATH 里放一个假的 `git` 包装，在 `fetch`/`clone` 时 sleep（只在测试的 hold 文件存在时），让 `repo sync` 真的有 git 孙进程。在侧边栏里用 SGR 点击 `Cancel`。期望：工作进程组（`pgid` = 任务的 pid）里没有任何进程留下，`ps` 里没有 `repo`/`git` 的命令行带这个工作区路径；任务文件状态 `canceled`；卡片显示 `🚫 已取消`，按钮变成 `Close`；领导收到“取消了…同步”的通知；点 `Close` 后卡片和任务文件都消失；没有成员打开。
+2. **同步中途失败**，每种一个场景：
+   - 网络不可达：manifest 仓库的远端路径不存在（`repo init` 那一步失败）；某个项目的远端不存在（`repo sync` 那一步失败，已有）。
+   - 分支不存在：manifest 分支不存在（`init`）；manifest 里某个项目的 `revision` 不存在（`sync`）。
+   - manifest 解析失败：领导的 local_manifests 里放一个坏的 XML。
+   - 磁盘写失败：团队工作区的上一级目录只读（创建不了工作区）；同步中途把工作区设成只读。
+   - 镜像：选好后、批准前被移走；选好后被损坏（删掉镜像里某个项目的 objects 或 `manifests.git/config`）。
+   - repo 命令不存在：PATH 里没有 repo，回退的 `<领导>/.repo/repo/repo` 也不能执行（用一个单独建的领导工作区，不动公共的那个）。
+
+   每种期望：侧边栏有失败卡片（`failed`、bad 框、`Close`）；`❌ 原因` 不含任何 URL（`xxx://…`）、不含 `fatal:`/`error:` 前缀、最多 3 行，被截断时末尾 `…`；卡片里有日志路径，日志文件存在且非空；领导收到“同步失败”的通知，里面有日志路径；没有成员打开。错误发生在任务文件建立之前的（例如创建不了工作区），申请页上要有看得见的错误，领导同样收到通知，不能什么都不显示。
+
+   **定下的规则**：原因里的 URL 在侧边栏上换成 `…`（在 `syncRows()` 里做）；任务文件和给领导的通知保留完整原因。
+3. **界面状态**，每个都在 36、26、60 列和 `NO_COLOR=1` 下用 `aligned`/`at_widths` 检查，并对照 `docs/sidebar-design.md` 第 8 节：`syncing`（📥 步骤 进度、只有 📂 行、`Cancel`）、`opening`（⏳ 正在打开成员，用一个在 hold 文件存在时延迟启动的假 claude 卡住）、`failed`、`canceled`、“已在 repo 工作区里”（领导在团队自己的 repo 工作区里再申请：一行 on 色 `📦 repo 工作区 名字`，没有开关和镜像行）、`workspace.problem`（领导工作区的 `.repo/manifests.git/config` 读不出：一行 bad 色 `❌ 读不出 repo 工作区：原因`，不能打开）。
+4. **大工作区**：`REPO_PROJECTS` 放 12 个项目，加上 local_manifests 的 `extra`，manifest 用 `boards/foo.xml`（领导的 `.repo/manifest.xml` 是 `<include name="boards/foo.xml">`）。期望：每个项目都在 `team/<团队>` 分支上；3 个成员分别在不同项目的子目录里，各自被映射到团队工作区里的对应目录；每个成员的 shell 里 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 存在并指向同一个公共缓存；`repo list -p` 的进度计数和项目数一致。
+5. **暂停和恢复**：
+   - 同步中途：这时团队还没有成员，侧边栏上不能出现暂停或恢复的入口；关掉再打开侧边栏，卡片还在，同步继续，完成后成员正常打开；同步中途领导的 pane 关掉：任务变成 `failed`，原因是领导不在了，不打开成员（只有成员、没有领导的团队没有意义）。
+   - 同步完成后暂停再恢复：工作区、分支和本地修改都在，没有新的 repo 进程（已有，加下一条检查）。
+   - 工作区被删后恢复：不重新同步，成员回到领导目录，领导收到说明（已有）。
+   - 每个场景结束后：`<state>/queue.json` 里没有指向这个团队成员的待发消息，也没有它们未回答的问题；`<state>/sync/` 里没有残留的任务文件（`Close` 过的）。
+
+### 9.4 发现和已知限制
+
+（做的过程中由架构补充。）
