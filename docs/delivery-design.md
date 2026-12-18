@@ -569,7 +569,10 @@ Claude 2.1.352：
   - 窄面板不折行，而是直接截断加 `…`（第一步实测，真实 Codex 0.177.4，经本地模拟 API 触发；#1111）：
     - 40 列：`◦ Reviewing approval request (12s • esc…`、`  └ /usr/bin/zsh -lc 'touch review-…`；
     - 30 列：`◦ Reviewing approval request …`，没有计时。
-    所以匹配规则改为：该行以 `[•◦] Reviewing approval request` 开头，后面是行尾、` (`、` …` 或 `…` 之一，不再要求有 `esc to interrupt)`。
+    所以匹配规则改为：该行以 `[•◦] Reviewing approval request` 开头，后面只能是下面两种之一，不再要求有 `esc to interrupt)`：
+    - ` (` 紧跟计时（数字加 h、m 或 s，如 `12s`、`1m 00s`、`1h 02m`）；
+    - ` …` 或 `…`，并且到此行尾（30 列的样子）。
+    行尾直接结束、或括号里不是计时（如 `(for this task)`）的，都不算。这样正文里的同一句话不会被误判（#1124）。
     计时读得出（截断时也要读出括号里完整的时间部分）就设 `REVIEW_SECS`，读不出就设为空。
     命令被截断时保留 `…`；去引号时只去开头那一个，没有结尾的引号也行。
   - 审核期间输入框还在，光标 x=2，标题转圈。所以现在它被判成 working，投递也会往输入框里打字，这正是要改的地方。
