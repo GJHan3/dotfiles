@@ -605,6 +605,17 @@ plan_check() {
   printf '{"decision":"block","reason":"%s"}\n' "结束这一轮前，先用 update_team_plan 更新团队计划：这一轮有派活、汇报或交结果，计划还没跟上。没有变化也保存一次，然后再结束。"
 }
 
+# The daemon delivered question "$3" from "$1" to "$2". When that is a task from the leader of a
+# team to its team lead, the plan of the team is out of date until the lead writes a new one.
+task_arrived() {
+  local sender=$1 target=$2 id=$3 team
+  [[ -n "$sender" ]] || return 0
+  [[ "$(show "$target" '#{@team_lead}' 2>/dev/null)" == 1 && "$(show "$target" '#{@agent_lead}' 2>/dev/null)" == "$sender" ]] || return 0
+  team=$(show "$target" '#{@team_id}')
+  [[ -n "$team" ]] || return 0
+  AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') node "${PROGRAM_DIR}/team.mjs" stale "$team" "$id" "$target"
+}
+
 # Count messages between two panes, so that agents cannot talk forever. "$3": the other
 # one as it was written.
 count_message() {
@@ -985,6 +996,7 @@ case ${1:-} in
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
   plan-check) plan_check; exit 0 ;;
+  task-arrived) task_arrived "$2" "$3" "$4"; exit ;;
   judge) parse_screen; judge_screen; echo "$STATE"; exit ;;
   self-check) if [[ "${2:-}" == --wait ]]; then self_check now; else (self_check </dev/null >/dev/null 2>&1 &); fi; exit 0 ;; # a screen as tests/screens/ keeps it, on stdin
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;

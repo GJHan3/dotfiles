@@ -31,6 +31,9 @@ export function writeArchive(teams) {
 
 // The plan of each team, by its id, which the team lead keeps: { team, now, steps, updated }.
 // A step is { step, owner, status, why }. It stays when the team is paused or restored.
+// "stale": { since, question } once the lead got a new task from its leader and has not written
+// a plan for it yet; the old steps stay for reference. A team without a plan then has one with no
+// steps.
 export const PLAN_STATUS = { todo: "○", doing: "◐", done: "✓", blocked: "⚠" };
 export const loadPlans = () => readJson(file("plans.json"), {});
 export function writePlans(plans) {
@@ -40,7 +43,8 @@ export function writePlans(plans) {
 }
 // "3/5 done; blocked: x; now: y", for agents.
 export function planSummary(plan) {
-  if (!plan) return "no plan yet";
+  if (plan?.stale) return `planning a new task (#${plan.stale.question}) since ${Math.round((Date.now() - plan.stale.since) / 60000)} min; the old plan is out of date`;
+  if (!plan?.steps?.length) return "no plan yet";
   const done = plan.steps.filter(({ status }) => status === "done").length;
   const blocked = plan.steps.filter(({ status }) => status === "blocked").map(({ step }) => step);
   const minutes = Math.round((Date.now() - plan.updated) / 60000);
