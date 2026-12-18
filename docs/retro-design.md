@@ -159,3 +159,11 @@ git diff --check 无输出；由测试成员在最终提交上跑。
   建轮次，只有 daemon 写 events.jsonl，E 号不冲突；开放中的轮次存在 queue.json 的 `rounds`，重启后保留；回复早于 task-arrived 时先记在
   60 秒的 early 表里。分钟向上取到 0.1（301 秒 = 5.1，开窗；300 秒 = 5.0，不开）。开窗时在 write_retro 的返回里告诉组长，不另发通知。
   `answered`：框消失时 prompt-answers.jsonl 里没有领导的成功代答，就算用户答的（面板关掉也会算进去，偏高）。
+- B 段 4dd3054；合并 main 5efda64：e558464（无冲突）。架构认可的实现选择：
+  1. 角色：architect 只算架构，不算 developer；developer/tester 先看名字、名字不说明再看职责（roles.mjs 新增 TESTERS）；所有成员带 all。
+     恢复时沿用原对话的成员不重新简报，所以不加规则、不设 `@agent_rules`。
+  2. 判定：遇到目标情形的轮次每满 window 的整数倍，就用最近 window 个这样的轮次判一次，状态之后可能再变；10 轮未遇到转 dormant。
+     基线取批准前、该规则所在团队最近 3 个遇到该情形的轮次，没有就用全部团队的，都没有只记录不判。
+  3. 基线为 0 的 guard 不比较（rule_chars 的基线常为 0）。
+  4. “建议撤销”卡片只给 ineffective、harmful、dormant；effective 不出卡片（设置页“规则”一节里能看到状态）。
+  5. 图标 `retro` 用 📝（领导的需求原文就是“📝 复盘提议”），与 `edit` 同图标；卡片上的按钮用 ✓ ✎ ✗，不会混淆。
