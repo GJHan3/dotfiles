@@ -3,9 +3,11 @@
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
 client() { tmux -u -S "$TEST_DIR/client" "$@"; }
+# The daemon arranges the windows every 3 seconds (FOLLOW_MS in size.mjs), and slower on a slow
+# machine: wait up to 10 seconds for it.
 wait_grid() {
   local i
-  for ((i=0; i<30; i++)); do
+  for ((i=0; i<100; i++)); do
     if grid_matches "$@"; then return; fi
     sleep 0.1
   done
