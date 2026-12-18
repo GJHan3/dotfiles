@@ -437,3 +437,11 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - README：软件列表加 gh，装完后运行 `gh auth login`。收尾提示（workflow.sh print_post_install_notes）加一条：有 gh 且 `gh auth status` 失败时 [NEXT] 提示 `gh auth login`。
 - smoke.sh：--list 有 gh 两行；`--dry-run --only gh` 在 ubuntu/macos 下分别是 custom github-release 和 brew gh，且带 curl（ubuntu）；checksum 校验用替身（本地文件 + 假 checksums）测：匹配时安装、不匹配时失败且不替换已有二进制、找不到行时失败。
 - 相关测试：syntax.sh（带 ShellCheck）、smoke.sh、--list、--dry-run --only gh（本机、ubuntu、macos）、git diff --check；容器里可加一次 `./bootstrap.sh --only gh` 真实安装验证。
+
+## 改范围：不再支持 Ubuntu 20.04（领导 #934，用户决定“全部去掉，不再支持 20.04”）
+本节替代上面 #808 设计和 #914 第 2 项（focal job）的内容；#808 那几节保留作历史，以本节为准。
+- 删除：ci.yml 的 ubuntu-focal job；bootstrap/tests/ubuntu-focal.sh（含 --ci）；bootstrap/requirements.tsv、REQUIREMENTS_MANIFEST 及 validate_manifests 里的检查、tool_requirement_unmet、install_tool_or_fallback、dry-run 的 glibc 标注；lib/core.sh 的 glibc_version、os_release_version、version_at_least 和两个 OVERRIDE 变量（别处仍在用的保留并说明）；install_neovim_compat 和 neovim-releases；unofficial-builds glibc-217 路径（NODE_UNOFFICIAL_URL）；smoke.sh 里对应用例；README/AGENTS.md 里 20.04 的说明，README 改为“支持 Ubuntu 22.04 及以上”。
+- 保留：node 版本解析只认正式版；agent-mcp 没有 node 时记失败；git symbolic-ref 写法和 /proc/PID/cmdline 的测试改动。
+- 保留并收窄：NodeSource 失败后删掉它的源、改装 nodejs.org 官方 tar（install_node_official_tarball，去掉 glibc-217 部分）。理由：22.04+ 上 NodeSource 也会失败（网络、源或 key 出问题、新大版本的包暂缺），而发行版 nodejs 远低于 NODE_MIN_MAJOR，不能当兜底；官方 tar 是唯一能装上满足版本的办法。调用点只剩“NodeSource 失败”这一处，ubuntu.sh 里 node 和 neovim 恢复为直接调用原安装器。
+- 其余照旧：SC1087 修复和 3 处 warning；gh 加进清单（含 --checksums）。
+- 相关检查：syntax.sh（带临时 ShellCheck）、smoke.sh、--list、--dry-run（默认、--only node,neovim,gh；本机、ubuntu、macos）、git diff --check。不做真实安装。
