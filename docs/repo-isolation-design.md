@@ -503,3 +503,95 @@ team.sh 的失败（§11 之后的复核）暴露出一个真问题：`tmux/.tmu
 - **不受影响**：已经打开的团队、可恢复的团队（不经过申请页）。
 - **测试**（测试成员，加在 `tests/repo-screens.sh`，或新文件 `tests/repo-default.sh`，由测试成员定）：repo 工作区申请页默认 on；有可用镜像时默认带上；没有镜像时 on，镜像提示行是 wait 色且有 🔔；点 off 后 Open，团队和领导共用目录、没有同步卡片；有 `workspace.problem` 时仍不能开；git 工作区申请默认值不变。26/36/60 列和 NO_COLOR 下对齐。修之前会失败。
 - **文档**：docs/agent-msg.md 的 repo 一节写默认 on 和没镜像的提示；“怎么试”第 3 步去掉手动打开开关的说法。
+
+## 14. repo 工作区放在哪（#998）
+
+目标：用户可以指定 repo 团队工作区的根目录，不必连整个状态目录一起挪。默认值不变：`<stateDir>/workspaces`。
+
+不做：搬动已有的工作区；删除团队时自动删工作区目录（仍是手动 `rm -rf`，见文档）；改 git 团队的 worktree 位置。
+
+### 14.1 生效值和来源（repo.mjs，研发）
+
+```js
+export const REPO_WORKSPACES_ENV = "AGENT_MSG_REPO_WORKSPACES";
+export const LOW_SPACE = 20 * 2 ** 30; // 字节，低于它就提醒
+// 当前生效的根目录。env 非空时用 env，否则设置文件 team.json 的 repoWorkspaces，否则默认。
+// path 已展开 ~、是绝对路径；problem 是 checkWorkspaceRoot 的原因（不合格时）。不合格时不退回默认：
+// 用户指定了位置，悄悄换地方放上百 GB 的 Buildroot 输出更糟。
+export function workspaceRoot(): { path: string, source: "env" | "settings" | "default", problem: string }
+// 校验一个用户输入。create=true 时（设置页保存）会 mkdir -p（0700）来确认能创建；
+// 预览时 create=false，只检查最近的已存在上级目录可写。
+export function checkWorkspaceRoot(input: string, { create = false } = {}): { ok: boolean, path: string, note: string }
+// 申请页预览：这条申请批准后会建在哪；不建目录。free 是最近的已存在上级目录所在文件系统的可用字节（statfsSync）。
+export function previewWorkspace(leaderRoot: string, team: string): { path: string, free: number | null, problem: string }
+// 我们建过的全部团队工作区路径（realpath），去重。
+export function recordedWorkspaces(): string[]
+```
+
+校验规则（`checkWorkspaceRoot`），每条不合格都给中文原因：
+- 必须是绝对路径或 `~`/`~/` 开头；空字符串在设置页表示“恢复默认”，不走校验。
+- 不能是 `/`，也不能是 `$HOME` 本身（realpath 比较）。
+- 不能在 git 或 repo 工作区里面：从该路径（不存在时从最近的已存在上级）一路往上到 `/`，任何一层有 `.git`（文件或目录）或 `.repo` 目录就拒绝。
+- 已存在时必须是目录且可写（`accessSync W_OK`）；不存在时 create=true 就建出来，create=false 就要求最近的已存在上级可写。
+
+`workspacePath(root, team)` 改用 `workspaceRoot().path` 代替 `file("workspaces")`，命名不变（`<领导工作区名>-<sha1前8位>/<团队>`）。`problem` 非空就抛出 `Error(problem)`，team.mjs 现有的错误路径会把原因显示在申请页并告诉领导。建好目录后把 `realpath(path)` 追加一行到 `<stateDir>/repo-workspaces.list`（`appendFileSync`，一行一个路径；追加是原子的，两个团队同时批准也不会丢）。这个清单只增不删，一个团队一行，量很小。
+
+环境变量要在 tmux 服务器的环境里才对侧边栏和 team.mjs 生效（`tmux set-environment -g` 或在启动 tmux 前设置），文档里写明。
+
+### 14.2 只影响新建的工作区
+
+已核实：恢复（team.mjs restore）和删除（forget）用的是团队记录里的 `@team_worktree`（`root‖path‖branch‖repo`），是绝对路径，不重新计算；archive.mjs 原样保存它。Low risk 代答（prompts.mjs classify）比较的是这个 pane 自己的 `@team_worktree` 路径，不看状态目录，所以不用改。
+
+### 14.3 Claude 信任的范围（claude-trust.mjs，研发）
+
+原来只认 `<state>/workspaces/` 下的路径。改为：一个路径（realpath）可以被 trust/untrust/sweep，当且仅当
+- 它在旧的默认目录 `<state>/workspaces/` 下（兼容已有团队），或
+- 它等于 `recordedWorkspaces()` 里的某一项，或在某一项下面。
+
+不认“当前生效根目录下的任何路径”：根目录可能是用户自己的目录（例如 `~/work`），里面别的项目的信任键不归我们管。清单里只有我们自己建的工作区，所以范围没有放宽到任意目录。拒绝时的原因写“不是 agent-msg 建的团队工作区”。sweep 只清理满足上述条件且目录已不存在的键；仍然没有要删的就只读不写。
+
+### 14.4 repo-demo.sh（研发）
+
+status 和 clean 找演示建的工作区时，查三处：当前生效根目录下的 `workspace-<sha8>`、默认目录下的同名目录、`repo-workspaces.list` 里父目录名是 `workspace-<sha8>` 的条目。为此 team.mjs 加子命令 `node team.mjs repo-workspaces <领导工作区根>`，每行打印一个属于这个领导工作区的团队工作区路径（存在的）。clean 删的只有这些路径和它们的 `.sync.log`，然后照旧 sweep。
+
+### 14.5 界面（sidebar.mjs，研发；界面重设计团队也在改这个文件，改动只放两处）
+
+设置页（`buildSettings`）：在 `...leaveRows(width),` 后加一行 `...workspaceRows(width),`，新函数 `workspaceRows` 放在 `leaveRows` 旁边：
+- 标题行 `  📦 Workspaces`。
+- 值行：左边 `shortPath(生效路径)`，右边来源（`env`、`set`、`default` 之一，dim）和 `📝 Edit` 按钮。
+- 来源是 env 时多一行 dim：`由 AGENT_MSG_REPO_WORKSPACES 指定，设置页的值不生效`。
+- problem 非空时一行 bad：`❌ <原因>`。
+- 一行 dim：`只影响以后新建的团队工作区，已有的不动`。
+- Edit 用现有的 `edit(text, row)` 输入框，初值是设置文件里的值（没有就是默认路径）。输入空就删掉 `repoWorkspaces`（恢复默认）；否则 `checkWorkspaceRoot(input, { create: true })`，合格就 `saveSettings({ repoWorkspaces: input })`（存用户写的原样，保留 ~），`settingStatus` 显示“已改成 …”；不合格 settingStatus 写“没改：<原因>”（含“没改”二字，让现有的失败判断显示成红色：把 `failed` 的正则加上“没改”）。
+
+申请页（`repoIsolation()`，只在开关是 on 时）：在 manifest 那一行后面加
+- `     📂 <路径>`：`previewWorkspace(workspace.root, draft.team)` 的路径，宽度不够时用 `shortPath` 截断中间（dim）。
+- free 不为 null 且低于 `LOW_SPACE` 时一行 wait 色：`     🔔 只剩 <N> GB，Buildroot 的输出可能放不下`（N 取整数）。NO_COLOR 下靠 🔔 区分。
+- problem 非空时路径行变成 bad：`     ❌ 工作区根目录不能用：<原因>，在 Settings 里改`。不在页面上挡 Open：批准时 team.mjs 会因 workspacePath 抛错而失败并报出同一原因。
+- 计算放在每次绘制里；`previewWorkspace` 不建目录，statfs 很快。
+
+界面文字：短标签英文（Workspaces、Edit、env/set/default），讲后果的整句中文，符合界面重设计的英文化原则。
+
+### 14.6 文档（研发）
+
+docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings → Workspaces 改、或用 `AGENT_MSG_REPO_WORKSPACES`（要在 tmux 环境里）；只影响以后新建的，已有和恢复的团队仍用原路径；删除方法（在 AI Hub 删掉团队后 `rm -rf <路径> <路径>.sync.log`，或演示用 `repo-demo.sh clean`）；信任键只给 agent-msg 建的工作区。
+
+### 14.7 测试（测试成员；先在旧代码上失败）
+
+新文件 `tests/repo-root.sh`（CI 两个平台已加），临时 HOME、临时状态目录和 XDG_CONFIG_HOME：
+- 默认值仍是 `<state>/workspaces`；设置文件的 repoWorkspaces 生效（新团队建在那里，`~` 被展开）；环境变量优先于设置。
+- 非法路径各被拒并给出原因：相对路径、`/`、`$HOME`、git 仓库里、`.repo` 工作区里、不可写的目录。
+- 设置改了之后，暂停再恢复的旧团队仍在原路径。
+- repo-workspaces.list 记下新路径；两个团队同时批准两行都在。
+扩展 `tests/repo-trust.sh`：新根目录下的团队工作区能 trust、forget 时 untrust、sweep 清理已删除的；新根目录下但不在清单里的键（用户自己的）不被 trust 也不被 sweep；旧默认目录下的仍可。
+扩展 `tests/repo-screens.sh`：申请页显示 📂 路径（26/36/60 列截断中间、对齐，NO_COLOR 下也对齐）；可用空间低时 🔔 提示（用一个很小的阈值环境不好造时，允许测试用 `AGENT_MSG_LOW_SPACE` 字节数覆盖 LOW_SPACE，只供测试，文档不写）；根目录不合格时 ❌ 行；设置页 Workspaces 行、Edit 成功和失败。
+扩展 `tests/repo-demo.sh`：设置了新根目录时 status 能列出、clean 能删掉演示工作区。
+相关测试（按新规则只跑这些）：syntax.sh、repo.sh、repo-root.sh、repo-trust.sh、repo-screens.sh、repo-demo.sh、restore.sh、sidebar.sh，加 `git diff --check`。
+
+### 14.8 分工
+
+| 文件 | 谁 |
+|---|---|
+| repo.mjs、claude-trust.mjs、team.mjs、sidebar.mjs、repo-demo.sh、docs/agent-msg.md | 研发 |
+| tests/repo-root.sh、tests/repo-trust.sh、tests/repo-screens.sh、tests/repo-demo.sh、tests/repo-fixture.bash | 测试 |
+| 本文、CI | 架构 |
