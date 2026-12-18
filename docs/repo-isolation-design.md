@@ -620,3 +620,225 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 | repo.mjs、claude-trust.mjs、team.mjs、sidebar.mjs、repo-demo.sh、docs/agent-msg.md | 研发 |
 | tests/repo-root.sh、tests/repo-trust.sh、tests/repo-screens.sh、tests/repo-demo.sh、tests/repo-fixture.bash | 测试 |
 | 本文、CI | 架构 |
+
+## 15. repo 配置统一（#1013，等用户确认后再实现）
+
+用户觉得 repo 相关的配置太散：申请页的隔离开关和镜像、team.json 里的 repoMirrors/repoMirror、只靠环境变量的 Buildroot 缓存、#998 新加的工作区根目录、#1010 的“镜像可以是普通工作区”。本节把它们收到一处：设置页一个 `📦 Repo` 小节看和改全部；申请页只显示“这次会怎么做”，每行点进去用同一套编辑或浏览界面。
+
+不做：搬动已有工作区或镜像；自动删工作区；改 git 团队的 worktree。
+
+### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
+
+3 个项目、各两版 1 MiB 随机 blob。不借用时团队工作区 34020 KiB。A–E 的 `repo sync`、`repo start` 都成功，每个项目 `git fsck --full` 都是 0；manifest 都借 `<ref>/.repo/manifests.git/objects`。
+
+| 参考目录 | 结果 | 团队工作区 | 借的是 |
+|---|---|---|---|
+| A 普通 `repo init` + sync | 能用 | 27572 KiB | `<ref>/.repo/project-objects/<name>.git/objects` |
+| B `repo init --worktree` | 能用 | 27588 KiB | `<ref>/.repo/worktrees/<name>.git/objects` |
+| C `--partial-clone --clone-filter=blob:none` | 能用，省得少 | 30668 KiB | 同 A；参考端缺历史 blob，缺的从服务器取 |
+| D `--depth=1` | 能用，省得少 | 30808 KiB | 同 A；参考端是 shallow |
+| E `--mirror`（现状） | 能用 | 27584 KiB | `<ref>/<name>.git/objects` |
+
+这与 repo 源码一致：project.py:5005-5040 依次找 `<ref>/<name>.git`、`<ref>/.repo/project-objects/[<remote>/]<name>.git`、`<ref>/.repo/worktrees/[<remote>/]<name>.git`。
+
+风险 F：
+- 团队用到只在参考端有的提交时，参考端删分支、清 reflog 后 `git gc --prune=now`，团队项目 fsck 失败（2）。
+- 参考目录移走后，三个项目 fsck 都失败（10），`git log` 报 bad object HEAD。
+- 普通 `repo sync` 这一轮没有触发 `gc --auto`；但有 45 天前的不可达对象、GC 阈值调低时，`repo sync --auto-gc` 会执行 `prune --expire 2.weeks.ago`，团队 fsck 同样失败。
+
+结论：普通工作区、`--worktree`、partial、depth 都接受；C/D 在校验里不拒绝，只在说明里写“省得少，缺的对象要联网取”。普通工作区要求用户保留它的位置和对象，而它本来就是用户天天 sync 的工作区，自动 GC 也会碰到，所以风险提示必须一直显示，不能只在第一次选时显示。
+
+### 15.2 设置页的 `📦 Repo` 小节
+
+放在界面重设计新设置页（docs/evolve-tab-design.md 图 E）里 `📖 Auto-leave browse` 之后、`🌱 Rules & skills` 之前。每项是“名字 当前值 来源 操作”。来源写 `env`、`set` 或 `default`；放不下时先省掉来源，再把按钮缩成图标（现有规则）。环境变量决定的项一律不显示按钮，下一行写“由 XXX 决定”。
+
+| 项 | 当前值 | 操作 | 环境变量 |
+|---|---|---|---|
+| Isolate：新申请的隔离开关默认值 | On / Off（默认 On，#799） | `choices()` | 无 |
+| Workspaces：团队工作区根目录 | 路径、可用空间（低于 20 GB 时 🔔） | 📂 Browse、📝 Edit；`set` 时多一个 🔄 Reset | `AGENT_MSG_REPO_WORKSPACES` |
+| Mirrors：按 manifest 记住的镜像 | 个数、失效个数 | Open 进镜像列表页 | 无 |
+| No mirror：没有记住的镜像时怎么办 | None / Leader | `choices()` | 无 |
+| Buildroot dl、ccache | 路径 | 📂 Browse、📝 Edit；`set` 时多一个 🔄 Reset | `BR2_DL_DIR`、`BR2_CCACHE_DIR` |
+
+镜像列表页：每个 manifest 一组，写类型（`mirror` 或 `workspace`）、路径、是否有效（✅ / ❌ 和原因）；按钮 Change（打开目录浏览）和 Clear。workspace 类型一直带 🔔 风险提示。有失效的时候标题栏有 `Clear bad`，一次清掉全部失效的。
+
+### 15.3 申请页（只改 repoIsolation() 那一段）
+
+repo 部分固定三行，必要时多一条提示：
+1. `📦 Repo workspace  🟢 on`：点了只改这一次。下一行不再单独写 manifest 和分支，原来的说明并进 Open 上方的现有说明。
+2. `📂 <工作区会建在哪>`：点了打开 Workspaces 浏览，底部 hint 写“以后新建的团队工作区都放这里，已有的不动”；环境变量决定时不可点。可用空间低时下面一行 🔔。
+3. `🪞 <类型> <路径>`，或 `🪞 none` 加 Pick：点了打开镜像浏览，hint 写“以后用 <manifest> 的团队都用它”；Clear 只清这一次的选择，不动记住的。workspace 类型时下面一行 🔔 风险；none 时下面一行 🔔“会从服务器完整下载，更慢、更占空间”（#799）。
+
+“这一次”还是“以后”：隔离开关、Clear 只管这一次；改根目录和选镜像会记住，提示里说清。
+
+### 15.4 草图
+
+用脚本按显示宽度排过；┆ 是面板最后一列，← 后面是注释。
+
+图 R1：36 列设置页里的 📦 Repo 小节（接在 📖 Auto-leave browse 后面、🌱 Rules & skills 前面）
+```
+  📦 Repo                          ┆ ← bold，小节标题
+  Isolate            🟢 On  ⚪ Off ┆ ← choices()，当前是主按钮
+  申请页的开关只改那一次           ┆ ← dim，B 类
+                                   ┆
+  Workspaces         default 📂 📝 ┆ ← 来源 dim；📂 Browse 📝 Edit 缩成图标
+  ~/.local/state/agent-msg/work…   ┆ ← 路径，中间截断
+  1.2T free                        ┆ ← dim；低于 20G 时 wait：🔔 只剩 12G
+                                   ┆
+  Mirrors 3 · 1 bad           Open ┆ ← bad 计数用 bad 色；Open 进镜像列表页
+  No mirror     ⚪ None  🟢 Leader ┆ ← choices()；默认 None（待用户定）
+  没有记住的镜像时用领导自己的     ┆ ← dim，B 类；随选项变
+  工作区，省空间、快               ┆
+                                   ┆
+  Buildroot dl                 env ┆ ← 来源 env 时没有按钮
+  由 BR2_DL_DIR 决定               ┆ ← dim，B 类
+  ccache             default 📂 📝 ┆
+  ~/.cache/buildroot/ccache        ┆ ← dim
+```
+
+图 R2：26 列同一小节（标签不变，按钮只剩图标，路径截得更短）
+```
+  📦 Repo                ┆
+  Isolate       🟢 On ⚪ ┆ ← 非当前的只留图标
+  申请页的开关只改那一次 ┆
+                         ┆
+  Workspaces       📂 📝 ┆ ← 来源放不下时省掉
+  ~/.local/state/…/work… ┆
+  1.2T free              ┆
+                         ┆
+  Mirrors 3 · 1     Open ┆
+  No mirror        ⚪ 🟢 ┆
+  没有记住的镜像时用领   ┆
+  导自己的工作区，省空间 ┆
+                         ┆
+  Buildroot dl       env ┆
+  由 BR2_DL_DIR 决定     ┆
+  ccache           📂 📝 ┆
+  ~/.cache/buildroot/cc… ┆
+```
+
+图 R3：36 列镜像列表页（设置页 Mirrors 的 Open）
+```
+ 🔙 Back                           ┆
+                                   ┆
+▌🪞 Mirrors 3            Clear bad ┆ ← bar 底；有失效的才有 Clear bad
+                                   ┆
+  kernel.xml                       ┆ ← manifest 地址只显示末段，bold
+  ✅ mirror ~/mirror/aosp          ┆ ← dim
+                     Change  Clear ┆ ← 次要按钮；Change 打开目录浏览
+  board.xml                        ┆
+  ✅ workspace ~/work/board        ┆ ← workspace 类型
+  🔔 借用它的 git 对象：在它上面   ┆ ← wait，B 类
+  gc --prune、repo prune、删除或   ┆
+  移动会损坏团队工作区             ┆
+                     Change  Clear ┆
+  old.xml                          ┆
+  ❌ ~/gone 不存在                 ┆ ← bad
+                     Change  Clear ┆
+```
+
+图 R4：36 列申请页的 repo 部分（替换现在的开关、manifest、镜像几行）
+```
+  📦 Repo workspace          🟢 on ┆ ← 整行可点：只改这一次
+  📂 ~/work/teams/kernel-1a…/固件  ┆ ← dim；点了打开 Workspaces 浏览
+  🪞 workspace ~/work/kernel Clear ┆ ← 点了打开镜像浏览；Clear 次要按钮
+  🔔 借用它的对象：别在它上面 gc   ┆ ← 只在 workspace 类型时有，wait
+  --prune、删除或移动              ┆
+
+  📦 Repo workspace          🟢 on ┆
+  📂 ~/work/teams/kernel-1a…/固件  ┆
+  🪞 none                     Pick ┆ ← 没选镜像
+  🔔 会从服务器完整下载，更慢、    ┆ ← wait（#799）
+  更占空间                         ┆
+```
+
+### 15.5 存储格式和迁移
+
+全部放进现有设置文件（common.mjs 的 `settingsFile`，`~/.config/agent-msg/team.json`）里的一个对象：
+
+```json
+{
+  "repo": {
+    "isolate": true,
+    "workspaces": "~/work/teams",
+    "mirrors": {
+      "https://example.com/manifest.git": { "path": "~/mirror/aosp", "kind": "mirror" },
+      "ssh://host/board.git": { "path": "~/work/board", "kind": "workspace" },
+      "ssh://host/old.git": { "path": "" }
+    },
+    "last": "~/mirror/aosp",
+    "noMirror": "none",
+    "buildroot": { "dl": "~/cache/br/dl", "ccache": "~/cache/br/ccache" }
+  }
+}
+```
+
+- 每个键都可以没有，没有就是默认值：`isolate` true；`workspaces` 是 `<stateDir>/workspaces`；`noMirror` 是 "none"；`buildroot` 的两个目录是 `${XDG_CACHE_HOME:-~/.cache}/buildroot/{dl,ccache}`。
+- 路径照用户写的存，`~` 保留，用时展开。
+- `kind` 只用来显示。是否有效、是哪一类，每次用时都由 `checkMirror` 重新判断。
+- `"path": ""` 表示用户清掉了这个 manifest 的镜像，用来压住旧键，见下面的迁移。
+
+迁移，只读旧键、写新键，不丢记录：
+- 读的时候 `mirrors = { ...旧 repoMirrors 转成 {path}, ...repo.mirrors }`（新键优先）；`last = repo.last ?? 旧 repoMirror`。
+- 写的时候只写 `repo` 整个对象，里面带上已经合并进来的旧镜像；旧键 `repoMirrors`、`repoMirror` 不删。这样还在用旧版本的其他机器照样能读。
+- Clear 一个从旧键来的镜像时，写 `"path": ""`，不然下次读又会从旧键冒出来。
+- #998 实现里用的 `repoWorkspaces` 键没发布过，直接改成 `repo.workspaces`。
+
+读写都放在新模块 `repo-settings.mjs`：
+- `readRepoSettings()`：返回合并后的对象和每项的来源 `{ value, source }`。
+- `saveRepoSettings(change)`：读整个文件、只替换 `repo`，写临时文件再 rename。
+- `buildrootEnv()`：替换现在的 `BUILDROOT_ENV` 常量，生成 `export BR2_DL_DIR="${BR2_DL_DIR:-<设置或默认>}" …`，环境变量仍然优先。
+
+sidebar.mjs 的 `saveSettings` 和 daemon 的 `readSettings` 不变。
+
+### 15.6 需要用户决定的点和我们的建议
+
+1. **No mirror 的默认值**。建议默认 None，Leader 作为选项。
+   - 好处：用领导工作区时开箱就快、省空间（实证省约 20%，真实 Buildroot 项目省得更多）。
+   - 坏处：领导工作区是用户每天 sync、切分支、偶尔清理的地方。实证 F 表明，删分支后 `gc --prune`、`repo sync --auto-gc`，或者移动目录，都会让团队工作区坏掉，而用户在自己工作区里做这些时想不到团队。
+   - 所以要用户明确选过才用。申请页没有镜像时，镜像行旁边给一个 `Use leader ws` 一键按钮，比默认带上更安全，也不麻烦。
+2. **普通工作区当镜像要不要点两次确认**。建议不要。用户以后多半就这么用，每次都确认会很烦；改为一直显示 🔔 风险提示，申请页、镜像列表和浏览页都显示。
+3. **Buildroot 缓存目录**。建议在这里可以设，环境变量仍然优先。理由：它和工作区根目录一样，是“大文件放哪”的问题；现在只能改 shell 的 rc 再重启 tmux，用户很难发现。共享缓存本来就是为了让多个团队共用，所以只设一个全局值，不按团队区分。
+4. **Isolate 默认值放进设置**。#799 定了 repo 默认开；这里让用户能改成默认关。git 隔离的默认值不变，不在这里。
+
+### 15.7 安全规则不变
+
+- Claude 信任键的 trust、untrust、sweep，以及 forget 时的清理，只认旧默认目录 `<state>/workspaces/` 和 `repo-workspaces.list` 里记下的路径（14.3，c83146b 已实现），不认根目录下的任意路径。
+- Low risk 代答比较的是 pane 自己记录的 `@team_worktree`（14.2）。
+- 恢复和删除团队用团队记录里的绝对路径。
+
+### 15.8 已有代码能复用多少
+
+| 代码 | 状态 | 在统一设计里 |
+|---|---|---|
+| ef11528、b3e2dec repo.mjs：checkWorkspaceRoot、workspaceRoot、previewWorkspace、recordedWorkspaces、leaderWorkspaces、workspacePath 追加清单 | 已提交 | 原样复用；workspaceRoot 改读 `repo.workspaces` |
+| c83146b claude-trust.mjs | 已提交 | 原样复用 |
+| cb417e7 team.mjs repo-workspaces 子命令 | 已提交 | 原样复用；team.mjs 再把 BUILDROOT_ENV 换成 buildrootEnv() |
+| d63ec18 repo-demo.sh | 已提交 | 原样复用 |
+| 未提交 repo.mjs：defaultWorkspaceRoot、freeSpace | 能跑 | 复用 |
+| 未提交 sidebar.mjs：buildBrowser 的 check/hint/free/global、draw() 两行 | repo-screens 通过 | 复用；镜像浏览也改用 check/hint |
+| 未提交 sidebar.mjs：where()、workspaceRows 等 | repo-screens 通过 | 逻辑复用，搬进新模块 repo-view.mjs |
+| checkMirror | 现有 | 扩展为接受普通工作区，返回 `kind` |
+| 测试成员未提交的 #998 用例 | 部分完成 | 大部分复用；断言按新的行和键改 |
+
+为了和界面重设计少冲突，界面放进新模块 `repo-view.mjs`（像 retro-view.mjs 那样从 sidebar.mjs 取 button、ICONS 等）。sidebar.mjs 里只剩这些改动：
+- buildSettings 一行 `...repoRows(width)`；
+- `repoIsolation()` 的函数体换成调用；
+- buildBrowser 的可选字段；
+- draw() 两行；
+- 镜像列表页在 render 分派里加一项。
+
+两个新 .mjs 都要加进 agent-msg.sh 的 PROGRAM_FILES。
+
+### 15.9 测试（确认后）
+
+- 设置页的 Repo 小节在 26、36、60 列和 NO_COLOR 下对齐。
+- 每项的 env、set、default 三种来源都要测。
+- 旧键迁移：只有旧键时能读到；写了之后旧键还在；Clear 旧镜像后不会冒回来。
+- 普通工作区当镜像能打开并借到对象（alternates 指向 project-objects）；`--mirror` 照旧；坏目录被拒；partial 和 depth 都能用。
+- 申请页三行，以及“这一次”和“以后”的区别。
+- 镜像列表页的 Clear bad。
+- Buildroot 目录来自设置、环境变量优先。
+- #998 的全部用例。
+
+相关测试：syntax、repo、repo-root、repo-trust、repo-screens、repo-demo、restore、sidebar，以及 git diff --check。
