@@ -460,3 +460,8 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   - 产品：agents/mcp/agent-msg/repo-demo.sh:23/32/165/220/241/326/343（研发；用户在 macOS 上运行时同样会出错）。
 - 防回归：bootstrap/tests/syntax.sh 增加一项检查——bash/sh 文件里 `$名字` 后面紧跟非 ASCII 字节就判失败，并打印文件:行（测试成员；这是收紧，不是放宽）。zsh 文件不在此列（zsh 有自己的多字节规则），但同样建议用 `${var}`。
 - 相关检查：syntax.sh（新检查在修前应报出上面这些行）、team.sh、restore.sh、repo.sh、repo-cancel.sh、repo-fail.sh、tests/repo-demo.sh、git diff --check。
+
+# 设计：macOS CI 的另外两处失败（领导 #1138，run 50352920648）
+1. repo 组 `board\/buildroot on wrong branch`：tests/repo-large.sh:38 `"${REPO_PROJECTS/buildroot/board\/buildroot}"`。bash 3.2 在双引号里做 `${var/模式/替换}` 时不去掉替换串里的反斜杠，得到 `board\/buildroot`；bash 4.3+ 会去掉。测试写法问题，不是产品（repo.mjs 不经过 shell 替换）。同类：tests/repo-demo.sh:110 `${project/boards\//board\/}`（替换串同样带 `\/`）。修法：替换串放进变量，如 `local to=board/buildroot; "${REPO_PROJECTS/buildroot/$to}"`。防回归：syntax.sh 再加一项：bash 脚本里 `${名字/…/…}` 的替换部分含 `\/` 就失败。全仓库 grep 只有这两处，产品脚本里没有。
+2. main 组 waiting.sh:196 “a replaced question was reminded”：AGENT_MSG_REMIND=3 秒，旧问题送达 3 秒后就到提醒时间；macOS 慢，回复新问题、把旧问题标 superseded 之前，提醒已经合理地发出。是时序问题，不是逻辑问题。修法：断言改为“标为 superseded 之后不再提醒”——`reminded` 为空，或早于 `superseded` 的时间；再等过一个提醒周期后，`reminded` 不变。这与产品承诺（被替换的问题不再提醒）等价，不是放宽；如果真有 superseded 之后的提醒，仍会失败。
+- 相关检查：syntax.sh、repo-large.sh、tests/repo-demo.sh、waiting.sh（经 test.sh 或单独）、git diff --check。
