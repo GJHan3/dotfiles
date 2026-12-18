@@ -427,3 +427,13 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 
 ## 完成标准（相关测试）
 带临时 ShellCheck 的 syntax.sh 通过（报告 warning 数）；smoke.sh；ubuntu-focal.sh --ci（容器内按 CI 步骤）通过；git diff --check。
+
+## 追加：默认安装 GitHub CLI（领导 #918，排在 CI 修复之后）
+- tools.tsv：`gh|brew|gh|gh|--version|macos|GitHub CLI|` 和 `gh|custom|github-release|gh|--version|ubuntu|GitHub CLI latest|`；Ubuntu 侧在 run_ubuntu_release_installers 里和 lazygit 等一样调用 `install_gh_ubuntu`（一行包装 install_github_release，与 install_tmux_ubuntu 同级）。dependencies.tsv：`gh|curl`。
+- 资产：`gh_{version}_linux_amd64.tar.gz` / `gh_{version}_linux_arm64.tar.gz`，里面是 `gh_<v>_linux_amd64/bin/gh`；unpack_github_release 已用 find 找二进制，带目录的资产不用改。
+- 通用能力扩展：install_github_release 支持可选的前置参数 `--checksums <资产名模板>`（同样替换 {version}），传给 unpack_github_release；后者下载该文件，取与资产名完全匹配的那行 sha256，用 `sha256sum`（Linux）或 `shasum -a 256`（macOS）校验下载的包，不匹配或找不到那一行就失败（不安装、不替换已有二进制）。不传时行为不变。gh 用 `--checksums "gh_{version}_checksums.txt"`。
+- 已装判断：沿用 should_install_cmd / release_is_current（`gh --version` 输出 `gh version X.Y.Z (日期)`，现有正则能匹配）。本机已有官方 ~/.local/bin/gh：是最新时跳过；测试不得覆盖或删除它（真实安装只在容器里）。
+- CI：ubuntu-install job 的 `--only` 列表和 “Run installed tools” 循环加 gh。
+- README：软件列表加 gh，装完后运行 `gh auth login`。收尾提示（workflow.sh print_post_install_notes）加一条：有 gh 且 `gh auth status` 失败时 [NEXT] 提示 `gh auth login`。
+- smoke.sh：--list 有 gh 两行；`--dry-run --only gh` 在 ubuntu/macos 下分别是 custom github-release 和 brew gh，且带 curl（ubuntu）；checksum 校验用替身（本地文件 + 假 checksums）测：匹配时安装、不匹配时失败且不替换已有二进制、找不到行时失败。
+- 相关测试：syntax.sh（带 ShellCheck）、smoke.sh、--list、--dry-run --only gh（本机、ubuntu、macos）、git diff --check；容器里可加一次 `./bootstrap.sh --only gh` 真实安装验证。
