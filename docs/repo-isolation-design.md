@@ -918,3 +918,11 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 - 26、36、60 列和 NO_COLOR 下都对齐。
 
 最终提交上测试成员只跑：repo*.sh、restore.sh、sidebar.sh、tmux-missing.sh、syntax.sh 和 `git diff --check`。
+
+### 15.13 实现时的偏差（研发 #1083，架构已确认）
+
+1. 隔离关掉时，申请页在开关下面留一行 dim“团队和领导共用这个目录…”（shared 时加“建议隔离”）。15.4 原来说“并进 Open 上方的说明”，但那段代码在 buildTeam，不在这次可以改的范围。
+2. 记住的镜像失效时，这次按“没有镜像”打开，不挡 Open。镜像行是红的，并写出原因。用户自己 Pick 的坏镜像仍然挡 Open。理由：记住的镜像坏了不是用户这一次的操作造成的，不该让申请打不开。
+3. 镜像浏览页的 workspaceState 提示放在 hint（dim）里，在拒绝原因行的上面。
+4. browse 对象多一个可选字段 `action(dir)`：放在拒绝原因行右边的按钮，用来放 How to mirror。sidebar.mjs 另外还改了 codeVersion 的监视列表（加 repo-view.mjs，不然改了它侧边栏不会重载），并在 export 行加了 repo-view.mjs 要用的名字。
+5. `checkWorkspaceRoot` 拒绝含控制字符的路径，因为路径会进成员的启动命令。`workspaceState` 只认 git 自己的 `.lock` 文件名，因为 `.repo/repo` 里本来就有 `run_tests.uv.lock`。
