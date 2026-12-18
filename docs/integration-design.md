@@ -78,7 +78,7 @@ export const INTEGRATION_CHECKER = "验证员";  // 专家名，codex
  *   branch: string,    // team/<名>
  *   commit: string,    // 分支头的完整提交号
  *   base: string,      // 合入目标：git 是 main（没有则 master，再没有则仓库根当前分支）；repo 是该项目在 manifest 里的 revision
- *   dirty: boolean,    // 团队工作区有没提交的改动
+ *   dirty: boolean | undefined, // 团队工作区有没提交的改动；工作区不在或 git 出错时 undefined（通知里写“未知”）
  * }} WorkItem */
 ```
 
@@ -239,6 +239,14 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 - `offerIntegration` 另外跳过：领导已手动提交了 team=集成验证 的申请；本机没有 `集成负责人` 或 `验证员` 专家。
 - `onTeamDone`：团队自己的分支没有比 base 多出提交时返回 `skipped`，不记 `handled`（以后有新提交再处理）。
 - §4.6 暂停时的提醒把分支列表放在前面，句子是“恢复后把上面的分支交给它”。
+
+## 7.2 审查后的修正（架构已确认）
+
+1. 认集成团队按组长的 `@agent_expert === INTEGRATION_LEAD`（archive 里看成员的 `expert`），不按团队名：第二个领导的集成团队会被改名为「集成验证-2」。手动申请时 `architectFor` 仍按名字判断。
+2. 登记/提醒的 `tell` 返回 `status === "failed"` 时不记 `handled`、不给领导发“已登记”，返回 `"failed"`，下次组长回复时重试。
+3. `integration.json` 的临时文件名带进程号（`integration.json.<pid>.tmp`），并发写不互相覆盖临时文件；并发时偶尔重复发一次登记可以接受。
+4. 侧边栏可以把集成负责人改成 codex：team.mjs `checkMembers` 里允许改类型的判断，对 `known?.architect` 的专家也成立。
+5. `dirty` 未知时通知写“未知”。
 
 ## 8. 完成标准
 
