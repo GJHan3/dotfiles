@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 import { accessSync, appendFileSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { cpus, homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { file, readJson, readSettings } from "./common.mjs";
+import { file, readJson } from "./common.mjs";
+import { readRepoSettings } from "./repo-settings.mjs";
 
 // The fourth field of "@team_worktree" for a repo workspace; a git work tree has none.
 export const KIND = "repo";
@@ -88,8 +89,10 @@ function hasProject(dir, depth = 1) {
   return depth < 3 && dirs.some(({ name }) => hasProject(join(dir, name), depth + 1));
 }
 
-// Whether a directory is a mirror made by "repo init --mirror": { ok, note }. Quick enough to call
-// whenever the sidebar draws. url is the manifest of the leader's workspace.
+// Whether repo can borrow objects from a directory with --reference: { ok, note, kind }. kind is
+// "mirror" for one made by "repo init --mirror", "workspace" for a repo workspace with its
+// projects in .repo/project-objects or .repo/worktrees (see project.py in repo). Quick enough to
+// call whenever the sidebar draws. url is the manifest of the leader's workspace.
 const checked = new Map(); // "dir url" -> { time, result }
 const CHECK_MS = 5000;
 export function checkMirror(dir, url) {
@@ -98,19 +101,20 @@ export function checkMirror(dir, url) {
   if (cached && Date.now() - cached.time < CHECK_MS) return cached.result;
   const config = join(dir, ".repo/manifests.git/config");
   let result;
-  if (!isDirectory(dir) || !existsSync(config)) result = { ok: false, note: "不像 repo 镜像：没有 .repo/manifests.git" };
-  else if (gitConfigSync(config, "repo.mirror") !== "true") result = { ok: false, note: "这是普通 repo 工作区，不是 repo init --mirror 建的镜像" };
-  else if (!hasProject(dir)) result = { ok: false, note: "镜像里还没有项目，先在镜像里 repo sync" };
+  const kind = existsSync(config) && gitConfigSync(config, "repo.mirror") === "true" ? "mirror" : "workspace";
+  const projects = kind === "mirror" ? hasProject(dir) : hasProject(join(dir, ".repo/project-objects")) || hasProject(join(dir, ".repo/worktrees"));
+  if (!isDirectory(dir) || !existsSync(config)) result = { ok: false, note: "不像 repo 镜像或工作区：没有 .repo/manifests.git", kind: "" };
+  else if (!projects) result = { ok: false, note: kind === "mirror" ? "镜像里还没有项目，先在镜像里 repo sync" : "工作区里还没有项目，先在里面 repo sync", kind };
   else {
     const other = gitConfigSync(config, "remote.origin.url");
-    result = { ok: true, note: url && other && other !== url ? `镜像的 manifest 是 ${other}，和领导工作区的不同：只有同名项目能借用` : "" };
+    result = { ok: true, note: url && other && other !== url ? `它的 manifest 是 ${other}，和领导工作区的不同：只有同名项目能借用` : "", kind };
   }
   checked.set(key, { time: Date.now(), result });
   return result;
 }
 
-// Where the team workspaces go: AGENT_MSG_REPO_WORKSPACES, else repoWorkspaces in the settings
-// (team.json), else <state>/workspaces. Only new workspaces go there: a team keeps its path in
+// Where the team workspaces go: AGENT_MSG_REPO_WORKSPACES, else repo.workspaces in the settings
+// (team.json, see repo-settings.mjs), else <state>/workspaces. Only new workspaces go there: a team keeps its path in
 // @team_worktree. The variable counts only where team.mjs and the sidebar run, in tmux.
 export const REPO_WORKSPACES_ENV = "AGENT_MSG_REPO_WORKSPACES";
 const lowSpace = Number(process.env.AGENT_MSG_LOW_SPACE); // for tests: a positive whole number of bytes
@@ -137,6 +141,7 @@ export function checkWorkspaceRoot(input, { create = false } = {}) {
   const text = String(input ?? "").trim();
   const no = (note, path = "") => ({ ok: false, path, note });
   if (!text) return no("没有写路径");
+  if (/[\x00-\x1f\x7f]/.test(text)) return no("路径里不能有控制字符"); // it goes into members' commands
   if (!isAbsolute(expand(text))) return no("要写绝对路径，或以 ~/ 开头");
   const path = resolve(expand(text));
   const above = existing(path);
@@ -168,13 +173,14 @@ export function checkWorkspaceRoot(input, { create = false } = {}) {
   return { ok: true, path, note: "" };
 }
 
+export const defaultWorkspaceRoot = () => file("workspaces");
+
 // The root that new team workspaces go in: { path, source, problem }. A root that cannot be used
 // is not replaced by the default: the user chose where hundreds of GB of build output go.
 export function workspaceRoot() {
-  const env = String(process.env[REPO_WORKSPACES_ENV] ?? "").trim();
-  const set = readSettings().repoWorkspaces;
-  const [input, source] = env ? [env, "env"] : typeof set === "string" && set.trim() ? [set.trim(), "settings"] : ["", "default"];
-  if (!input) return { path: file("workspaces"), source, problem: "" };
+  const { value: input, source: from } = readRepoSettings().workspaces;
+  const source = { env: "env", set: "settings", default: "default" }[from];
+  if (from === "default") return { path: defaultWorkspaceRoot(), source, problem: "" };
   const { path, note } = checkWorkspaceRoot(input);
   return { path: path || input, source, problem: note };
 }
@@ -191,12 +197,17 @@ export function previewWorkspace(leaderRoot, team) {
   const base = join(root, leaderDir(leaderRoot));
   const name = names(team).find((name) => !existsSync(join(base, name)) && !existsSync(join(base, `${name}.sync.log`))) ?? names(team)[0];
   const path = join(base, name);
-  let free = null;
+  return { path, free: freeSpace(path), problem };
+}
+
+// The free bytes on the file system that dir would be on, or null.
+export function freeSpace(dir) {
   try {
-    const { bavail, bsize } = statfsSync(existing(path));
-    free = Number(bavail) * Number(bsize);
-  } catch {}
-  return { path, free, problem };
+    const { bavail, bsize } = statfsSync(existing(resolve(dir)));
+    return Number(bavail) * Number(bsize);
+  } catch {
+    return null;
+  }
 }
 
 // Every team workspace made here (real paths), see workspacePath.
@@ -416,8 +427,3 @@ export function loadJobs(tmux) {
     .map((job) => (stale(job) ? { ...job, status: "failed", error: "同步进程已中断" } : job))
     .sort((a, b) => a.started - b.started);
 }
-
-// Put before the command of a member in a repo workspace. The user's own values, from the shell
-// files, win; it is a fixed text, so nothing from outside ends up in the command.
-export const BUILDROOT_ENV =
-  'export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" BR2_CCACHE_DIR="${BR2_CCACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/ccache}"; mkdir -p "$BR2_DL_DIR" "$BR2_CCACHE_DIR";';
