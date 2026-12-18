@@ -1706,7 +1706,7 @@ process.stdout.on("error", async () => {
 });
 process.on("SIGTERM", quit);
 // A hangup, or the end of the input, says the pane may be gone: then quit. Both can come before
-// tmux removed the pane (on macOS, kill-session ends the input first), so look again every half
+// tmux removed the pane (kill-session ends the input before the hangup), so look again every half
 // second, 10 times. tmux also sends a hangup when a client leaves: the pane stays, and so does
 // this. A tmux command that failed, as when tmux is busy, is no sign: only 10 failures quit.
 let checkingGone = false;
