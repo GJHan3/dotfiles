@@ -4,6 +4,8 @@
 set -euo pipefail
 
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 REPO_DIR="$(cd "${PROGRAM_DIR}/../../.." && pwd)"
 if [[ "$(tmux list-commands new-pane 2>/dev/null)" != *'-X x-position'* ]]; then
   echo "this tmux has no modal panes; the team test is skipped"
