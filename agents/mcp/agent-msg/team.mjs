@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
+import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, saveTeamsLocked, withArchiveLock, writeArchive, writePlans } from "./archive.mjs";
 import { file, readJson, request, requestOrStart, sleep, SYSTEM_SENDER } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
@@ -797,11 +797,12 @@ async function pause(pane) {
   const team_id = id || (await show(pane, "#{@team_id}"));
   const members = (await panes()).filter((member) => team_id && member.team_id === team_id && member.agent_lead);
   if (!members.length) throw new Error("this is not a member of a team");
-  await saveTeams(server);
-  const archive = loadArchive();
-  const saved = archive.find((team) => team.id === team_id);
-  if (saved?.members.length !== members.length) throw new Error("the team could not be saved, so it stays open");
-  writeArchive(archive.map((team) => (team === saved ? { ...team, paused: true } : team)));
+  const saved = await withArchiveLock(async () => {
+    await saveTeamsLocked(server);
+    const found = loadArchive().find((team) => team.id === team_id);
+    if (found?.members.length !== members.length) throw new Error("the team could not be saved, so it stays open");
+    return found;
+  });
   // The task it was planning for is void now.
   const { [team_id]: planned, ...others } = loadPlans();
   if (planned?.stale) {
@@ -809,11 +810,13 @@ async function pause(pane) {
     writePlans(kept.steps.length ? { ...others, [team_id]: kept } : others);
   }
   await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
+  // In one command, so that the daemon never saves half of the team. Its record is marked only
+  // then: a save that comes later finds no pane of it and keeps the record as it is.
+  await tmux(...members.flatMap((member, index) => [...(index ? [";"] : []), "kill-pane", "-t", member.pane]));
+  await withArchiveLock(() => writeArchive(loadArchive().map((team) => (team.id === team_id ? { ...team, paused: true } : team))));
   const [{ agent_lead: leader }] = members;
   const name = await show(leader, "#{@agent_name}").catch(() => "");
   if (name) await tell(leader, name, `用户在 AI Hub 里暂停了「${saved.team}」团队，成员已关闭，对话都保留着。没做完的任务已作废，不会再有回复。用户恢复团队时你会收到通知，在那之前不要找他们，也不要重新申请这个团队。`);
-  // In one command, so that the daemon never saves half of the team.
-  await tmux(...members.flatMap((member, index) => [...(index ? [";"] : []), "kill-pane", "-t", member.pane]));
 }
 
 async function forget(id) {
@@ -825,7 +828,7 @@ async function forget(id) {
   const byServer = new Map();
   for (const { server, pane } of team ? [team.leader, ...team.members] : []) if (server && pane) byServer.set(server, [...(byServer.get(server) ?? []), pane]);
   for (const [tmux, panes] of byServer) await request({ action: "drop", tmux, panes }).catch(() => null); // no daemon: nothing waits
-  writeArchive(loadArchive().filter((team) => team.id !== id));
+  await withArchiveLock(() => writeArchive(loadArchive().filter((team) => team.id !== id)));
   const { [id]: gone, ...plans } = loadPlans();
   if (gone) writePlans(plans);
 }

@@ -2,7 +2,7 @@
 // them, and the conversation of each agent. The daemon saves this every minute while the teams
 // are open; team.mjs opens them again when the user asks for it in the sidebar.
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,33 @@ const list = (dir) => {
 };
 
 export const loadArchive = () => readJson(file("teams.json"), []);
+
+// Runs fn while no other process changes teams.json: whoever reads, changes and writes it does so
+// in here, so that one never writes back what it read before another one wrote (the daemon saves
+// every minute while a team is paused, for one). The lock is a directory, as mkdir is atomic; one
+// older than 30 seconds was left by a process that ended, and goes. Waits 10 seconds at most.
+const LOCK_STALE_MS = 30000;
+const LOCK_WAIT_MS = 10000;
+export async function withArchiveLock(fn) {
+  const lock = `${file("teams.json")}.lock`;
+  for (const start = Date.now(); ; ) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+      if (since !== undefined && Date.now() - since > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      else if (Date.now() - start > LOCK_WAIT_MS) throw new Error("the archive of the teams is locked by another process");
+      else await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
 export function writeArchive(teams) {
   const path = file("teams.json");
   writeFileSync(`${path}.tmp`, JSON.stringify(teams), { mode: 0o600 });
@@ -121,7 +148,9 @@ export async function panes() {
 export const firstLine = (team, lead, name) => `你是「${team}」团队的${lead ? "组长" : "组员"}「${name}」`;
 
 // Save the teams that are open in this tmux. A team that is gone stays in the archive.
-export async function saveTeams(server, goals = {}) {
+export const saveTeams = (server, goals = {}) => withArchiveLock(() => saveTeamsLocked(server, goals));
+// The same, for a caller that holds the lock already; it reads the archive in there.
+export async function saveTeamsLocked(server, goals = {}) {
   const all = await panes();
   const members = all.filter(({ agent_lead, team_name }) => agent_lead && team_name);
   const old = loadArchive();
