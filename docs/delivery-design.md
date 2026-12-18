@@ -359,13 +359,14 @@ agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导�
 
 | 界面 | 进入 | 最后一个非空行（80 → 40 列） | 退出键 | 不能按 |
 | --- | --- | --- | --- | --- |
-| Codex 活动查看（%34 那种） | 有工具活动组时 F4，Enter 展开/折叠 | `↑ previous · ↓ next · enter expand\|collapse · esc back`；40 列丢掉 `↑ previous · ` | Escape（回到 x=2，不中断工作） | Enter（展开/折叠） |
+| Codex 活动查看（%34 那种） | 有工具活动组时 F4，Enter 展开/折叠 | `↑ previous · ↓ next · enter expand\|collapse · esc back`；40 列丢掉 `↑ previous · `，30 列只剩 `enter expand\|collapse · esc back` | Escape（回到 x=2，不中断工作） | Enter（展开/折叠） |
 | Codex 回溯浏览 | 空输入框 Esc 两次 | `Browsing · ↑↓/jk scroll · ←→/hl prompts · ^t details · ↵ rewind · esc back`；40 列 `Browsing · ↵ rewind · esc back` | Escape | Enter（rewind） |
 | Codex 记录视图 | Ctrl+T | `q close · f3 find · esc browse prompts` | q | Escape（会进回溯浏览） |
 | Claude 详细记录 | Ctrl+O | `Showing detailed transcript · ctrl+o to toggle · …`；40 列 `Showing detailed transcript · …verbose`；工作中前面加 `working · ` | C-o（工作中按也不打断） | — |
 
 Codex 活动查看上方的 `New activity · ↓ Back to bottom · esc` 在退出后仍在（底部变成 `enter/esc latest`），不能作为线索。
 %34 被判 working 的原因：浏览界面里 Codex 标题仍以转圈字符开头。
+另：隔离的新配置下，Claude 空输入框也可能隐藏光标而被判 busy（测试环境现象，与本任务无关，记入没解决的问题）。
 
 ## 第二步：判断（agent-msg.sh，研发）
 
