@@ -205,8 +205,41 @@ screen_state() {
 }
 judge_screen() {
   STATE=busy
-  ! screen_ready || STATE=ready
+  if screen_ready; then
+    STATE=ready
+    ! screen_background || STATE=bg
+  fi
   ! screen_working || STATE=working
+}
+
+# Idle at its prompt, but with commands running in the background, such as tests: sets BG to their
+# number, after read_screen, and returns 0 when there are some. Only where the agents say so: the
+# status line of Claude below the box; in a low pane without it, the line of Claude at the end of
+# a turn, wrapped, right above the box; and the line of Codex right above the box, which may wrap
+# too. A conversation can show the same words, but then something else comes after them.
+screen_background() {
+  local line status='' shells='(^|· )([0-9]+) shells?( ·|$)' ended='^✻ .* · ([0-9]+) shells? still running$' codex='^ +([0-9]+) background terminals? r'
+  BG=0
+  while IFS= read -r line; do
+    line=${line#"${line%%[![:space:]]*}"}
+    if [[ "$line" =~ $shells ]]; then BG=${BASH_REMATCH[2]}; return 0; fi
+  done <<<"${BELOW#$'\n'}"
+  # The last lines above the top border of the box: joined without their indent, and the first one.
+  status=$(printf '%s\n' "${ABOVE#$'\n'}" | awk '
+    { line[NR] = $0; if (index($0, "────")) border = NR }
+    END {
+      last = border - 1
+      while (last > 0 && line[last] !~ /[^ \t]/) last--
+      if (last < 1) exit
+      first = last
+      while (first > 1 && line[first - 1] ~ /[^ \t]/) first--
+      for (i = first; i <= last; i++) { text = line[i]; sub(/^[ \t]+/, "", text); joined = joined (i > first ? " " : "") text }
+      print joined; print line[first]
+    }')
+  [[ -n "$status" ]] || return 1
+  if [[ "${status%%$'\n'*}" =~ $ended ]]; then BG=${BASH_REMATCH[1]}; return 0; fi
+  if [[ "${status#*$'\n'}" =~ $codex ]]; then BG=${BASH_REMATCH[1]}; return 0; fi
+  return 1
 }
 
 # A new version of Claude or Codex may look different, and be judged wrongly. So once for each
@@ -1061,6 +1094,7 @@ case ${1:-} in
       [[ "$pane" != "$SELF" ]] || note='  (you)'
       host=$(ssh_host "$pane")
       [[ -z "$host" ]] || note="  (on $host through ssh)"
+      [[ "$STATE" != bg ]] || STATE="bg:$BG" # one word, with the number of commands
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
       role=$(show "$pane" '#{@agent_role}')
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
