@@ -60,7 +60,7 @@ at_widths "a proposal in a repo workspace"
 node -e '
 const [file, url, dir] = process.argv.slice(1);
 const s = require(file);
-if (s.repo?.last !== dir || s.repo.mirrors?.[url]?.path !== dir) throw Error(JSON.stringify(s));
+if (s.repo?.last !== dir || s.repo.mirrors?.[url]?.path !== dir || "kind" in s.repo.mirrors[url]) throw Error(JSON.stringify(s));
 ' "$XDG_CONFIG_HOME/agent-msg/team.json" "$url" "$mirror"
 
 hold_sync 内核

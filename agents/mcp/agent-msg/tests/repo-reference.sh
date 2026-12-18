@@ -104,8 +104,15 @@ show_recipe() {
   recipe "$1"
 }
 proposal 失效 %0
+expect "stale saved workspace" "$(view)" "这是普通 repo 工作区"
 show_recipe "$leader"
-click Refuse
+hold_sync 失效
+[[ -z "$(job_field mirror)" ]] || fail "used an invalid saved mirror"
+tree="$(job_field path)"
+rm "$TEST_DIR/hold"
+wait_team 失效
+check_projects "$tree" 失效 none
+msg team --from "$sidebar" pause "$(named 失效:开发)"
 click '🔧 Settings' right
 wait_for '📦 Repo'
 click_action Mirrors Open
@@ -160,7 +167,22 @@ for name in leader worktree partial depth; do
       expect "different manifest" "$(view)" "manifest 地址和领导的不同" ;;
     partial|depth) expect "thin workspace" "$(view)" 'partial/浅克隆' ;;
   esac
+  [[ "$(view | grep 'How to mirror')" =~ ^[[:space:]]+How ]] || fail "missing right-side action"
   show_recipe "$dir"
   wait_for 'Use this'
 done
+# Unlike a stale saved entry, a choice made in this draft must not silently fall back.
+click '🔼 ..'
+click '📁 second'
+click 'Use this' right
+wait_for '🚀 Open 2'
+mv "$TEST_DIR/second" "$TEST_DIR/moved"
+sleep 5 # checkMirror caches its result for five seconds.
+t resize-pane -t "$sidebar" -x 100
+wait_for '镜像不对'
+[[ "$(view)" != *"🚀 Open 2"* ]] || fail "Open enabled for a bad explicit choice"
+click '🚀 Open' right
+expect "proposal still pending" "$(view)" '镜像不对'
+[[ -z "$(named 选择:开发)" && -z "$(find "$HOME/teams" -name 选择)" ]] || fail "bad choice opened"
+click Refuse
 echo "agent-msg repo-reference tests passed"

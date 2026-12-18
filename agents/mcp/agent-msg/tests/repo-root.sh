@@ -23,7 +23,7 @@ fs.symlinkSync(home, state + "/alias");
 fs.symlinkSync(leader, state + "/inside");
 fs.writeFileSync(home + "/file", "");
 fs.mkdirSync(home + "/locked", {mode:0o555});
-const invalid = ["relative", "/", home, "~", state + "/alias", state + "/inside/sub", "~/git/sub", "~/linked/sub",
+const invalid = ["relative", "~/line\nbreak", "/", home, "~", state + "/alias", state + "/inside/sub", "~/git/sub", "~/linked/sub",
   leader + "/new/path", home + "/file", home + "/locked", home + "/locked/sub"];
 for (const input of invalid) {
   const result = checkWorkspaceRoot(input);
