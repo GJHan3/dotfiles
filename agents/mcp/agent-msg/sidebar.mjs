@@ -104,7 +104,11 @@ function cut(text, width) {
   return `${shown}…`;
 }
 // At most "count" lines; the last one then holds the rest, which line() cuts with "…".
-const clip = (lines, count) => (lines.length <= count ? lines : [...lines.slice(0, count - 1), lines.slice(count - 1).map((text, index) => (index ? text.trimStart() : text)).join("")]);
+// Wrapped lines lost the space between two words, so it comes back there.
+const clip = (lines, count) => (lines.length <= count ? lines : [...lines.slice(0, count - 1), lines.slice(count - 1).reduce((all, text) => {
+  const next = text.trimStart();
+  return `${all}${/[!-~]$/.test(all) && /^[!-~]/.test(next) ? " " : ""}${next}`;
+})]);
 // A path in lines that break after a "/", and inside a name only when it is too long.
 function wrapPath(path, width) {
   const out = [""];
@@ -622,7 +626,7 @@ function buildBrowser(project, height, width) {
   const top = [
     { ...back, act: () => endBrowsing() },
     {},
-    heading(`${ICONS.dir} ${member.name} 的工作目录`),
+    heading(member.title ?? `${ICONS.dir} ${member.name} 的工作目录`),
     { parts: [button("secondary", "Leader dir")], act: go(project), right: [button("secondary", "Home")], rightAct: go(homedir()) },
     {},
     ...wrapPath(clean(home(dir)), width - 2).map((text) => ({ parts: [["bold", `  ${text}`]] })),
@@ -771,6 +775,7 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     // browse() starts at dir, and sets it only when the user chooses one; going back sets nothing.
     draft.picker = {
       name: "repo 镜像",
+      title: `${ICONS.mirror} 选 repo 镜像`,
       picked: undefined,
       get dir() {
         return from;
@@ -782,11 +787,13 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     browse(draft.picker);
   };
   const note = draft.isolate
-    ? `团队在独立的 repo 工作区里，按领导工作区的 manifest（${clean(url)} ${clean(branch)} ${clean(manifest)}）同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
+    ? `团队在独立的 repo 工作区同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
     : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
   const rows = [
     { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "repo 工作区"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
     ...wrapText(note, noteWidth(width) - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: toggle })),
+    // Which manifest the workspace follows, on one line; the URL is left out.
+    ...(draft.isolate ? [{ parts: [["dim", `     ${cut(`${clean(manifest)} @ ${clean(branch)}`, noteWidth(width) - 5)}`]], act: toggle }] : []),
   ];
   draft.badMirror = false;
   if (!draft.isolate) return rows;
@@ -794,10 +801,10 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
   draft.badMirror = !ok;
   const hint = mirror ? why : "没选镜像：从服务器完整下载，更慢、更占空间";
-  // The path takes what the icon and the button leave; the word stays while 14 are left for it.
+  // The path takes what the icon and the button leave; the word stays while 20 are left for it.
   const right = [["text", " "], button("secondary", mirror ? "Clear" : "Pick")];
   const room = width - widthOf([["text", `  ${ICONS.mirror} `], ...right]);
-  const word = room - 5 >= 14 ? [["dim", "镜像 "]] : [];
+  const word = room - 5 >= 20 ? [["dim", "镜像 "]] : [];
   const label = [["text", `  ${ICONS.mirror} `], ...word];
   const shown = mirror ? [ok ? "text" : "bad", shortPath(mirror, Math.max(room - widthOf(word), 4))] : ["dim", "none"];
   return [
@@ -815,6 +822,8 @@ async function syncAction(id) {
   syncStatus.set(id, await withInput(["team", "cancel", id], ""));
   draw();
 }
+// Why a sync failed, without what the card says already: "repo sync 失败：", "error:" and the like.
+const reason = (error) => clean(error).replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, "");
 function syncRows(width) {
   const STEPS = { init: "init", sync: "sync", start: "branch", open: "open" };
   const inside = noteWidth(width) - 4;
@@ -826,10 +835,10 @@ function syncRows(width) {
       { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
       ...(status === "syncing" ? lines(`${ICONS.sync} ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`.trimEnd(), "wait") : []),
       ...(status === "opening" ? lines(`${ICONS.work} 正在打开成员`, "wait") : []),
-      ...(status === "failed" ? lines(`${ICONS.error} ${clean(error)}`, "bad") : []),
-      ...(status === "canceled" ? lines("已取消", "bad") : []),
+      ...(status === "failed" ? clip(wrapText(`${ICONS.error} ${reason(error)}`, inside, 3), 3).map((text) => ({ parts: [["bad", text]] })) : []),
+      ...(status === "canceled" ? lines(`${ICONS.refuse} 已取消`, "bad") : []),
       { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
-      { parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] },
+      ...(done ? [{ parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] }] : []),
       ...(said ? wrapText(said, inside).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
       ...(status === "syncing" || done ? [{ right: [button("secondary", done ? "Close" : "Cancel")], rightAct: () => syncAction(id) }] : []),
     ];
@@ -1200,17 +1209,23 @@ async function loadCounts() {
 }
 
 let shown = "";
+// The width that the pages are laid out in: no wider than 80 columns, so that in a wide pane,
+// such as one that fills its window alone, buttons stay near what they belong to. The floor
+// fills the rest.
+let layoutWidth = 35;
 function draw() {
   const { columns = 36, rows: height = 24 } = process.stdout;
+  const width = Math.min(columns - 1, 79);
+  layoutWidth = width;
   loadHistory();
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
   if (!proposal) deciding = browsing = picking = undefined;
-  const built = picking ? buildExperts(height, columns - 1) : browsing ? buildBrowser(proposal.dir, height, columns - 1) : proposal ? buildTeam(proposal, height, columns - 1) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, columns - 1);
-  rows = built.map((row) => compact(row, columns - 1));
+  const built = picking ? buildExperts(height, width) : browsing ? buildBrowser(proposal.dir, height, width) : proposal ? buildTeam(proposal, height, width) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, width);
+  rows = built.map((row) => compact(row, width));
   const floor = color.floor ? `\x1b[${color.floor}m` : ""; // also behind the last column and below the rows
-  const screen = `\x1b[H${rows.map((row) => `${line(row, columns - 1)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
+  const screen = `\x1b[H${rows.map((row) => `${line(row, width)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
 }
@@ -1344,7 +1359,7 @@ process.stdin.on("data", (data) => {
     }
     column += width;
   }
-  if (row.rightAct && click[1] >= process.stdout.columns - widthOf(row.right)) {
+  if (row.rightAct && click[1] > layoutWidth - widthOf(row.right) && click[1] <= layoutWidth) {
     row.rightAct(click[2] - 1);
     return draw();
   }
