@@ -245,3 +245,8 @@ refs, extends?: "已有技能名" }`。校验（任一不过就拒收并说明�
   3. 会话文件按 teams.json 里成员的 conversation 找；新开成员要等 save-teams（约 1 分钟）记下会话后才能提取，一轮极短时可能漏掉。
   4. 与 ~/.claude/skills、仓库技能、skills.tsv 同名的提议拒收（改名或 extends）；描述二字组 Jaccard ≥0.6 只提示。
   5. 凭证扫描：十六进制 ≥32 位都拦；base64 要求大小写混合且不以 / 开头（避免把长路径当密钥）。
+- 第二期 E 段 89f4837。架构认可的实现选择：
+  1. Codex 成员没有 Skill 调用记录、签名又抓不到，只装给 Codex 的技能无法判断“用得上”，最终会转 dormant（列入没解决的问题）。
+  2. user_input 步骤在卡片上用已有的 ICONS.user 👤 显示“需要用户在终端输入，成员不会尝试”（⌨ 不是 Emoji_Presentation，宽度不稳）。
+  3. expired 的技能出“📝 技能过期”红框卡片，按钮 ! Revoke / ✓ Accept（重新批准会重写文件和指纹）。自检在 teams.json 里第一个有目录的
+     成员目录下执行。
