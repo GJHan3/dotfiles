@@ -11,7 +11,12 @@ import { ICONS, back, browse, button, cut, draw, edit, focusSettings, giving, he
 const GB = 2 ** 30;
 const SOURCES = { env: "env", settings: "set", default: "default" };
 const dim = (text, width, indent = "  ") => styled("dim", text, width, indent);
-const styled = (style, text, width, indent = "  ") => wrapText(text, noteWidth(width) - indent.length).filter(Boolean).map((line) => ({ parts: [[style, `${indent}${line}`]] }));
+// A text that starts with an icon, such as "🔔 …", has its later lines under the words after it.
+const styled = (style, text, width, indent = "  ") => {
+  const icon = text.match(/^(\S+) /)?.[1];
+  const hang = Object.values(ICONS).includes(icon) ? widthOf([["text", `${icon} `]]) : 0;
+  return wrapText(text, noteWidth(width) - indent.length, hang).filter((line) => line.trim()).map((line) => ({ parts: [[style, `${indent}${line}`]] }));
+};
 const shorter = (part) => (part.short !== undefined ? [part[0], part.short, ...part.slice(2)] : part);
 
 // A row with a name on the left and, on the right, where the value comes from and buttons that
