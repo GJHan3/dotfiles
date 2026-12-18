@@ -56,7 +56,9 @@ url="file://$remotes/manifest.git"
 mkdir -p "$remotes" "$leader" "$mirror" "$TEST_DIR/empty"
 for project in $REPO_PROJECTS extra manifest; do
   seed="$TEST_DIR/seed/$project"
-  git init -q -b main "$seed"
+  # git before 2.28 (Ubuntu 20.04 has 2.25) has no init -b.
+  git init -q "$seed"
+  git -C "$seed" symbolic-ref HEAD refs/heads/main
   if [[ "$project" == manifest ]]; then
     cat >"$seed/default.xml" <<XML
 <manifest>

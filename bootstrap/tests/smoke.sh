@@ -82,6 +82,21 @@ if "$BOOTSTRAP_ENTRY" --link --with tailscale > "${TEST_TMP_DIR}/link-with.txt" 
   fail "--link was combined with --with"
 fi
 assert_contains "${TEST_TMP_DIR}/link-with.txt" '--link cannot be combined with.*--with'
+# A tool that needs a newer glibc than this system has is marked in the plan: with the way it is
+# installed instead, or as skipped. With a new enough glibc, nothing is marked.
+for glibc in 2.31 2.39; do
+  plan="${TEST_TMP_DIR}/glibc-${glibc}.txt"
+  BOOTSTRAP_OS_OVERRIDE=ubuntu BOOTSTRAP_GLIBC_VERSION_OVERRIDE=$glibc "$BOOTSTRAP_ENTRY" --dry-run --only node,neovim > "$plan" ||
+    fail "the plan with glibc ${glibc} failed"
+  assert_contains "$plan" '^[[:space:]]+node[[:space:]]'
+  assert_contains "$plan" '^[[:space:]]+neovim[[:space:]]'
+  if [[ $glibc == 2.31 ]]; then
+    assert_contains "$plan" '^[[:space:]]+node[[:space:]].*\(glibc 2\.31 < [0-9.]+: via [A-Za-z_][A-Za-z0-9_]*\)'
+    assert_contains "$plan" '^[[:space:]]+neovim[[:space:]].*\((glibc 2\.31 < [0-9.]+: via [A-Za-z_][A-Za-z0-9_]*|skipped: needs glibc [0-9.]+)\)'
+  else
+    assert_not_contains "$plan" '\(glibc [0-9.]+ < |\(skipped: needs glibc'
+  fi
+done
 "$BOOTSTRAP_ENTRY" --list > "${TEST_TMP_DIR}/list-default.txt"
 assert_contains "${TEST_TMP_DIR}/list-default.txt" '^NAME[[:space:]]+KIND[[:space:]]+PLATFORM[[:space:]]+DEFAULT[[:space:]]'
 assert_contains "${TEST_TMP_DIR}/list-default.txt" '^tailscale[[:space:]]+custom[[:space:]]+all[[:space:]]+no[[:space:]]'
@@ -646,5 +661,16 @@ done
   assert_contains "${TEST_TMP_DIR}/ask-git.txt" 'git config --global user\.name'
   assert_not_contains "${TEST_TMP_DIR}/ask-git.txt" 'Git user\.name \(Enter to skip\)'
 )
+
+# A row of requirements.tsv with the wrong number of fields is refused, and says so.
+printf '%s\n' '# a broken row' 'neovim|glibc' > "${TEST_TMP_DIR}/invalid-requirements.tsv"
+original_requirements_manifest=$REQUIREMENTS_MANIFEST
+REQUIREMENTS_MANIFEST="${TEST_TMP_DIR}/invalid-requirements.tsv"
+if validate_manifests > "${TEST_TMP_DIR}/invalid-requirements.txt" 2>&1; then
+  fail "a requirements row with 2 fields was accepted"
+fi
+assert_contains "${TEST_TMP_DIR}/invalid-requirements.txt" '[Rr]equirements.*row 2.*expected [0-9]+ fields, found 2'
+REQUIREMENTS_MANIFEST=$original_requirements_manifest
+validate_manifests > /dev/null 2>&1 || fail "the manifests of the repository are not valid"
 
 echo "bootstrap smoke tests passed"

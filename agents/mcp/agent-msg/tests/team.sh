@@ -313,7 +313,16 @@ expect "directory" "$(t display-message -p -t "$first" '#{pane_current_path}')|"
 [[ -z "$(find "$TEST_DIR" "$HOME/ran" -name ran 2>/dev/null)" ]] || fail "a directory ran a command"
 expect "the lead gets the list" "$(t capture-pane -p -J -S - -t %0)" '写登录接口和页面'
 expect "briefing" "$(t display-message -p -t "$reviewer" '#{@pane_name} #{@agent_lead}')" '审查 %0'
-arguments_of() { ps -ww -o args= -p "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
+# The command line of a process. Linux reads it from /proc, because ps of procps 3.3.16 (Ubuntu
+# 20.04) shows some UTF-8 characters, such as 团 and 目, as "?".
+command_line() {
+  if [[ -r "/proc/$1/cmdline" ]]; then
+    tr '\0' ' ' <"/proc/$1/cmdline" | sed 's/ $//'
+  else
+    ps -ww -o args= -p "$1"
+  fi
+}
+arguments_of() { command_line "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
 expect "Codex with full access" "$(arguments_of "$reviewer")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
 [[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
 expect "the choice is kept" "$(t display-message -p -t "$reviewer" '#{@agent_access}')" full
@@ -505,7 +514,7 @@ database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n
 expect "a Codex expert" "$(arguments_of "$database")" '--profile agent-msg-expert'
 # It has a Codex directory of its own: links to the real one, and the skills of the expert.
 home="$(dirname "$(grep -l 只用只读查询 "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml)")"
-expect "its directory" "$(ps -ww -o args= -p "$(t display-message -p -t "$database" '#{pane_pid}')")" 'CODEX_HOME="$3"'
+expect "its directory" "$(command_line "$(t display-message -p -t "$database" '#{pane_pid}')")" 'CODEX_HOME="$3"'
 profile="$(cat "${home}/agent-msg-expert.config.toml")"
 expect "its instructions" "$profile" '只用只读查询'
 expect "its MCP" "$profile" 'env_vars = ["DB_TOKEN"]'
