@@ -33,7 +33,7 @@ const ICONS = {
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
-  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖",
+  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
@@ -362,12 +362,22 @@ const plans = () => parse(read("plans.json"), {});
 const updatedAgo = (time) => (ago(time) === "now" ? "just now" : `${ago(time)} ago`);
 const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
 
+// A new task reached the team lead, which has not written a plan for it yet ("stale" in
+// plans.json): "📥 planning #12", and the time on the right. Narrow, the time goes first, then the
+// number. No progress, steps, or "全部完成" of the old plan.
+function planningRows(plan, start, inline, act) {
+  const time = giving(["dim", ` ${updatedAgo(plan.stale.since)} `], 1);
+  const parts = [...start, ["text", `${ICONS.planning} `], ["question", "planning"], giving(["dim", ` #${plan.stale.question}`], 2)];
+  return { progress: { act, parts: [...parts, ...(inline ? [time] : [])], right: inline ? [] : [time] }, rows: [] };
+}
+
 // The progress of a team below it, or in a wide pane on its row ("inline"), and what happens now.
 // A click shows the plan.
 function planRows(id, indent, width, inline) {
   const plan = plans()[id];
   const act = () => ((planning = id), (scrolled = 0));
   const start = inline ? [["text", " "]] : [["rule", indent]];
+  if (plan?.stale) return planningRows(plan, start, inline, act);
   if (!plan) return { progress: { act, parts: [...start, ["dim", `${ICONS.plan} 组长还没写计划`]] }, rows: [] };
   const { steps, updated } = plan;
   const done = steps.filter(({ status }) => status === "done").length;
@@ -387,8 +397,11 @@ function buildPlan(height, width) {
   const plan = plans()[planning];
   const saved = parse(read("teams.json"), []).find(({ id }) => id === planning);
   const name = plan?.team ?? saved?.team ?? "";
-  const top = [{ ...back, act: () => (planning = "") }, {}, heading(`${ICONS.plan} ${clean(name)}`, 0, plan ? [giving(["dim", updatedAgo(plan.updated)], 1)] : [])];
+  const old = plan?.stale && plan.steps.length ? " · 旧计划" : "";
+  const top = [{ ...back, act: () => (planning = "") }, {}, heading(`${ICONS.plan} ${clean(name)}${old}`, 0, plan ? [giving(["dim", updatedAgo(plan.updated)], 1)] : [])];
   const list = [];
+  // A new task, for which the lead writes a plan; the old steps below are only for reference.
+  if (plan?.stale) list.push({ parts: [["question", `  ${ICONS.planning} new task #${plan.stale.question}, planning…`]] }, {});
   const field = (title, text, style = "text") => wrapText(clean(text), noteWidth(width) - 7).forEach((line, index) => list.push({ parts: [["dim", index ? "       " : `  ${title} `], [style, line]] }));
   if (saved?.goal) field("目标", saved.goal);
   if (plan?.now) field("当前", plan.now);
@@ -400,7 +413,7 @@ function buildPlan(height, width) {
     lines.forEach((text, index) => list.push({ parts: [[style, index ? "     " : `  ${mark} `], [status === "done" ? "dim" : "text", text]], right: index ? [] : [["dim", owner ? ` ${clean(owner)} ` : " "]] }));
     if (why) list.push(...wrapText(clean(why), noteWidth(width) - 5).map((text) => ({ parts: [["bad", `     ${text}`]] })));
   }
-  if (plan && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
+  if (plan && !plan.stale && Date.now() - plan.updated > STALE_MS && plan.steps.some(({ status }) => status !== "done")) list.push({}, { parts: [["wait", "  30 分钟没有更新，可以问问组长"]] });
   const room = Math.max(height - top.length, 1);
   const last = Math.max(list.length - room, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
@@ -1103,7 +1116,8 @@ function build(height, width) {
         if (plan) out.push(...(wide ? [] : [plan.progress]), ...plan.rows);
         // Nobody works and nobody waits for the user. With steps of the plan left, the members wait
         // for something, such as a command in the background; else only the user can go on.
-        if (pause && inside.every((agent) => agent.state === "ready")) {
+        // Not while the lead plans a new task: the team has one then.
+        if (pause && inside.every((agent) => agent.state === "ready") && !plans()[teamIds.get(team)]?.stale) {
           const steps = plans()[teamIds.get(team)]?.steps ?? [];
           const hint = steps.some(({ status }) => status !== "done") ? `${ICONS.work} 计划未完成，成员都在等` : `${ICONS.idleTeam} 全队待命，等你派任务`;
           out.push({ parts: [["rule", under], ["wait", cut(hint, width - widthOf([["rule", under]]))]] });
