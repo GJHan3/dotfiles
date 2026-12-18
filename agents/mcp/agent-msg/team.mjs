@@ -506,7 +506,11 @@ async function restore(id, width, height) {
     leader = await openAgent(head, news, place, { "@pane_name": head.name, "@agent_role": head.role, "@leader_id": head.id });
   }
   const text = (member) => {
-    if (!member.conversation) return [briefing(member, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members), lost].filter(Boolean).join("\n");
+    if (!member.conversation) {
+      // Not about a workspace that is gone; the pane keeps its spec all the same.
+      const told = gone.includes(parseTree(member.worktree).path) ? { ...member, worktree: undefined } : member;
+      return [briefing(told, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members.map((other) => (other === member ? told : other))), lost].filter(Boolean).join("\n");
+    }
     const head = members.find(({ lead }) => lead);
     return [
       `${reason}用户在 AI中心里恢复了你的团队。${firstLine(team, member.lead, member.name)}，职责：${member.role}`,

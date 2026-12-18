@@ -612,17 +612,27 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   }
   // A mirror picked in the directory browser, see browse().
   if (draft.picker && browsing?.member !== draft.picker) {
-    const { dir } = draft.picker;
-    if (dir !== draft.picker.from) {
-      draft.mirror = dir;
-      if (checkMirror(dir, url).ok) saveSettings({ repoMirrors: { ...saved.repoMirrors, [url]: dir }, repoMirror: dir });
+    const { picked } = draft.picker;
+    if (picked !== undefined) {
+      draft.mirror = picked;
+      if (checkMirror(picked, url).ok) saveSettings({ repoMirrors: { ...saved.repoMirrors, [url]: picked }, repoMirror: picked });
     }
     delete draft.picker;
   }
   const toggle = () => (draft.isolate = !draft.isolate);
   const pick = () => {
     const from = draft.mirror || saved.repoMirror || dirname(workspace.root);
-    draft.picker = { name: "repo 镜像", dir: from, from };
+    // browse() starts at dir, and sets it only when the user chooses one; going back sets nothing.
+    draft.picker = {
+      name: "repo 镜像",
+      picked: undefined,
+      get dir() {
+        return from;
+      },
+      set dir(value) {
+        this.picked = value;
+      },
+    };
     browse(draft.picker);
   };
   const note = draft.isolate
