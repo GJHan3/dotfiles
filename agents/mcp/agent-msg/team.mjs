@@ -28,8 +28,9 @@ const TYPES = {
 // What the user allows a member in the sidebar: "ask" as usual, "auto" where the agent decides
 // itself and asks only before risky steps, or "full" without any question. $3 holds settings
 // for agy for this run only, not saved, in which the directory is trusted. Codex still asks once
-// in a new git project whether to trust it, and Claude in a directory that the user did not
-// trust before, nor one above it; that is kept on purpose.
+// in a new git project whether to trust it, but not in a project of its team's own repo workspace
+// (see codexTrust); Claude asks in a directory that the user did not trust before, nor one above
+// it. That is kept on purpose.
 const ACCESS = {
   claude: { auto: "--permission-mode auto", full: "--dangerously-skip-permissions" }, // full: no checks at all
   codex: { auto: "--approve-for-me", full: "--dangerously-bypass-approvals-and-sandbox" }, // auto stays in its sandbox
@@ -286,6 +287,19 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 // A message from the user's choice in the sidebar, typed into the pane like all others.
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
+// Codex trusts a folder by its git root and asks once in a new one, and each project of a repo
+// workspace is one: a member of a team in its own repo workspace trusts its project, for this run
+// only (not saved in config.toml). Nothing when the workspace is gone, or the member is outside it.
+async function codexTrust(dir, worktree) {
+  const { path, kind } = parseTree(worktree);
+  if (kind !== KIND || !isDirectory(path) || !isDirectory(dir)) return [];
+  const [space, here] = [realpathSync(path), realpathSync(dir)];
+  if (!inside(here, space)) return [];
+  const top = await repoOf(here);
+  // JSON escapes a path the way a TOML basic string needs it.
+  return ["-c", `projects={${JSON.stringify(top && inside(top, space) ? top : here)}={trust_level="trusted"}}`];
+}
+
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
 async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
@@ -296,6 +310,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
   // by agent-msg.sh when they send or get a message.
   if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
+  if (type === "codex") setup.args = [...setup.args, ...(await codexTrust(dir, worktree))];
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
