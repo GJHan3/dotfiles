@@ -26,6 +26,29 @@ function prompt() {
   const line = "─".repeat(process.stdout.columns);
   return `${line}\r\n❯\u00a0\x1b[2m${FAKE_SUGGESTION}\x1b[0m\r\n${line}\x1b[1A\r\x1b[2C`;
 }
+// show-bg commands reproduce the status areas of idle and working agents.
+function showBackground(mode) {
+  const done = "✻ Brewed for 12s · done 上午11:28";
+  const shell = "  ⏵⏵ auto mode on · ";
+  const terminal = "  1 background terminal running · /ps to view · /stop to close";
+  const [above, below = ""] = {
+    both: [done + " · 1 shell still running", shell + "1 shell · ↓ to manage"],
+    plural: [done + " · 2 shells still running", shell + "2 shells · ↓ to manage"],
+    status: [done + " · 2 shells still running", shell + "1 shell · ↓ to ma…"],
+    ended: [done + " · 1 shell still running"],
+    narrow: [done, shell + "1 shell"],
+    folded: ["✻ Brewed for 12s · done\r\n  上午11:28 · 2 shells still\r\n  running"],
+    codex: [terminal],
+    "codex-short": ["  2 background terminals runni"],
+    working: ["• Working (4s • esc to interrupt) ·" + terminal],
+    body: [done + " · 1 shell still running\r\n" + shell + "2 shells\r\n" + terminal + "\r\n\r\n" + done],
+    finished: [done],
+  }[mode];
+  const border = "─".repeat(process.stdout.columns);
+  const title = mode === "working" ? "⠸ Working" : "Test";
+  const prompt = mode.startsWith("codex") || mode === "working" ? "› " : "❯\u00a0";
+  process.stdout.write(`\x1b]2;${title}\x07\x1b[2J\x1b[H${above}\r\n\r\n${border}\r\n${prompt}\r\n${border}\r\n${below}\x1b[2A\r\x1b[2C`);
+}
 let box = "";
 let dialog = false;
 let pasting = false;
@@ -54,6 +77,11 @@ function key(char) {
   } else if (char === "\r" && !pasting && ignoreEnter()) {
     // like an agent that does not take the text now
   } else if (char === "\r" && !pasting) {
+    if (box.startsWith("show-bg ")) {
+      showBackground(box.slice(8));
+      box = "";
+      return;
+    }
     event("got " + JSON.stringify(box));
     process.stdout.write("\x1b[J");
     dialog = box === "dialog";

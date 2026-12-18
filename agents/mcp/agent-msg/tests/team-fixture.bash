@@ -89,3 +89,26 @@ question_number() {
   [[ "$1" =~ Question\ #([0-9]+) ]] || fail "expected a question: $1"
   echo "${BASH_REMATCH[1]}"
 }
+
+# The plans and background status tests need a visible team and a real sidebar.
+sidebar() { t list-panes -t work:0 -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }'; }
+member() { t list-panes -t "work:$team_name" -F '#{pane_id} #{@pane_name}' | awk -v name="$1" '$2 == name { print $1 }'; }
+start_sidebar_team() {
+  team_name=$1
+  unset NO_COLOR
+  start_tmux work
+  # The sidebar refreshes only in a visible window of an attached session.
+  tmux -u -S "$TEST_DIR/client" -f /dev/null new-session -d -x 180 -y 65 "unset TMUX; exec tmux -u -S '$TEST_DIR/socket' attach -t work"
+  msg sidebar work:0
+  button="$(sidebar)"
+  open_team "$1" 3
+  t select-window -t work:0
+}
+wait_sidebar() {
+  local i
+  for ((i=0; i<60; i++)); do
+    [[ "$(t capture-pane -pt "$button")" != *"$1"* ]] || return 0
+    sleep 0.2
+  done
+  fail "missing $1: $(t capture-pane -pt "$button")"
+}

@@ -1,0 +1,13 @@
+2|8|1|0|cb|✳ 纯文本显示测试
+● ✻ Brewed for 12s · done 上午11:28 · 1 shell still running
+  ⏵⏵ auto mode on · 2 shells · ↓ to manage
+  Waiting for background terminal (7s • esc to interrupt)
+  1 background terminal running · /ps to view · /stop to close
+
+✻ Cooked for 1s · done 上午11:42
+
+────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ auto mode on (shift+tab to cycle)
