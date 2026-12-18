@@ -544,3 +544,7 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   3. 不改 refresh 的超时。
 - 测试（测试成员，sidebar.sh）：断言不变（15 秒内必须退出）。wait_ended 失败时多打印 `ps -o pid,ppid,stat,etime,args -p $pid`，下次 macOS 再失败时能看出进程状态。
 - 相关检查：syntax.sh、sidebar.sh 连跑 3 次、test.sh（它调用 sidebar.sh）、git diff --check。
+- 补充（本机满载跑 sidebar.sh 第 4 次失败在 152 行 “the sidebar ended after clients attached and detached”，pid 变了）：
+  - 本机试过，tmux 对不存在的窗格 `display-message -p -t %99` 返回空输出、退出码 0。所以 `run` 返回 null，说明的是 tmux 命令本身失败了（负载下超时或启动失败），不是窗格不在了。
+  - 现在 paneGone() 把 null 也当成“不在了”。客户端离开时的 SIGHUP 碰上一次失败的查询，侧边栏就会误退出。
+  - 因此 quitWhenGone 只在查询成功、且结果显示窗格不在或已不是这个进程时才 quit。查询失败（null）就继续按 0.5 秒重查，10 次都失败（tmux 服务器多半已经没了）才 quit。refresh 里连续 3 轮失败再查的逻辑不变。
