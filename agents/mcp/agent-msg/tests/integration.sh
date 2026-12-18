@@ -166,6 +166,8 @@ const lines = require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/his
 const messages = new Map();
 for (const line of lines.trim().split("\n")) {
   const m = JSON.parse(line);
+  // A reply to the team owner also requests a retrospective, independently of registration.
+  if (m.from === "agent-msg" && m.body?.includes("请用 write_retro")) continue;
   if (m.id >= +start && m.type === "notice") messages.set(m.id, m);
 }
 const all = [...messages.values()];
