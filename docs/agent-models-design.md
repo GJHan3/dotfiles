@@ -311,3 +311,9 @@
 - sidebar.sh：Models 小节在 36 和 26 列下的行（按钮文字和档位），点 Change 展开、选一项后 team.json 写入；NO_COLOR 下的 `[ ]`。
 - 模型出错：假 agent 打印 “model … not found” 后退出 → 领导收到通知。
 - 相关检查：bootstrap/tests/syntax.sh、roles.sh、models.sh、team.sh、restore.sh、sidebar.sh、git diff --check。
+
+### 接口确认（测试 #1152 的提问）
+- `team model <提案号> <成员名> <model> <effort>`：只能由侧边栏面板发起（agent 发起报 only the user）。
+- 提案里每个成员有 `model`、`effort`（和 `modelSource`）字段。
+- pane 选项 `@agent_model`：Default 的成员**写字符串 "Default"**，不留空。原因：恢复时要区分“当时就是 Default”（恢复仍用 Default）和“旧存档没有记录”（按当前设置）。`@agent_effort` 同理，Default 写 "Default"。
+- 恢复时改用当前设置的说明：写在 restore 的输出里，并随恢复结果发给领导；测试检查二者之一即可。
