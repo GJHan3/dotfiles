@@ -486,8 +486,11 @@ export function writeJob(job) {
   if (!ID.test(job.id)) throw new Error("bad job id");
   mkdirSync(file("sync"), { recursive: true, mode: 0o700 });
   const path = jobFile(job.id);
-  writeFileSync(`${path}.tmp`, JSON.stringify({ ...job, updated: Date.now() }), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  // One temporary file per process: two writers would otherwise rename each other's file away
+  // (ENOENT); with it the last writer wins.
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify({ ...job, updated: Date.now() }), { mode: 0o600 });
+  renameSync(tmp, path);
 }
 export function loadJob(id) {
   return ID.test(id) ? readJson(jobFile(id), null) : null;

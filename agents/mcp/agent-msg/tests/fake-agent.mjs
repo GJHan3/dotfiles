@@ -208,8 +208,15 @@ process.stdout.write("\x1b[?2004h" + inputPrompt());
 const asks = process.env.FAKE_ASKS;
 if (asks === "1") setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
 else if (asks) setTimeout(() => openPrompt(asks), 2000);
+let pastePrefix = "";
 process.stdin.on("data", (data) => {
   if (process.env.FAKE_KEYLOG) appendFileSync(process.env.FAKE_KEYLOG, data);
+  // A pty read can end anywhere in a bracketed paste marker. In prompts and
+  // read-only views a lone Escape is a key and must take effect immediately.
+  data = pastePrefix + data;
+  pastePrefix = data.match(/\x1b(?:\[|\[2|\[20|\[20[01])?$/)?.[0] ?? "";
+  if (pastePrefix === "\x1b" && (prompt || view)) pastePrefix = "";
+  if (pastePrefix) data = data.slice(0, -pastePrefix.length);
   for (const part of data.split(/(\x1b\[20[01]~|\x1b\[[AB])/)) {
     if (part === "\x1b[200~") {
       pasting = true;

@@ -926,3 +926,19 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
 3. 镜像浏览页的 workspaceState 提示放在 hint（dim）里，在拒绝原因行的上面。
 4. browse 对象多一个可选字段 `action(dir)`：放在拒绝原因行右边的按钮，用来放 How to mirror。sidebar.mjs 另外还改了 codeVersion 的监视列表（加 repo-view.mjs，不然改了它侧边栏不会重载），并在 export 行加了 repo-view.mjs 要用的名字。
 5. `checkWorkspaceRoot` 拒绝含控制字符的路径，因为路径会进成员的启动命令。`workspaceState` 只认 git 自己的 `.lock` 文件名，因为 `.repo/repo` 里本来就有 `run_tests.uv.lock`。
+
+## 16. CI 修复：任务文件只有一个写者（#1248）
+
+CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本机通过。查到两个原因：
+
+1. **产品问题（Ubuntu 的失败）**：§1 定的是任务文件“只有一个写者（工作进程）”，但实现里 `openWorkspace()` 在 spawn 成功后还写了一次（`writeJob({...loadJob(id), open, pid})`），和刚启动的工作进程同时写。`writeJob` 两边都用同一个 `<id>.json.tmp`：一方先 rename 走了，另一方 rename 就 `ENOENT`。工作进程里这次写发生在进度回调中，于是 `syncWorkspace` 带着 `ENOENT ... rename` 失败在 init 步（日志里正好是“同步失败：ENOENT: no such file or directory, rename '…/sync/<id>.json.tmp'”）。另外 load-再写 还可能把工作进程刚写的 failed 覆盖回 syncing。坏 XML 本身由 repo 在 sync 阶段报错（`error parsing manifest … local_manifests/extra.xml`，见 macOS 日志），与 repo 版本无关：local_manifests 只在 init 之后的命令里读，所以断言 `sync` 不变。
+   修法：
+   - `openWorkspace()` 在 spawn 成功后**不再写任务文件**。`build()` 开始时立即 `writeJob({...job, pid: process.pid})`，在任何别的事之前。spawn 失败时（工作进程根本没起来）仍由 open 写 failed，这时没有第二个写者。
+   - `writeJob` 的临时文件名带进程号：`<id>.json.<pid>.tmp`（同 integration.mjs），即使以后再有两个写者也只会“后写者赢”，不会抛错。
+   - `cancel` 的规则不变：pid 为 0 且不到 5 秒时报“同步正在启动”。
+2. **测试问题（macOS 的失败）**：给组长的通知 #14 停在假 agent 的输入框里，一直没有 `<<GOT`，于是后面的失败通知 #15 排在它后面，30 秒内到不了。tests/fake-agent.mjs 按每次 `data` 事件把输入切成 `\x1b[200~`/`\x1b[201~`；较长的粘贴在 macOS 的 pty 上会分几次读到，结束标记若被切在两次读之间就认不出来，`pasting` 一直为 true，之后所有回车都被当作粘贴里的字符忽略。真实的 Claude/Codex 会处理被切开的转义序列，所以这是假 agent 的问题，不是投递的问题。
+   修法：fake-agent.mjs 把每次 `data` 末尾可能是 `\x1b[20` 前缀的未完成转义序列留到下一次再拼起来处理。
+
+分工：repo.mjs、team.mjs → 研发；tests/fake-agent.mjs 和验证 → 测试。断言一律不放宽。
+
+实现：19e95be、b56c45d（研发）、4a4cd3b（测试）。与上面的不同：open 在 spawn **之前**再写一次任务文件，存下 settle 返回的申请（原来靠 spawn 之后那次写）；这时工作进程还没起来，仍然只有一个写者。测试在本机 pty 里复现了结束标记被切开后回车全部失效，修好后十种切法和逐字节输入都和整块输入一致；CI 没记录当次的实际切分位置。
