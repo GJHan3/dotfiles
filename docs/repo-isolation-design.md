@@ -287,7 +287,7 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 | `sidebar.mjs` 里**只有** `repoIsolation()`、`syncRows()`、`syncStatus`/`syncAction` | 研发 | 修界面 bug；别的部分其他团队在改，一行都不要动 |
 | `tests/repo.sh`、`tests/repo-fixture.bash`、`.github/workflows/ci.yml`、`docs/agent-msg.md`、本文 | 架构 | 公共部分、CI、文档 |
 
-研发不改测试文件。测试写测试的同时，研发先做三件已经定下的事（见 9.3 的“定下的规则”）：a) `syncRows()` 里把原因中的 URL 换成 `…`；b) 打开成员时领导的 pane 已经不在，任务记为 `failed`（原因“领导已经不在了”），不打开成员；c) 查清创建工作区目录失败（任务文件建立之前）时用户和领导各看到什么，没有可见错误就补上。做完再接测试报来的 bug。
+研发不改测试文件。测试写测试的同时，研发先做三件已经定下的事（见 9.3 的“定下的规则”）：a) `syncRows()` 里把原因中的 URL 换成 `…`；b) 打开成员时领导的 pane 已经不在，任务记为 `failed`（原因“领导已经不在了”），不打开成员；c) 查清任务文件建立之前出错（创建不了工作区目录、镜像不能用）时申请页上看到什么；按 9.3 第 2 项，应该是申请页底部状态行的原因、申请仍然开着、不通知领导。不是这样就补上。做完再接测试报来的 bug。
 
 测试发现 bug 时：先把会失败的测试写好、提交在自己的文件里（失败的那一段可以先用 `REPO_KNOWN_BUG=1` 才跑），把现象、位置和复现命令报给架构；架构定修法后交给研发。研发修好后去掉开关。
 
@@ -302,10 +302,10 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
    - 镜像：选好后、批准前被移走；选好后被损坏（删掉镜像里某个项目的 objects 或 `manifests.git/config`）。
    - repo 命令不存在：PATH 里没有 repo，回退的 `<领导>/.repo/repo/repo` 也不能执行（用一个单独建的领导工作区，不动公共的那个）。
 
-   每种期望：侧边栏有失败卡片（`failed`、bad 框、`Close`）；`❌ 原因` 不含任何 URL（`xxx://…`）、不含 `fatal:`/`error:` 前缀、最多 3 行，被截断时末尾 `…`；卡片里有日志路径，日志文件存在且非空；领导收到“同步失败”的通知，里面有日志路径；没有成员打开。错误发生在任务文件建立之前的（例如创建不了工作区），申请页上要有看得见的错误，领导同样收到通知，不能什么都不显示。
+   每种期望：侧边栏有失败卡片（`failed`、bad 框、`Close`）；`❌ 原因` 不含任何 URL（`xxx://…`）、不含 `fatal:`/`error:` 前缀、最多 3 行，被截断时末尾 `…`；卡片里有日志路径，日志文件存在且非空；领导收到“同步失败”的通知，里面有日志路径；没有成员打开。错误发生在任务文件建立之前的（`openWorkspace()` 里镜像检查不过、读不出工作区、创建不了工作区目录），申请不结束：申请页底部的状态行（`teamStatus`，bad 色）写出原因，用户可以改了再点 Open 或拒绝；这时还什么都没发生，**不通知领导**，也没有同步卡片。不能什么都不显示。
 
    **定下的规则**：原因里的 URL 在侧边栏上换成 `…`（在 `syncRows()` 里做）；任务文件和给领导的通知保留完整原因。
-3. **界面状态**，每个都在 36、26、60 列和 `NO_COLOR=1` 下用 `aligned`/`at_widths` 检查，并对照 `docs/sidebar-design.md` 第 8 节：`syncing`（📥 步骤 进度、只有 📂 行、`Cancel`）、`opening`（⏳ 正在打开成员，用一个在 hold 文件存在时延迟启动的假 claude 卡住）、`failed`、`canceled`、“已在 repo 工作区里”（领导在团队自己的 repo 工作区里再申请：一行 on 色 `📦 repo 工作区 名字`，没有开关和镜像行）、`workspace.problem`（领导工作区的 `.repo/manifests.git/config` 读不出：一行 bad 色 `❌ 读不出 repo 工作区：原因`，不能打开）。
+3. **界面状态**，每个都在 36、26、60 列和 `NO_COLOR=1` 下用 `aligned`/`at_widths` 检查，并对照 `docs/sidebar-design.md` 第 8 节：`syncing`（📥 步骤 进度、只有 📂 行、`Cancel`）、`opening`（⏳ 正在打开成员，用一个在 hold 文件存在时延迟启动的假 claude 卡住）、`failed`、`canceled`、“已在 repo 工作区里”（领导在团队自己的 repo 工作区里再申请：一行 on 色 `📦 repo 工作区 名字`，没有开关和镜像行）、`workspace.problem`（领导工作区的 `.repo/manifests.git/config` 读不出：一行 bad 色 `❌ 读不出 repo 工作区：原因`，不能隔离，但可以不隔离直接打开，和 §5.4 一样：团队共用领导的目录，简报里没有 repo 工作区的内容）。`opening` 用测试里包装的 tmux 拦住打开成员的 `new-window` 来卡住（tmux 不等 claude 启动，延迟 claude 卡不住）。
 4. **大工作区**：`REPO_PROJECTS` 放 12 个项目，加上 local_manifests 的 `extra`，manifest 用 `boards/foo.xml`（领导的 `.repo/manifest.xml` 是 `<include name="boards/foo.xml">`）。期望：每个项目都在 `team/<团队>` 分支上；3 个成员分别在不同项目的子目录里，各自被映射到团队工作区里的对应目录；每个成员的 shell 里 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 存在并指向同一个公共缓存；`repo list -p` 的进度计数和项目数一致。
 5. **暂停和恢复**：
    - 同步中途：这时团队还没有成员，侧边栏上不能出现暂停或恢复的入口；关掉再打开侧边栏，卡片还在，同步继续，完成后成员正常打开；同步中途领导的 pane 关掉：任务变成 `failed`，原因是“领导已经不在了”，不打开成员（只有成员、没有领导的团队没有意义；这是定下的规则 b）。
