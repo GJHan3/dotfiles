@@ -32,6 +32,7 @@ export const METRICS = {
   manual: ["用户手动介入", "次"],
   blocked: ["计划受阻步骤", "步"],
   rule_chars: ["生效规则字数", "字"],
+  skill_chars: ["生效技能描述字数", "字"],
 };
 
 const retroDir = (team) => file(join("retros", team));
@@ -119,6 +120,7 @@ export function workOut(round, end) {
   const blocked = (plan?.steps ?? []).filter(({ status }) => status === "blocked").length;
   const rules = readJson(file("rules.json"), {}).rules ?? [];
   const shown = rules.filter(({ id }) => (round.rules ?? []).includes(id));
+  const given = (readJson(file("skills.json"), {}).skills ?? []).filter(({ id }) => (round.skills ?? []).includes(id));
   const ends = [round.question, round.reply].filter(Boolean).map((id) => `#${id}`);
   const facts = {
     duration: { value: minutes(end - round.start), refs: ends },
@@ -132,6 +134,7 @@ export function workOut(round, end) {
     manual: { value: byUser.length + answered.length, refs: [...byUser.map((id) => `#${id}`), ...refs(answered)] },
     blocked: { value: blocked, refs: [] },
     rule_chars: { value: shown.reduce((sum, { text }) => sum + [...text].length, 0), refs: shown.map(({ id }) => id) },
+    skill_chars: { value: given.reduce((sum, { description }) => sum + [...description].length, 0), refs: given.map(({ id }) => id) },
   };
   return { facts, messages, events: refs(events) };
 }
@@ -153,12 +156,13 @@ const tmuxOn = (server, ...args) =>
     execFile("tmux", args, { env, timeout: 10000 }, (error, stdout) => resolve(error ? "" : String(stdout)));
   });
 
-// Rules shown to the members of a team when they were opened, see team.mjs.
-async function rulesOfTeam(server, team) {
-  const list = await tmuxOn(server, "list-panes", "-a", "-F", "#{@team_id}\t#{@agent_rules}");
+// The rules or skills ("@agent_rules", "@agent_skills") that the members of a team got when they
+// were opened, see team.mjs.
+async function marksOfTeam(server, team, option) {
+  const list = await tmuxOn(server, "list-panes", "-a", "-F", `#{@team_id}\t#{${option}}`);
   const ids = list.split("\n").flatMap((line) => {
-    const [id, rules = ""] = line.split("\t");
-    return id === team ? rules.split(/[\s,]+/).filter(Boolean) : [];
+    const [id, marks = ""] = line.split("\t");
+    return id === team ? marks.split(/[\s,]+/).filter(Boolean) : [];
   });
   return [...new Set(ids)];
 }
@@ -173,7 +177,8 @@ export function createRounds(store, submit) {
     const now = Date.now();
     event({ team: round.team, kind: "round_end", pane: round.lead, ref: `#${reply.id}` });
     const data = { ...(loadRound(round.round) ?? {}), ...round, reply: reply.id, end: now };
-    data.rules = await rulesOfTeam(round.tmux, round.team);
+    data.rules = await marksOfTeam(round.tmux, round.team, "@agent_rules");
+    data.skills = await marksOfTeam(round.tmux, round.team, "@agent_skills");
     Object.assign(data, workOut(data, now));
     // The commands that Claude members repeated, as signatures only, see ops.mjs.
     try {

@@ -17,6 +17,7 @@ import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
 import { briefingRules, rulesFor } from "./rules.mjs";
+import { installFor } from "./skills.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -251,6 +252,18 @@ function shownRules(member) {
   member.rules = rules.map(({ id }) => id);
   return rules;
 }
+// The skills that the user accepted for the roles of a member, see skills.mjs: the text for the
+// briefing. openMembers marks the pane with them (@agent_skills), and openAgent passes a Claude
+// member the plugin with them.
+function shownSkills(member) {
+  let found = { ids: [], args: [], text: "" };
+  try {
+    found = installFor(member);
+  } catch {} // a broken skills.json must not keep a team from opening
+  member.skills = found.ids;
+  member.skillArgs = found.args;
+  return found.text;
+}
 
 // What a member reads first. The user has seen the goal and all the roles.
 function briefing(member, { goal, dir: project, from }, team, all) {
@@ -290,6 +303,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
         ]),
     "不要超出你的职责。权限规则不变，需要用户确认的仍然要等用户确认。职责可能会改，用 agent-msg 的 list_agents 可以看到最新的。",
     briefingRules(shownRules(member)),
+    shownSkills(member),
     `现在还没有任务：不要查看或修改文件，只回复“已就绪”，然后等待${lead ? "领导" : "组长"}派活。`,
   ]
     .filter(Boolean)
@@ -300,7 +314,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
 const tell = (pane, to, body) => requestOrStart({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "AI中心", to, route: `AI中心 → ${to}`, body, tmux: server });
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree, skillArgs }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
@@ -308,6 +322,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   const setup = called ? expertOptions(called, type) : { args: [] };
   // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
   // by agent-msg.sh when they send or get a message.
+  if (type === "claude" && skillArgs?.length) setup.args = [...setup.args, ...skillArgs]; // the team's skills, see skills.mjs
   if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
@@ -331,8 +346,10 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
     delete member.rules;
-    const body = text(member); // sets member.rules when it is a briefing
-    const options = { "@agent_rules": member.rules?.join(" "), "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
+    delete member.skills;
+    delete member.skillArgs;
+    const body = text(member); // sets member.rules and member.skills when it is a briefing
+    const options = { "@agent_rules": member.rules?.join(" "), "@agent_skills": member.skills?.join(" "), "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
     const pane = await openAgent(member, body, place, options).catch(async (error) => {
       if (!beside || !/no space/i.test(error.message)) throw error;
       await tmux("select-layout", "-t", beside, "tiled"); // room for one more until all are arranged

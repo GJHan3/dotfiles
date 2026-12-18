@@ -7,13 +7,13 @@
 // variable, and a step that needs the user's input is marked so that members do not try it.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson } from "./common.mjs";
 import { candidates, credentials, markProposed, signature } from "./ops.mjs";
-import { checkRefs, loadRound, saveRound } from "./retro.mjs";
+import { allRounds, checkRefs, loadRound, saveRound } from "./retro.mjs";
 import { BLOCKED, BYPASS, IN_FORCE, ROLES, ROLE_NAMES, rolesOf, scan } from "./rules.mjs";
 
 const directory = dirname(realpathSync(fileURLToPath(import.meta.url)));
@@ -26,6 +26,14 @@ const MAX_SKILLS = 8; // in force for one role
 const MAX_PROPOSALS = 3; // for one round, rules and skills together
 const SIMILAR = 0.6; // descriptions this alike name the same skill
 export const SKILL_IN_FORCE = IN_FORCE; // trial, effective, dormant, ineffective, harmful
+// Statuses that suggest to the user to revoke a skill, or, for expired, to accept it again.
+export const SKILL_SUGGEST = ["ineffective", "harmful", "dormant", "expired"];
+const DORMANT_ROUNDS = 10;
+const BASELINE_ROUNDS = 3;
+const ADOPTED = 1 / 3; // of the rounds that needed it, members used it at least in this share
+const BETTER = 0.2;
+const WORSE = 0.2;
+const FAILS = 2; // self-checks in a row that failed, after which a skill is expired
 const GUARDS = ["duration", "messages", "skill_chars"];
 
 // Commands that are shown in red on the card, and marked with "!": the user should look twice.
@@ -259,6 +267,115 @@ function overLimit(skills, skill) {
   return "";
 }
 
+// --- members get them ---
+
+// What a member that is opened now gets, for team.mjs: { ids, args, text }. Claude gets them as a
+// plugin (--plugin-dir), Codex only as a list of paths in its briefing: a CODEX_HOME of its own
+// would change the trust of hooks in the user's real config.toml. A skill whose file changed
+// since the user accepted it is not given, but expired, so that the user is asked again.
+export function installFor(member) {
+  const data = loadSkills();
+  const roles = rolesOf(member);
+  const mine = inForce(data.skills).filter((skill) => skill.roles.some((role) => roles.has(role)));
+  const good = mine.filter(unchanged);
+  const changed = mine.filter((skill) => !good.includes(skill));
+  if (changed.length) {
+    for (const skill of changed) {
+      delete skill.kept;
+      note(skill, "expired", "agent-msg", "SKILL.md changed after the user accepted it");
+    }
+    saveSkills(data);
+  }
+  if (!good.length) return { ids: [], args: [], text: "" };
+  const list = good.map(({ name, description }) => `- ${name}：${description}`);
+  if (member.type !== "claude")
+    return {
+      ids: good.map(({ id }) => id),
+      args: [],
+      text: [`团队技能（用户批准；同样不能放宽权限）。用到时先读对应的 SKILL.md，按里面的步骤做；标明需要用户输入的步骤不要自己尝试：`, ...good.map(({ name, description }) => `- ${name}：${description}（${join(skillDir(name), "SKILL.md")}）`)].join("\n"),
+    };
+  const id = createHash("sha256").update(good.map(({ id: each, fingerprint: print }) => `${each} ${print}`).sort().join("\n")).digest("hex").slice(0, 12);
+  const plugin = file(`skill-plugins/${id}`);
+  if (!existsSync(join(plugin, ".claude-plugin/plugin.json"))) {
+    rmSync(plugin, { recursive: true, force: true });
+    mkdirSync(join(plugin, ".claude-plugin"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(plugin, "skills"), { mode: 0o700 });
+    for (const { name } of good) symlinkSync(skillDir(name), join(plugin, "skills", name));
+    writeFileSync(join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: `team-skills-${id}`, version: "1.0.0", description: "Skills for team members that the user accepted (agent-msg)" }));
+  }
+  return { ids: good.map(({ id: each }) => each), args: ["--plugin-dir", plugin], text: ["团队技能（用户批准；同样不能放宽权限），用 Skill 工具调用：", ...list].join("\n") };
+}
+
+// --- checking skills after each round ---
+
+const sigCount = (round, sigs) => (round.facts?.repeats ?? []).filter(({ sig }) => sigs.includes(sig)).reduce((sum, { count }) => sum + count, 0);
+const sigErrors = (round, sigs) => (round.facts?.repeats ?? []).filter(({ sig }) => sigs.includes(sig)).reduce((sum, { errors = 0 }) => sum + errors, 0);
+const usedIn = (round, name) => (round.used?.[name] ?? 0) > 0;
+const mean = (list, value) => list.reduce((sum, item) => sum + value(item), 0) / list.length;
+
+// The verdict after "window" rounds that needed the skill: { verdict, evidence }.
+export function judgeSkill(skill, rounds) {
+  const seen = rounds.filter((round) => skill.seen.includes(round.round)).slice(-skill.window);
+  const adopted = seen.filter((round) => usedIn(round, skill.name)).length;
+  const share = `${adopted}/${seen.length}`;
+  if (adopted / seen.length < ADOPTED) return { verdict: "ineffective", evidence: `采用率 ${share}，建议改写描述或撤销` };
+  if (!skill.sigs.length) return { evidence: `采用率 ${share}；没有可比的命令，只记录` };
+  const base = rounds.filter((round) => round.end < skill.added && sigCount(round, skill.sigs) > 0).slice(-BASELINE_ROUNDS);
+  const errors = seen.reduce((sum, round) => sum + sigErrors(round, skill.sigs), 0);
+  if (!base.length) return errors >= 2 ? { verdict: "harmful", evidence: `采用率 ${share}，失败 ${errors} 次` } : { evidence: `采用率 ${share}；没有批准之前的轮次可比，只记录` };
+  const [before, after] = [mean(base, (round) => sigCount(round, skill.sigs)), mean(seen, (round) => sigCount(round, skill.sigs))];
+  const change = (after - before) / before;
+  const guards = skill.guards.filter((guard) => {
+    const old = mean(base, (round) => Number(round.facts?.[guard]?.value ?? 0));
+    return old > 0 && (mean(seen, (round) => Number(round.facts?.[guard]?.value ?? 0)) - old) / old > WORSE;
+  });
+  const evidence = `采用率 ${share}；命令条数 ${change > 0 ? "+" : ""}${Math.round(change * 100)}%，失败 ${errors} 次（基线 ${base.map(({ round }) => round).join(" ")}，观察 ${seen.map(({ round }) => round).join(" ")}）${guards.length ? `；变差：${guards.join("、")}` : ""}`;
+  if (after > before || errors >= 2) return { verdict: "harmful", evidence };
+  return { verdict: change <= -BETTER && !guards.length ? "effective" : "ineffective", evidence };
+}
+
+// For the daemon after each round (store.afterRound): the skills its members had. "dirOf" gives
+// the directory that a self-check runs in.
+export async function checkSkillsRound(round, dir) {
+  const data = loadSkills();
+  const mine = data.skills.filter(({ id, status }) => (round.skills ?? []).includes(id) && SKILL_IN_FORCE.includes(status));
+  if (!mine.length) return;
+  const rounds = allRounds();
+  for (const skill of mine) {
+    skill.rounds = [...new Set([...(skill.rounds ?? []), round.round])];
+    let next = skill.status;
+    if (!unchanged(skill)) {
+      next = "expired";
+      skill.evidence = "SKILL.md 在批准后被改过，需要重新批准";
+    } else if (skill.selfcheck && !skill.steps.some(({ user_input }) => user_input)) {
+      skill.fails = (await runSelfcheck(skill.selfcheck, dir)) ? 0 : (skill.fails ?? 0) + 1;
+      if (skill.fails >= FAILS) {
+        next = "expired";
+        skill.evidence = `自检 ${skill.selfcheck} 连续 ${skill.fails} 次失败，可能过期了`;
+      }
+    }
+    if (next !== "expired") {
+      const needed = skill.sigs.some((sig) => sigCount(round, [sig]) > 0) || usedIn(round, skill.name);
+      if (needed) skill.seen = [...new Set([...skill.seen, round.round])];
+      if (usedIn(round, skill.name)) skill.used = [...new Set([...(skill.used ?? []), round.round])];
+      if (needed && skill.seen.length >= skill.window && skill.seen.length % skill.window === 0) {
+        const { verdict, evidence } = judgeSkill(skill, rounds);
+        skill.evidence = evidence;
+        if (verdict) next = verdict;
+      } else if (!skill.seen.length && skill.rounds.length >= DORMANT_ROUNDS) {
+        next = "dormant";
+        skill.evidence = `${skill.rounds.length} 轮都没有用到，可考虑撤销`;
+      }
+    }
+    if (next !== skill.status) {
+      skill.verdict = next;
+      delete skill.kept;
+      note(skill, next, "agent-msg", skill.evidence ?? "");
+    }
+  }
+  saveSkills(data);
+}
+
 // --- the user decides ---
 
 const find = (data, id) => {
@@ -316,6 +433,33 @@ function revoke(id) {
   console.log(`Skill ${skill.id} revoked: members opened from now on no longer get it.`);
 }
 
+// The user changes a proposed skill: { description, steps, selfcheck } on stdin, checked again.
+function edit(id) {
+  const data = loadSkills();
+  const skill = find(data, id);
+  if (skill.status !== "proposed") throw new Error(`only a proposed skill can be changed; ${skill.id} is ${skill.status}`);
+  const input = JSON.parse(readFileSync(0, "utf8") || "{}");
+  const description = oneLine(input.description ?? skill.description);
+  if (!description || charsOf(description) > DESCRIPTION_CHARS) throw new Error(`description must have 1 to ${DESCRIPTION_CHARS} characters`);
+  const steps = (Array.isArray(input.steps) ? input.steps : skill.steps).map((step, index) => {
+    const text = oneLine(step?.text);
+    const run = typeof step?.run === "string" ? step.run.trim() : "";
+    if (!text) throw new Error(`step ${index + 1} needs a text`);
+    if (step?.user_input && run) throw new Error(`step ${index + 1} needs the user's input, so it has no command`);
+    return { text, ...(run ? { run } : {}), ...(step?.user_input ? { user_input: true } : {}) };
+  });
+  if (!steps.length || steps.length > MAX_STEPS) throw new Error(`a skill has 1 to ${MAX_STEPS} steps`);
+  const selfcheck = oneLine(input.selfcheck ?? skill.selfcheck);
+  if (selfcheck && !parseSelfcheck(selfcheck)) throw new Error("selfcheck may only be: ssh <alias> true, test -e|-d|-f <path>, command -v <name>");
+  const problem = checkContent({ name: skill.name, description, steps, selfcheck });
+  if (problem) throw new Error(problem);
+  const before = JSON.stringify({ description: skill.description, steps: skill.steps, selfcheck: skill.selfcheck });
+  Object.assign(skill, { description, steps, selfcheck, dangers: steps.flatMap(({ run }, index) => (run && dangers(run).length ? [{ step: index + 1, what: dangers(run) }] : [])) });
+  skill.history = [...(skill.history ?? []), { time: Date.now(), status: skill.status, by: "user", note: `edited; was: ${before}` }];
+  saveSkills(data);
+  console.log(`Skill ${skill.id} changed.`);
+}
+
 function keep(id) {
   const data = loadSkills();
   const skill = find(data, id);
@@ -352,7 +496,7 @@ function show(id) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const [action, ...args] = process.argv.slice(2);
-  const actions = { propose, accept, reject, revoke, keep, list, show };
+  const actions = { propose, accept, reject, revoke, keep, edit, list, show };
   Promise.resolve()
     .then(() => {
       if (!actions[action]) throw new Error("usage: agent-msg skills list | show <id> | accept <id> | reject <id> | revoke <id>");
