@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # A shell left running after a turn changes the label, not the ability to deliver.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "$0")/team-fixture.bash"
 start_sidebar_team 后台
 claude="$(member 测试)"

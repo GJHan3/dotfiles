@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Open teams through the sidebar command, then change the real client size.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
+test_lock
 source "$(dirname "$0")/team-fixture.bash"
 client() { tmux -u -S "$TEST_DIR/client" "$@"; }
 wait_grid() {
