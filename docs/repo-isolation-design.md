@@ -282,10 +282,12 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 | `tests/repo-cancel.sh`（新） | 测试 | 9.3 第 1、5 项 |
 | `tests/repo-fail.sh`（新） | 测试 | 9.3 第 2 项 |
 | `tests/repo-large.sh`（新） | 测试 | 9.3 第 4 项 |
-| `tests/repo-screens.sh`（新） | 研发 | 9.3 第 3 项 |
+| `tests/repo-screens.sh`（新） | 测试 | 9.3 第 3 项 |
 | `repo.mjs`、`team.mjs`、`daemon.mjs` | 研发 | 修 bug |
 | `sidebar.mjs` 里**只有** `repoIsolation()`、`syncRows()`、`syncStatus`/`syncAction` | 研发 | 修界面 bug；别的部分其他团队在改，一行都不要动 |
 | `tests/repo.sh`、`tests/repo-fixture.bash`、`.github/workflows/ci.yml`、`docs/agent-msg.md`、本文 | 架构 | 公共部分、CI、文档 |
+
+研发不改测试文件。测试写测试的同时，研发先做三件已经定下的事（见 9.3 的“定下的规则”）：a) `syncRows()` 里把原因中的 URL 换成 `…`；b) 打开成员时领导的 pane 已经不在，任务记为 `failed`（原因“领导已经不在了”），不打开成员；c) 查清创建工作区目录失败（任务文件建立之前）时用户和领导各看到什么，没有可见错误就补上。做完再接测试报来的 bug。
 
 测试发现 bug 时：先把会失败的测试写好、提交在自己的文件里（失败的那一段可以先用 `REPO_KNOWN_BUG=1` 才跑），把现象、位置和复现命令报给架构；架构定修法后交给研发。研发修好后去掉开关。
 
@@ -306,7 +308,7 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 3. **界面状态**，每个都在 36、26、60 列和 `NO_COLOR=1` 下用 `aligned`/`at_widths` 检查，并对照 `docs/sidebar-design.md` 第 8 节：`syncing`（📥 步骤 进度、只有 📂 行、`Cancel`）、`opening`（⏳ 正在打开成员，用一个在 hold 文件存在时延迟启动的假 claude 卡住）、`failed`、`canceled`、“已在 repo 工作区里”（领导在团队自己的 repo 工作区里再申请：一行 on 色 `📦 repo 工作区 名字`，没有开关和镜像行）、`workspace.problem`（领导工作区的 `.repo/manifests.git/config` 读不出：一行 bad 色 `❌ 读不出 repo 工作区：原因`，不能打开）。
 4. **大工作区**：`REPO_PROJECTS` 放 12 个项目，加上 local_manifests 的 `extra`，manifest 用 `boards/foo.xml`（领导的 `.repo/manifest.xml` 是 `<include name="boards/foo.xml">`）。期望：每个项目都在 `team/<团队>` 分支上；3 个成员分别在不同项目的子目录里，各自被映射到团队工作区里的对应目录；每个成员的 shell 里 `BR2_DL_DIR`、`BR2_CCACHE_DIR` 存在并指向同一个公共缓存；`repo list -p` 的进度计数和项目数一致。
 5. **暂停和恢复**：
-   - 同步中途：这时团队还没有成员，侧边栏上不能出现暂停或恢复的入口；关掉再打开侧边栏，卡片还在，同步继续，完成后成员正常打开；同步中途领导的 pane 关掉：任务变成 `failed`，原因是领导不在了，不打开成员（只有成员、没有领导的团队没有意义）。
+   - 同步中途：这时团队还没有成员，侧边栏上不能出现暂停或恢复的入口；关掉再打开侧边栏，卡片还在，同步继续，完成后成员正常打开；同步中途领导的 pane 关掉：任务变成 `failed`，原因是“领导已经不在了”，不打开成员（只有成员、没有领导的团队没有意义；这是定下的规则 b）。
    - 同步完成后暂停再恢复：工作区、分支和本地修改都在，没有新的 repo 进程（已有，加下一条检查）。
    - 工作区被删后恢复：不重新同步，成员回到领导目录，领导收到说明（已有）。
    - 每个场景结束后：`<state>/queue.json` 里没有指向这个团队成员的待发消息，也没有它们未回答的问题；`<state>/sync/` 里没有残留的任务文件（`Close` 过的）。
