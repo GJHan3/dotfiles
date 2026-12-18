@@ -94,6 +94,12 @@ expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)"
   fail "the arguments before resume: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
 expect "with the model it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" '-m gpt-6.2-astra'
 [[ "$(arguments_of "$(pane_named 贪吃蛇:开发)")" != *gpt-6-luna* ]] || fail "restored with the new setting: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
+archived() { # <id>: "<paused> <members>" of that team in teams.json
+  ID="$1" node -p 'const team = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")).find(({ id }) => id === process.env.ID); team ? team.paused + " " + team.members.length : "no team"' 2>&1
+}
+wait_paused() { # <id>: until the archive has it paused, at most 20 seconds
+  for _ in $(seq 100); do [[ "$(archived "$1")" != "true "* ]] || return 0; sleep 0.2; done
+}
 still_default() { # <name>: no model and no effort, whatever Settings say now
   local args
   args="$(arguments_of "$(pane_named "贪吃蛇:$1")")"
@@ -123,8 +129,8 @@ expect "the leader stays" "$(t display-message -p -t "$restored" '#{session_name
 [[ "$(node -p 'Boolean(require(process.argv[1])[process.argv[2]].stale)' "$AGENT_MSG_STATE_DIR/plans.json" "$id")" == false ]] ||
   fail "pause kept the task marker"
 expect "no open question" "$(msg status)" '0 question(s) waiting'
-sleep 3 # the daemon saves meanwhile
-expect "the archive is complete" "$(node -p 'const [team] = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")); team.paused + " " + team.members.length')" 'true 3'
+wait_paused "$id"
+expect "the archive is complete" "$(archived "$id")" 'true 3'
 expect "the leader is told" "$(t capture-pane -p -J -S - -t "$restored")" '暂停了「贪吃蛇」团队'
 # A model that is no longer there: the current setting instead, and the restore says so.
 ID="$id" node -e '
@@ -146,7 +152,13 @@ again="$(msg ask --from "$restored" 贪吃蛇 恢复后的任务)"
 wait_list "planning a new task (#$(question_number "$again"))"
 expect "the architect stays" "$(t display-message -p -t "$(pane_named 贪吃蛇:架构)" '#{@team_architect}')" 1
 
+# The daemon saves the teams again and again meanwhile: none of these saves may undo the pause.
+(for _ in $(seq 10); do msg save-teams >/dev/null; sleep 0.1; done) &
+saving=$!
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
+wait "$saving"
+wait_paused "$id"
+expect "paused while saving" "$(archived "$id")" 'true 3'
 msg team --from "$button" forget "$id"
 t kill-session -t 工作
 sleep 1
