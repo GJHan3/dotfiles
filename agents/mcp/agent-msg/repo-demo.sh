@@ -320,8 +320,16 @@ clean() {
     echo
   fi
   echo "要删除的演示目录：$DEMO_DIR（$(size "$DEMO_DIR")）"
-  for dir in remotes mirror workspace; do
-    [[ -e "$DEMO_DIR/$dir" ]] && printf '  %-10s %s\n' "$dir" "$(size "$DEMO_DIR/$dir")"
+  # Everything at the top, so whatever the user put in there is seen before it goes.
+  local entry name note
+  for entry in "$DEMO_DIR"/* "$DEMO_DIR"/.[!.]* "$DEMO_DIR"/..?*; do
+    [[ -e "$entry" || -L "$entry" ]] || continue
+    name="${entry##*/}"
+    case "$name" in
+    .repo-demo | .setup.log | remotes | mirror | workspace) note="" ;;
+    *) note="（不是演示建的）" ;;
+    esac
+    printf '  %-10s %s%s\n' "$name" "$(size "$entry")" "$note"
   done
   if [[ -z "$yes" ]]; then
     if [[ ! -t 0 ]]; then
