@@ -17,7 +17,7 @@ scene() {
   local i state
   echo "$1" >"$TEST_DIR/scene"
   for ((i=0; i<25; i++)); do
-    state="$(msg list --all | awk -v pane="$target" '$1 == pane { print $3 }')"
+    state="$(msg list --all | LC_ALL=C awk -v pane="$target" '$1 == pane { print $3 }')"
     [[ "$state" != "$2" ]] || return 0
     sleep 0.2
   done
