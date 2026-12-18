@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared private tmux, daemon and fake CLI setup for restore.sh and layout.sh.
+# Shared private tmux, daemon and fake CLI setup for team integration tests.
 PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEST_DIR="$(mktemp -d /tmp/agent-team-test.XXXXXX)"
 unset TMUX TMUX_PANE CODEX_HOME
@@ -72,4 +72,20 @@ grid_matches() { # pane, member count, width x height, attached/detached, option
 }
 check_grid() {
   grid_matches "$@" || fail "expected grid $*: $(t list-panes -t "$1" -F '#{window_width}x#{window_height} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} fixed=#{@agent_msg_fixed_size} sidebar=#{@agent_msg_sidebar}')"
+}
+
+open_team() { # name, total size including architect
+  local proposal id members
+  members='{"name":"开发","type":"codex","role":"实现"},{"name":"测试","type":"claude","role":"验证"}'
+  if [[ $2 == 4 ]]; then members+=',{"name":"审查","type":"claude","role":"检查"}'; fi
+  proposal="$(printf '{"team":"%s","goal":"检查排版","members":[%s]}' "$1" "$members" | msg propose --from %0)"
+  [[ $proposal =~ Proposal\ #([0-9]+) ]] || fail "$proposal"
+  id=${BASH_REMATCH[1]}
+  printf '{"team":"%s","members":[{"name":"架构","expert":"架构","type":"claude","role":"设计"},%s]}' "$1" "$members" |
+    msg team --from "$button" open "$id"
+  wait_list "team: $1 (lead)"
+}
+question_number() {
+  [[ "$1" =~ Question\ #([0-9]+) ]] || fail "expected a question: $1"
+  echo "${BASH_REMATCH[1]}"
 }
