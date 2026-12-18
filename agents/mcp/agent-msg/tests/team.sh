@@ -266,7 +266,8 @@ expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
 wait_for '架构 ⭐📐'
-wait_for '全队待命' # the simulated agents are all idle
+wait_for '💤 全队待命，等你派任务' # the simulated agents are all idle, and there is no plan
+[[ "$(shown)" != *'计划未完成'* ]] || fail "an unfinished plan without a plan: $(shown)"
 aligned "the tree with a team at 36 columns"
 [[ "$(shown)" != *'⭐lead'* ]] || fail "titles in words in a narrow sidebar: $(shown)"
 (( $(row_of '全队待命') < $(row_of '开发-') )) || fail "全队待命 is not above the members: $(shown)"
@@ -330,6 +331,58 @@ wait_for '看现有的用户模块'
 expect "the goal" "$(view)" '目标 加上登录功能'
 click '🔙 Back'
 wait_for '👥 1:登录组'
+# All members wait at their prompt: with steps of the plan left, they wait for something, so the
+# hint says that; with the plan done, the team waits for the user. With a member at work, neither.
+hint_is() { # <the hint, or nothing>: the one row under the team, between the plan and the members
+  local shown_now i
+  for ((i = 0; i < 75; i++)); do
+    shown_now="$(steady "$(sidebar_pane)" | sed -n '/👥 1:登录组/,/├ /p')"
+    case "$1" in
+      '') [[ "$shown_now" == *'计划未完成'* || "$shown_now" == *'全队待命'* ]] || return 0 ;;
+      *) [[ "$shown_now" != *"$1"* ]] || return 0 ;;
+    esac
+    sleep 0.2
+  done
+  fail "the hint of the team is not '$1': $(shown)"
+}
+hint_is '⏳ 计划未完成，成员都在等'
+[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'全队待命'* ]] || fail "two hints: $(shown)"
+(( $(row_of '计划未完成') > $(row_of '⏳ 写登录接口') && $(row_of '计划未完成') < $(row_of '架构 ⭐') )) ||
+  fail "the hint is not between the plan and the members: $(shown)"
+for width in 26 60 36; do
+  t resize-pane -t "$(sidebar_pane)" -x "$width"
+  aligned "an unfinished plan at $width columns"
+  [[ "$width" != 26 ]] || [[ "$(shown | grep -F '⏳ 计划未完成')" == *'…' ]] || fail "the hint is not cut at 26 columns: $(shown)"
+  [[ "$width" == 26 ]] || hint_is '⏳ 计划未完成，成员都在等'
+done
+# The same without colors.
+t set-environment -g NO_COLOR 1
+msg sidebar work: >/dev/null
+msg sidebar work: >/dev/null
+wait_for '[🔧 Settings]' # opened again without colors
+hint_is '⏳ 计划未完成，成员都在等'
+[[ "$(t capture-pane -e -p -t "$(sidebar_pane)")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$(sidebar_pane)" | head -n 5 | cat -v)"
+aligned "an unfinished plan without colors"
+t set-environment -gu NO_COLOR
+msg sidebar work: >/dev/null
+msg sidebar work: >/dev/null
+wait_for ' 🔧 Settings'
+[[ "$(shown)" != *'[🔧 Settings]'* ]] || fail "still without colors: $(shown)"
+hint_is '⏳ 计划未完成，成员都在等'
+# A member at work: no hint. The next line typed ends its work.
+t send-keys -t "$first" work Enter
+hint_is ''
+t send-keys -t "$first" 好了 Enter
+hint_is '⏳ 计划未完成，成员都在等'
+# The plan done: the team waits for the user again.
+plan "$second" '{"now":"都做完了","steps":[{"step":"看现有的用户模块","owner":"开发","status":"done"},{"step":"写登录接口","owner":"开发","status":"done"}]}' >/dev/null
+hint_is '💤 全队待命，等你派任务'
+[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'计划未完成'* ]] || fail "two hints: $(shown)"
+t resize-pane -t "$(sidebar_pane)" -x 26
+aligned "a finished plan at 26 columns"
+t resize-pane -t "$(sidebar_pane)" -x 36
+plan "$second" "$steps" >/dev/null # as it was
+hint_is '⏳ 计划未完成，成员都在等'
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
 expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:架构 (${second})"
