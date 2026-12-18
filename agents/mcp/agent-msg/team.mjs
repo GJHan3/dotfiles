@@ -14,7 +14,8 @@ import { file, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
-import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, leaderWorkspaces, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
+import { KIND, alive, checkMirror, findWorkspace, leaderWorkspaces, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
+import { buildrootEnv } from "./repo-settings.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
 import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
 import { briefingRules, rulesFor } from "./rules.mjs";
@@ -233,7 +234,7 @@ function repoBriefing({ root, path, branch }, lead) {
   return [
     `你们在独立的 repo 工作区 ${path} 里工作，它按领导工作区 ${root} 的 manifest 同步而来，每个项目都开了分支 ${branch}。只在这个工作区里改，只在 ${branch} 上提交；不要改领导的目录，不要切换分支、stash、reset --hard，也不要再 repo sync（它会动大家的分支，需要时先问组长）。`,
     "不要 repo upload、git push，也不要改 Gerrit 上的任何东西；上传由用户做。",
-    "Buildroot：BR2_DL_DIR（共享下载目录）和 BR2_CCACHE_DIR（共享 ccache）已经在你的环境里设好，echo 一下就能看到，所有团队共用，不要改。" +
+    "Buildroot：BR2_DL_DIR（共享下载目录）和 BR2_CCACHE_DIR（共享 ccache）已经在你的环境里设好（默认在团队工作区根目录的 buildroot/ 下），echo 一下就能看到，所有团队共用，不要改。" +
       "要用 ccache，就在你们自己输出目录的 .config 里打开 BR2_CCACHE 和 BR2_CCACHE_USE_BASEDIR（make O=<输出目录> menuconfig 或 scripts/config），不要改 defconfig；BR2_CCACHE_USE_BASEDIR 让不同工作区也能命中同一份缓存。" +
       `输出目录只用你们工作区里的：工程默认的输出目录如果在工作区外，就用 make O=${path}/output/<名字>，不要和领导或别的团队共用。` +
       "改某个软件包的源码时，在输出目录里放 local.mk，写 <包名>_OVERRIDE_SRCDIR = <工作区里的源码路径>，再用 make O=<输出目录> <包名>-rebuild 只重编这个包。",
@@ -369,7 +370,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
-  if (parseTree(worktree).kind === KIND) start = `${BUILDROOT_ENV} ${start}`;
+  if (parseTree(worktree).kind === KIND) start = `${buildrootEnv()} ${start}`;
   const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
   const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called }).filter(([, value]) => value);
