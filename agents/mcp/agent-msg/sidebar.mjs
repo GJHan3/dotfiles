@@ -1439,10 +1439,12 @@ function draw() {
 }
 
 // After an update, such as a git pull, start again in the same pane. Wait until the files
-// stay the same for one round, because an update replaces them one by one.
+// stay the same for one round, because an update replaces them one by one. Every module counts,
+// as the sidebar imports most of them, some through retro-view.mjs (rules.mjs, skills.mjs).
 const codeVersion = () => {
   try {
-    return ["sidebar.mjs", "markdown.mjs", "retro-view.mjs"].map((name) => statSync(join(dirname(script), name)).mtimeMs).join();
+    const dir = dirname(script);
+    return readdirSync(dir).filter((name) => name.endsWith(".mjs")).sort().map((name) => statSync(join(dir, name)).mtimeMs).join();
   } catch {
     return "";
   }
@@ -1520,8 +1522,11 @@ async function refresh() {
       await loadOpenTeams();
       await loadCounts();
       agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
-      draw();
     }
+    // Draw also when nobody sees the pane, from the files and the agents as last seen: a capture
+    // of the pane, and the first look after attaching, then show the messages, proposals and
+    // rules of now, not those from when the window was last in front.
+    draw();
   } catch {
     // skip this round; the next one tries again
   } finally {
