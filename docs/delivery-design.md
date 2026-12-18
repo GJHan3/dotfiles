@@ -355,6 +355,18 @@ agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导�
   `screen_working` 是否已覆盖。
 - 对话正文里出现 “1 shell still running” 时不能误判：线索只在状态区域。
 
+核实结果（测试 #845、#848，证据 /tmp/browse842.70C4J8/，Claude 2.1.352、Codex 0.177.4；四种界面都是光标隐藏、pane_in_mode=0）：
+
+| 界面 | 进入 | 最后一个非空行（80 → 40 列） | 退出键 | 不能按 |
+| --- | --- | --- | --- | --- |
+| Codex 活动查看（%34 那种） | 有工具活动组时 F4，Enter 展开/折叠 | `↑ previous · ↓ next · enter expand\|collapse · esc back`；40 列丢掉 `↑ previous · ` | Escape（回到 x=2，不中断工作） | Enter（展开/折叠） |
+| Codex 回溯浏览 | 空输入框 Esc 两次 | `Browsing · ↑↓/jk scroll · ←→/hl prompts · ^t details · ↵ rewind · esc back`；40 列 `Browsing · ↵ rewind · esc back` | Escape | Enter（rewind） |
+| Codex 记录视图 | Ctrl+T | `q close · f3 find · esc browse prompts` | q | Escape（会进回溯浏览） |
+| Claude 详细记录 | Ctrl+O | `Showing detailed transcript · ctrl+o to toggle · …`；40 列 `Showing detailed transcript · …verbose`；工作中前面加 `working · ` | C-o（工作中按也不打断） | — |
+
+Codex 活动查看上方的 `New activity · ↓ Back to bottom · esc` 在退出后仍在（底部变成 `enter/esc latest`），不能作为线索。
+%34 被判 working 的原因：浏览界面里 Codex 标题仍以转圈字符开头。
+
 ## 第二步：判断（agent-msg.sh，研发）
 
 - 新函数 `screen_background`（在 `read_screen` 之后用）：设全局 `BG`（后台命令个数，0 表示没有），有后台命令时返回 0。
@@ -444,7 +456,7 @@ bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR
 - 新函数 `screen_browsing`（在 `read_screen` 之后用）：屏幕最后 3 个非空行里出现第一步核实的页脚时返回 0，并设全局
   `LEAVE_KEY` 为页脚里写明的退出键（Codex `esc back` → `Escape`；Claude 按核实结果，例如 `ctrl+o to toggle` → `C-o`）。规则：
   1. 页脚必须是该界面特有的整段写法（例如 Codex 同时有 `↑ previous` 和 `esc back`），不靠单个词。
-  2. 屏幕上没有输入框提示符行（`screen_ready` 为假），否则不是浏览界面。
+  2. `screen_ready` 为假（光标隐藏或不在 x=2）。不能要求屏幕上没有 `›` 行：Codex 的活动查看界面下面仍显示输入框那一行，只是光标隐藏。
   3. 认不出退出键时 `LEAVE_KEY` 为空：仍判 browsing，但不自动按键。
 - `judge_screen`：`browsing` 优先于 `working`、`bg`、`busy`（浏览界面盖住了输入框，消息投不进去，这是用户最需要知道的）。
   `agent-msg list` 状态列打印 `browsing`；mcp.mjs 的 list_agents 描述加
