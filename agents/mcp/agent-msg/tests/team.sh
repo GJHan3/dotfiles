@@ -38,6 +38,10 @@ for agent in claude codex agy; do
   cp "$NODE" "${TEST_DIR}/bin/${agent}"
   printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${TEST_DIR}/home/.bashrc"
 done
+# What agent-msg asks claude and codex about models (--version, --help, debug models) is answered
+# the same everywhere, see fake-model-cli.sh; the functions above still start the members.
+"${PROGRAM_DIR}/tests/fake-model-cli.sh" "${TEST_DIR}/cli"
+export PATH="${TEST_DIR}/cli:${PATH}"
 t -f "${REPO_DIR}/tmux/.tmux.conf" new-session -d -s work -x 200 -y 90 -c "${TEST_DIR}/项目 1" \
   "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'"
 t set-environment -g HOME "${TEST_DIR}/home"
@@ -552,6 +556,113 @@ expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
 wait_for '已到上限'
 click '🔄 Reset'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
+
+# #1079: models by role. Without a setting only the tester gets a cheaper model; all else is
+# Default, which adds no arguments.
+settings_file="${XDG_CONFIG_HOME}/agent-msg/team.json"
+model_row() { shown | grep -E "(^|[[:space:]])$1[[:space:]]" | head -n 1 || true; }
+wait_for '🤖 Models'
+[[ "$(model_row Test)" == *'6.2-sol·low'*Change* ]] || fail "the tester's model in Settings: $(shown)"
+for role in Review Design Lead Other; do
+  [[ "$(model_row "$role")" == *Default*Change* ]] || fail "$role is not Default in Settings: $(shown)"
+done
+aligned "the models at 36 columns"
+t resize-pane -t "$(sidebar_pane)" -x 26
+sleep 1
+[[ "$(model_row Test)" == *'6.2-sol·lo'*'›'* && "$(model_row Test)" != *Change* ]] || fail "the tester's model at 26 columns: $(shown)"
+aligned "the models at 26 columns"
+t resize-pane -t "$(sidebar_pane)" -x 36
+wait_for 'Change'
+# Change opens the choices: Default first, then by tier, each with its tier.
+click_in_row 'Test' 'Change'
+wait_for 'gpt-6-luna'
+[[ "$(shown)" == *Default* ]] || fail "no Default among the choices: $(shown)"
+[[ "$(shown | grep -F 'gpt-6.3-astra')" == *'$$$$'* ]] || fail "the tier of gpt-6.3-astra: $(shown)"
+[[ "$(shown | grep -F 'gpt-6-luna')" == *'$'* && "$(shown | grep -F 'gpt-6-luna')" != *'$$'* ]] || fail "the tier of gpt-6-luna: $(shown)"
+aligned "the choices of a model"
+click 'gpt-6-luna'
+[[ "$(shown)" != *Done* ]] || click 'Done'
+for _ in $(seq 50); do ! grep -q 'gpt-6-luna' "$settings_file" 2>/dev/null || break; sleep 0.1; done
+# The default of the other type stays when the first change is saved.
+expect "the tester's models saved" "$(node -p 'const { models } = require(process.argv[1]); [models.tester.codex.model, models.tester.claude.model].join(" ")' "$settings_file" 2>&1)" 'gpt-6-luna sonnet'
+
+# A new member gets the model of its role, as Settings says; the leader cannot choose one. The
+# user can change it in the proposal, this time only.
+settings_snapshot="$(cat "$settings_file")"
+# models <team>: "name=model/effort" of the members of a proposal of %0, from the queue.
+proposed_models() {
+  TEAM="$1" node -e '
+    const { proposals = [] } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const proposal = proposals.find(({ team }) => team === process.env.TEAM);
+    if (proposal) console.log(proposal.members.map(({ name, model, effort }) => `${name}=${model ?? "?"}/${effort ?? "?"}`).join(" "));' "${AGENT_MSG_STATE_DIR}/queue.json"
+}
+default_model() { [[ "$1" == Default ]]; } # an option of a pane: "Default", never empty (see restore.sh)
+args_in() { arguments_of "$(named "$1")"; } # <team>:<name>
+# The leader asks for a model and an effort; neither counts.
+asked_model='{"name":"研发","type":"claude","role":"写代码","model":"fable","effort":"max"}'
+first_models="$(propose %0 "$(team 模型组 "$(member 测试 codex 检查改动)" "$asked_model" "$(member 审查 codex 看改动)")")"
+expect "a proposal with models" "$first_models" 'Nothing is open yet'
+models_id="$(proposal_number "$first_models")"
+shown_models=" $(proposed_models 模型组) "
+expect "the tester by Settings" "$shown_models" ' 测试=gpt-6-luna/'
+expect "the leader cannot choose a model" "$shown_models" ' 研发=/'
+expect "changing a model as an agent" "$(msg team --from %0 model "$models_id" 审查 gpt-6.2-astra high)" 'only the user can do this'
+msg team --from "$(sidebar_pane)" model "$models_id" 审查 gpt-6.2-astra high >/dev/null
+expect "this time only" " $(proposed_models 模型组) " ' 审查=gpt-6.2-astra/high '
+click 'Review'
+wait_for '只这一次'
+click '🚀 Open 4'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 模型组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "the tester's model" "$(args_in 模型组:测试)" '-m gpt-6-luna'
+[[ "$(args_in 模型组:研发)" != *--model* && "$(args_in 模型组:研发)" != *--effort* ]] || fail "Default added arguments: $(args_in 模型组:研发)"
+[[ "$(args_in 模型组:架构)" != *--model* ]] || fail "the architect is Default: $(args_in 模型组:架构)"
+expect "this time only, the model" "$(args_in 模型组:审查)" '-m gpt-6.2-astra'
+[[ "$(args_in 模型组:审查)" =~ model_reasoning_effort=\"?high ]] || fail "this time only, the effort: $(args_in 模型组:审查)"
+expect "its pane keeps the model" "$(t display-message -p -t "$(named 模型组:测试)" '#{@agent_model}')" gpt-6-luna
+default_model "$(t display-message -p -t "$(named 模型组:研发)" '#{@agent_model}')" || fail "a Default member's model option"
+expect "the leader sees the models" "$(t capture-pane -p -J -S - -t %0)" 'gpt-6.2-astra'
+expect "the leader sees Default" "$(t capture-pane -p -J -S - -t %0)" 'Default'
+[[ "$(cat "$settings_file")" == "$settings_snapshot" ]] || fail "a change for this time only changed Settings: $(cat "$settings_file")"
+
+# Settings of a role, and an expert's own model before them.
+SETTINGS="$settings_file" node -e '
+  const fs = require("fs"), file = process.env.SETTINGS, settings = JSON.parse(fs.readFileSync(file, "utf8"));
+  settings.models = { developer: { claude: { model: "opus", effort: "high" } }, tester: { claude: { model: "sonnet", effort: "medium" } } };
+  fs.writeFileSync(file, JSON.stringify(settings));'
+mkdir -p "${experts}/模型专家"
+printf '{"type":"claude","description":"测模型","role":"写代码","model":"sonnet","effort":"max"}' >"${experts}/模型专家/expert.json"
+printf '写代码。' >"${experts}/模型专家/instructions.md"
+model_expert='{"expert":"模型专家"}'
+propose %0 "$(team 设置组 "$(member 测试 claude 写测试)" "$(member 研发 claude 写代码)" "$model_expert")" >/dev/null
+click 'Review'
+click '🚀 Open 4'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 设置组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "a tester as Claude, by Settings" "$(args_in 设置组:测试)" '--model sonnet --effort medium'
+expect "a developer, by Settings" "$(args_in 设置组:研发)" '--model opus --effort high'
+expect "the expert's own model" "$(args_in 设置组:模型专家)" '--model sonnet'
+expect "the expert's own effort" "$(args_in 设置组:模型专家)" '--effort max'
+[[ "$(args_in 设置组:模型专家)" != *'--model opus'* ]] || fail "the settings came before the expert: $(args_in 设置组:模型专家)"
+
+# Without a models setting, the tester's default. A model that the agent does not have: the
+# agent prints an error and quits, and the leader is told who, which model, and what it said.
+SETTINGS="$settings_file" node -e '
+  const fs = require("fs"), file = process.env.SETTINGS, { models, ...settings } = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify(settings));'
+broken="$(propose %0 "$(team 坏模型组 "$(member 测试 codex 检查改动)" "$(member 写手 claude 写文档)")")"
+msg team --from "$(sidebar_pane)" model "$(proposal_number "$broken")" 写手 claude-missing-model low >/dev/null
+click 'Review'
+click '🚀 Open 3'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 坏模型组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "a tester by default" "$(args_in 坏模型组:测试)" '-m gpt-6.2-sol'
+[[ "$(args_in 坏模型组:测试)" =~ model_reasoning_effort=\"?low ]] || fail "a tester's default effort: $(args_in 坏模型组:测试)"
+for _ in $(seq 180); do [[ "$(t capture-pane -p -J -S - -t %0)" != *'model "claude-missing-model" not found'* ]] || break; sleep 0.5; done
+told="$(t capture-pane -p -J -S - -t %0)"
+expect "the leader is told what the member said" "$told" 'model "claude-missing-model" not found'
+expect "the leader is told who" "$(grep -B 8 -F 'not found' <<<"$told" | tr -d '\n')" '写手'
+expect "a log of the launch" "$(cat "${AGENT_MSG_STATE_DIR}/model-launches.jsonl" 2>&1)" 'claude-missing-model'
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
 repo="${TEST_DIR}/仓库"
 git init -q "$repo"

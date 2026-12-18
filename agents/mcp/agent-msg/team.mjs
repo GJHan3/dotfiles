@@ -4,18 +4,19 @@
 // approves the proposal in the sidebar, and then the team is opened here. Only agent-msg.sh starts this, after it
 // has checked who asks: "propose" is for agents, and everything else for the sidebar.
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
-import { file, request, requestOrStart, sleep } from "./common.mjs";
+import { file, readJson, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
+import { checkModel, cliSupports, modelArgs, modelFor, modelLabel, modelProblem, roleKey } from "./models.mjs";
 import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
 import { briefingRules, rulesFor } from "./rules.mjs";
 import { installFor } from "./skills.mjs";
@@ -162,8 +163,103 @@ function checkMembers(members, base) {
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT || Boolean(known?.architect), coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
+    const [architect, coordinator] = [known?.name === ARCHITECT || Boolean(known?.architect), known?.name === COORDINATOR];
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect, coordinator, access: accessOf(type, member.access), expert: member.expert, key: roleKey({ name, role, architect, coordinator }) };
   });
+}
+
+// --- the model of a member, see models.mjs ---
+// What the user chose for single members, by the sidebar's "model" action, until the proposal is
+// settled or the team restored: { "<proposal id>" or "restore:<team id>": { <name>: { model, effort } } }.
+const onceFile = () => file("model-once.json");
+const MODEL_NAME = /^[\w.:\[\]-]{0,64}$/;
+function onceChoices(key) {
+  const all = readJson(onceFile(), {});
+  return all && typeof all[key] === "object" && all[key] ? all[key] : {};
+}
+function writeOnce(change) {
+  const all = change(readJson(onceFile(), {}) ?? {});
+  writeFileSync(`${onceFile()}.tmp`, JSON.stringify(all), { mode: 0o600 });
+  renameSync(`${onceFile()}.tmp`, onceFile());
+}
+const dropOnce = (key) => {
+  try {
+    writeOnce(({ [key]: _, ...others }) => others);
+  } catch {}
+};
+
+// The model and effort for a member: { model, effort, modelSource, modelNote, modelSet }. once:
+// what the user chose for it on the proposal or the restore page. A model that may not start is
+// kept, as the user chose it, but said; an effort that the model does not take is replaced.
+function chooseModel(member, once) {
+  const known = member.expert ? expert(String(member.expert)) : undefined;
+  const chosen = modelFor({ key: member.key ?? roleKey(member), type: member.type, expert: known && { type: known.type, model: known.model, effort: known.effort }, once });
+  const checked = checkModel(member.type, chosen);
+  const notes = checked.ok ? [] : [checked.note];
+  if (!checked.ok && checked.effort !== chosen.effort && chosen.effort) chosen.effort = checked.effort;
+  if (chosen.model || chosen.effort) {
+    const supports = cliSupports(member.type);
+    if (chosen.model && !supports.model) notes.push(`这个版本的 ${member.type} 不支持指定模型，用默认`);
+    if (chosen.effort && !supports.effort) notes.push(`这个版本的 ${member.type} 不支持指定强度，用默认`);
+  }
+  return { model: chosen.model, effort: chosen.effort, modelSource: chosen.source, modelNote: notes.join("；"), modelSet: MEMBER_TYPES.includes(member.type) };
+}
+// "，模型 opus·high" for the lists of members, with what is wrong with it.
+const modelText = (member) => (member.modelSet ? `，模型 ${modelLabel(member)}${member.modelNote ? `（${member.modelNote}）` : ""}` : "");
+
+// From the sidebar: the model and effort of one member, for this proposal ("<id>") or this restore
+// ("restore:<team id>") only; "" is the agent's default. The settings stay as they are.
+async function setModel(key, name, model = "", effort = "") {
+  if (!/^(\d+|restore:[\w-]+)$/.test(String(key))) throw new Error("unknown proposal");
+  if (!MODEL_NAME.test(model) || !MODEL_NAME.test(effort)) throw new Error("模型或强度的名字不对");
+  const who = cleanName(name);
+  if (!who) throw new Error("which member?");
+  writeOnce((all) => ({ ...all, [key]: { ...(all[key] ?? {}), [who]: { model, effort } } }));
+  console.log(modelLabel({ model, effort }));
+}
+
+// After the members started: one that quits within a minute, or whose screen says that the model
+// is the problem, is told to the leader, with what the screen shows. In a process of its own, so
+// that the sidebar does not wait. Each start, and each problem, is logged in model-launches.jsonl.
+const logLaunch = (entry) => {
+  try {
+    appendFileSync(file("model-launches.jsonl"), `${JSON.stringify({ time: Date.now(), ...entry })}\n`, { mode: 0o600 });
+  } catch {}
+};
+function watchStarts(leader, from, team, members) {
+  const watched = members.filter(({ pane, modelSet }) => pane && modelSet).map(({ pane, name, type, model, effort, modelSource }) => ({ pane, name, type, model, effort, source: modelSource }));
+  for (const member of watched) logLaunch({ event: "start", team, ...member });
+  if (!watched.length) return;
+  try {
+    spawn(process.execPath, [fileURLToPath(import.meta.url), "watch", JSON.stringify({ leader, from, team, members: watched })], { detached: true, stdio: "ignore", env: process.env }).unref();
+  } catch {}
+}
+const WATCH_MS = Number(process.env.AGENT_MSG_MODEL_WATCH_MS) || 60000;
+async function watch(spec) {
+  const { leader, from, team, members } = JSON.parse(spec);
+  const left = new Set(members);
+  for (const started = Date.now(); left.size && Date.now() - started < WATCH_MS; await sleep(Math.min(5000, WATCH_MS / 4))) {
+    for (const member of [...left]) {
+      const status = await show(member.pane, "#{pane_id}\t#{@agent_exit}").catch(() => "");
+      const [pane, exit] = status.split("\t");
+      if (pane !== member.pane) {
+        left.delete(member); // closed: by the user, or the team was paused
+        continue;
+      }
+      const screen = await tmux("capture-pane", "-p", "-J", "-t", member.pane, "-S", "-40").catch(() => "");
+      const problem = modelProblem(screen);
+      if (!exit && !problem) continue;
+      left.delete(member);
+      const last = screen.split("\n").map((line) => line.trimEnd()).filter(Boolean).slice(-8).join("\n");
+      logLaunch({ event: "problem", team, ...member, exit: exit || undefined, problem: problem || undefined });
+      await tell(
+        leader,
+        from,
+        `「${team}」的成员 ${member.name}（${member.pane}，${member.type}，模型 ${modelLabel(member)}）启动后${exit ? `退出了（退出码 ${exit}）` : "报了错"}，可能是模型或强度不能用${problem ? `：${problem}` : ""}。屏幕最后几行：\n${last || "（空）"}\n` +
+          "告诉用户：可以在 AI中心 的设置 → Models 里换这个角色的模型，或者关掉这个成员、用 Default 重新组队或恢复。不要自己重试。",
+      ).catch(() => {});
+    }
+  }
 }
 
 // All members of teams: { pane, leader, team, name, lead, architect }.
@@ -210,7 +306,8 @@ async function propose(leader, from) {
   const isNew = !(await everybody()).some((member) => member.leader === leader && member.team === team);
   if (!isNew && lead) throw new Error(`「${team}」 is open already; a ${COORDINATOR} can only come with a new team`);
   const roles = isNew ? [{ expert: architectFor(team) }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
-  const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => member); // the user decides that
+  // The user decides access and the model; a leader cannot set them.
+  const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => ({ ...member, ...chooseModel(member) }));
   const there = await checkTeam(leader, team, wanted);
   // In a git repository the user can give the team a work tree of its own. It is suggested when
   // another team already works in the same repository. A team that has one, keeps it. A repo
@@ -224,7 +321,8 @@ async function propose(leader, from) {
   const shared = Boolean(top) && (await panes()).some((other) => other.agent_lead && other.team_name && other.team_name !== team && other.dir && inside(other.dir, top));
   const worktree = there.length ? await show(there[0].pane, "#{@team_worktree}").catch(() => "") : "";
   const { id, replaced = [] } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted, repo, dirty, shared, worktree, workspace });
-  console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.` + replaced.map((old) => `\n这条申请替换了你之前的「${old.team}」申请（#${old.id}），那条已作废。`).join(""));
+  const models = wanted.map((member) => `\n- ${member.name}：${modelLabel(member)}${member.modelNote ? `（${member.modelNote}）` : ""}`).join("");
+  console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.` + `\nModels (set by the user in the sidebar; you cannot choose them):${models}` + replaced.map((old) => `\n这条申请替换了你之前的「${old.team}」申请（#${old.id}），那条已作废。`).join(""));
 }
 
 // What a team in a repo workspace has to know: where it works, what it must not do, and how to
@@ -355,12 +453,16 @@ const sweep = () => {
 };
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree, skillArgs }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree, skillArgs, model, effort, modelSet }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
   // An interactive shell has the PATH of the user, and stays when the agent quits.
-  const setup = called ? expertOptions(called, type) : { args: [] };
+  // The model and effort, see chooseModel: for an expert they go where its own would, and
+  // only what this CLI takes. Without modelSet, such as for a leader, nothing is added.
+  const chosen = modelSet ? { model: model ?? "", effort: effort ?? "" } : undefined;
+  const supports = chosen && (chosen.model || chosen.effort) ? cliSupports(type) : { model: true, effort: true };
+  const setup = called ? expertOptions(called, type, chosen, supports) : { args: chosen ? modelArgs(type, chosen, supports) : [] };
   // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
   // by agent-msg.sh when they send or get a message.
   if (type === "claude" && skillArgs?.length) setup.args = [...setup.args, ...skillArgs]; // the team's skills, see skills.mjs
@@ -370,9 +472,12 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
   if (parseTree(worktree).kind === KIND) start = `${BUILDROOT_ENV} ${start}`;
-  const command = [shell, "-ic", `${start}; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
+  // @agent_exit: that the agent quit, and how, for the check after the start (see watch).
+  const command = [shell, "-ic", `${start}; tmux set-option -p -t "$TMUX_PANE" @agent_exit "$?" 2>/dev/null; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
-  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called }).filter(([, value]) => value);
+  // "Default" for the agent's own, so that a restore tells it from a pane of an older version.
+  const started = chosen && { "@agent_model": (supports.model && chosen.model) || "Default", "@agent_effort": (supports.effort && chosen.effort) || "Default" };
+  const set = Object.entries({ ...options, "@agent_type": type, "@agent_conversation": conversation, "@agent_access": access, "@agent_expert": called, ...started }).filter(([, value]) => value);
   await tmux(...set.flatMap(([option, value], index) => [...(index ? [";"] : []), "set-option", "-p", "-t", pane, option, value]));
   return pane;
 }
@@ -418,6 +523,13 @@ async function open(id) {
   // Before the proposal is settled, so that the user can correct a mistake.
   const input = JSON.parse(readFileSync(0, "utf8"));
   const members = checkMembers(input.members, homedir());
+  // The model of each member: what the user chose for it on the proposal, else as set.
+  const once = onceChoices(String(id));
+  members.forEach((member, index) => {
+    const asked = input.members[index];
+    const chosen = asked?.modelOnce ? { model: String(asked.model ?? ""), effort: String(asked.effort ?? "") } : once[member.name];
+    Object.assign(member, chooseModel(member, chosen && MODEL_NAME.test(chosen.model ?? "") && MODEL_NAME.test(chosen.effort ?? "") ? chosen : undefined));
+  });
   const { proposals = [] } = await request({ action: "status" });
   const waiting = proposals.find((other) => other.id === Number(id) && other.tmux === server);
   if (!waiting) throw new Error("this proposal is no longer open");
@@ -441,6 +553,7 @@ async function open(id) {
     throw new Error("this proposal is no longer open");
   }
   Object.assign(proposal, { team });
+  dropOnce(String(id));
   await launch(proposal, members, there, made);
 }
 
@@ -463,7 +576,8 @@ async function launch(proposal, members, there, made, id) {
   }
   await saveTeams(server, { [team]: proposal.goal }).catch(() => {}); // the daemon does it again in a minute
   const workspace = made.find(({ kind }) => kind === KIND);
-  const list = opened.map(({ name, pane, type, role, dir, lead, architect }) => `- ${name}${architect ? "（架构）" : ""}${lead ? "（组长）" : ""}（${pane}，${type}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`).join("\n") +
+  watchStarts(leader, from, team, opened);
+  const list = opened.map((member) => { const { name, pane, type, role, dir, lead, architect } = member; return `- ${name}${architect ? "（架构）" : ""}${lead ? "（组长）" : ""}（${pane}，${type}${modelText(member)}${dir === proposal.dir ? "" : `，目录 ${dir}`}）：${role}`; }).join("\n") +
     (workspace
       ? `\n团队在独立的 repo 工作区 ${workspace.path}，每个项目都开了分支 ${workspace.branch}，不会动你的工作区。完成后组长会汇报改了哪些项目和提交，上传由用户做。`
       : made.length ? `\n团队在独立的 git 工作区里，不会动你的目录：${made.map(({ path, branch }) => `${path}（分支 ${branch}）`).join("、")}。${proposal.dirty ? "你的目录有没提交的改动，它们不在团队的工作区里。" : ""}完成后组长会汇报分支，由你和用户决定怎么合并。` : "");
@@ -616,12 +730,24 @@ async function restore(id, width, height) {
   const team = numbered(saved.team, taken);
   await Promise.all(saved.members.filter(({ worktree }) => worktree).map(({ worktree }) => ensureWorktree(worktree)));
   const again = (agent) => ({ ...agent, dir: statSync(agent.dir, { throwIfNoEntry: false })?.isDirectory() ? agent.dir : (parseTree(agent.worktree).root ?? homedir()), conversation: conversationExists(agent.type, agent.conversation) ? agent.conversation : undefined });
-  const members = saved.members.map(again);
+  // The model each one had, as long as it can still start; else the current settings, and said so.
+  const once = onceChoices(`restore:${id}`);
+  const members = saved.members.map(again).map((member) => {
+    const key = roleKey(member);
+    if (once[member.name]) return { ...member, key, ...chooseModel({ ...member, key }, once[member.name]) };
+    if (member.model === undefined) return { ...member, key, ...chooseModel({ ...member, key }) };
+    const before = { model: member.model, effort: member.effort ?? "" };
+    const checked = checkModel(member.type, before);
+    if (checked.ok) return { ...member, key, ...before, modelSource: "saved", modelNote: "", modelSet: MEMBER_TYPES.includes(member.type) };
+    const now = chooseModel({ ...member, key });
+    return { ...member, key, ...now, modelNote: [`原来的模型 ${modelLabel(before)} 不能用（${checked.note}），改用当前设置 ${modelLabel(now)}`, now.modelNote].filter(Boolean).join("；") };
+  });
+  dropOnce(`restore:${id}`);
   // A repo workspace that is gone is not made again: the members work in the leader's directory.
   const gone = [...new Set(saved.members.map(({ worktree }) => parseTree(worktree)).filter(({ kind, path }) => kind === KIND && !isDirectory(path)).map(({ path }) => path))];
   for (const path of gone) untrust(path);
   const trustNote = trustClaudeMembers(members);
-  const list = members.map(({ name, lead, role, conversation }) => `- ${name}${lead ? "（组长）" : ""}：${role}${conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
+  const list = members.map((member) => `- ${member.name}${member.lead ? "（组长）" : ""}（${member.type}${modelText(member)}）：${member.role}${member.conversation ? "" : "（找不到原来的对话，重新开始）"}`).join("\n");
   const reason = saved.paused ? "团队之前被用户暂停了，现在" : saved.leader.server === server ? "团队之前关闭了，现在" : "电脑或 tmux 重启过，";
   const missing = gone.length ? `团队的 repo 工作区 ${gone.join("、")} 不在了，成员暂时回到你的目录；需要隔离就重新组队。\n` : "";
   const news = `${reason}用户在 AI中心里恢复了「${team}」团队。你是它的领导，成员正在启动：\n${list}\n${missing}之前发出、还没有回复的任务都已作废。现在先不要派活：看一下项目的实际进度，告诉用户做到哪了、接下来打算怎么安排，等用户同意后再把任务交给组长（to=${team}，user_said 填空字符串）。${trustNote ? `\n${trustNote}` : ""}`;
@@ -656,7 +782,9 @@ async function restore(id, width, height) {
       .filter(Boolean)
       .join("\n");
   };
-  await openMembers({ id, team, leader }, members, text, () => {});
+  const opened = [];
+  await openMembers({ id, team, leader }, members, text, (member, pane) => opened.push({ ...member, pane }));
+  watchStarts(leader, (await show(leader, "#{@agent_name}").catch(() => "")) || "领导", team, opened);
   await saveTeams(server);
   console.log(leader);
 }
@@ -741,6 +869,7 @@ async function plans() {
 }
 
 async function refuse(id) {
+  dropOnce(String(id));
   const { proposal } = await request({ action: "settle", id: Number(id), tmux: server });
   if (proposal) await tell(proposal.lead, proposal.from, `用户拒绝了「${proposal.team}」的组队申请（#${proposal.id}），没有打开任何成员。不要再次申请，除非用户要求；可以自己完成，或者问用户想怎么做。`);
 }
@@ -770,7 +899,7 @@ async function done(pane) {
   console.log(await onTeamDone({ server, pane, report: readFileSync(0, "utf8"), tell }));
 }
 
-const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, save: () => saveTeams(server), "claude-trust-sweep": () => {
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, stale, done, model: setModel, watch, save: () => saveTeams(server), "claude-trust-sweep": () => {
   const { removed, notes } = sweepClaudeTrust();
   for (const path of removed) console.log(`removed ${path}`);
   for (const note of notes) console.error(note);
