@@ -9,6 +9,7 @@ PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
 test_lock
 TEST_DIR="$(mktemp -d /tmp/agent-waiting.XXXXXX)" # short, because socket paths are limited
+unset CLAUDE_CONFIG_DIR
 unset TMUX TMUX_PANE
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 # A round of checks every 2 seconds, and the user is reminded of a question after 3.

@@ -12,6 +12,7 @@ if [[ "$(tmux list-commands new-pane 2>/dev/null)" != *'-X x-position'* ]]; then
   exit 0
 fi
 TEST_DIR="$(mktemp -d /tmp/agent-team.XXXXXX)"
+export CLAUDE_CONFIG_DIR="$TEST_DIR/claude-config"
 unset TMUX TMUX_PANE
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" CODEX_HOME="${TEST_DIR}/codex" AGENT_MSG_SELF_CHECK=0

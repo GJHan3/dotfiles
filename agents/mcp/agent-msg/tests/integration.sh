@@ -11,6 +11,7 @@ if [[ "$(tmux list-commands new-pane 2>/dev/null)" != *'-X x-position'* ]]; then
 fi
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 TEST_DIR="$(mktemp -d /tmp/agent-integration.XXXXXX)"
+unset CLAUDE_CONFIG_DIR
 export HOME="$TEST_DIR/home" AGENT_MSG_STATE_DIR="$TEST_DIR/state" AGENT_MSG_SELF_CHECK=0
 export XDG_CONFIG_HOME="$TEST_DIR/config" CODEX_HOME="$TEST_DIR/codex"
 t() { tmux -u -S "$TEST_DIR/socket" "$@"; }

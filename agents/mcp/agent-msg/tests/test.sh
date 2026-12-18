@@ -6,6 +6,7 @@ PROGRAM_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
 test_lock
 TEST_DIR="$(mktemp -d /tmp/agent-msg.XXXXXX)" # short, because socket paths are limited
+export CLAUDE_CONFIG_DIR="$TEST_DIR/claude-config"
 unset TMUX TMUX_PANE
 export TMUX_TMPDIR="$TEST_DIR" AGENT_MSG_STATE_DIR="${TEST_DIR}/state" AGENT_MSG_EXPIRE=120 AGENT_MSG_REMIND=3 AGENT_MSG_CHECK=2 AGENT_MSG_SELF_CHECK=0
 export XDG_CONFIG_HOME="${TEST_DIR}/config" # not the machines that the user allowed
