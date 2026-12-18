@@ -206,3 +206,31 @@ if (phase === "verdicts") {
     }
   }
 }
+
+// Keep the screen deterministic when switching width or color mode.
+if (phase === "cards") {
+  const round = team + "-42", question = 42;
+  const example = {
+    roles: ["tester"], source: { round, team, name: "复盘", refs: ["#" + question, "E12", "E14"] },
+    target: "stuck", guards: ["duration", "messages", "rule_chars"], window: 3,
+    history: [], seen: [], rounds: [], proposed: Date.now(), added: Date.now(),
+  };
+  saveRules({ next: 4, rules: [
+    { ...example, id: "R1", text: "开始前先核对消息投递记录", added: null, status: "proposed" },
+    { ...example, id: "R2", text: "检查消息清单", status: "harmful", verdict: "harmful", evidence: "耗时增加" },
+    { ...example, id: "R3", text: "核对测试范围", status: "trial", seen: ["one", "two"] },
+  ] });
+}
+if (phase === "check") {
+  const [, , , , , id, status] = process.argv;
+  await waitFor(() => status === "kept" ? rule(id).kept : rule(id).status === status, id + " " + status);
+}
+if (phase === "click") {
+  const { widthOf } = await import("../markdown.mjs");
+  const text = process.argv[5];
+  const rows = readFileSync(0, "utf8").split("\n");
+  const y = rows.findIndex((row) => row.includes(text));
+  assert(y >= 0, text);
+  const prefix = rows[y].slice(0, rows[y].indexOf(text));
+  console.log((widthOf([["text", prefix]]) + 1) + ";" + (y + 1));
+}

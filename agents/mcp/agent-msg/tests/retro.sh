@@ -4,6 +4,13 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/test-lock.bash"
 test_lock
 source "$(dirname "$0")/team-fixture.bash"
+# The real Edit popup in this private server uses a deterministic editor.
+export EDITOR="$TEST_DIR/bin/edit-rule" VISUAL="$TEST_DIR/bin/edit-rule"
+cat >"$EDITOR" <<'EDITOR'
+#!/bin/sh
+printf '%s\n' '核对投递时间' >"$1"
+EDITOR
+chmod +x "$EDITOR"
 start_sidebar_team 复盘
 lead="$(member 架构)"
 id="$(t display-message -pt "$lead" '#{@team_id}')"
@@ -42,4 +49,62 @@ for pane in "$old" "$(member 开发)"; do
 done
 run_retro limit "$button"
 run_retro verdicts
+# Click in pane coordinates. Count terminal cells, not bytes or JS string length.
+click() {
+  local place
+  wait_sidebar "$1"
+  place="$(t capture-pane -pt "$button" | run_retro click "$1")" || fail "cannot locate $1"
+  t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+}
+check_view() {
+  local view text
+  wait_sidebar "$1"
+  view="$(t capture-pane -pt "$button")"
+  for text in "$@"; do expect "$mode/$width" "$view" "$text"; done
+  node "$PROGRAM_DIR/tests/screen.mjs" "$width" "$mode/$1" 0 edges <<<"$view" || fail "$view"
+  if [[ $mode == NO_COLOR && "$(t capture-pane -ept "$button")" == *[34]8\;[25]\;* ]]; then
+    fail "colors with NO_COLOR at $width columns"
+  fi
+}
+t select-window -t work:0
+for mode in color NO_COLOR; do
+  if [[ $mode == NO_COLOR ]]; then
+    msg sidebar work:0
+    t set-environment -g NO_COLOR 1
+    msg sidebar work:0
+    button="$(sidebar)"
+  fi
+  for width in 26 36 60; do
+    run_retro cards
+    t resize-pane -t "$button" -x "$width"
+    sleep 1
+    [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
+    check_view '复盘提议' '依据' '目标' '相同目标' '✓' '✎' '✗' '建议撤销' '耗时增加' 'Revoke' 'Keep'
+    if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[✎' '[✗'; fi
+    if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
+    click '🔧'
+    check_view '🔧 设置' '规则' 'trial' 'stuck'
+    click 'R3'
+    check_view '核对测试范围' '依据' 'Revoke'
+    click 'Revoke'
+    run_retro check R3 revoked
+    t send-keys -t "$button" -l $'\e[<0;2;1M\e[<0;2;1m'
+    wait_sidebar '复盘提议'
+    if [[ $width == 36 ]]; then
+      click '✎'
+      wait_sidebar '核对投递时间'
+    fi
+    if [[ $mode == color ]]; then
+      click '✓'
+      run_retro check R1 trial
+      click 'Keep'
+      run_retro check R2 kept
+    else
+      click '✗'
+      run_retro check R1 rejected
+      click 'Revoke'
+      run_retro check R2 revoked
+    fi
+  done
+done
 echo "agent-msg retrospective tests passed"
