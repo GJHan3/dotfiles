@@ -407,3 +407,41 @@ B. 不再静默跳过：
 
 ## 完成标准（本任务也按新规则，只跑相关项）
 syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试文件、integration.sh、roles.sh（专家文件改了）、`git diff --check`。不跑全套。
+
+# 设计：修 CI 的 ShellCheck 和 Ubuntu 20.04 容器 job（任务 #914）
+
+## 1. ShellCheck
+- 本机用测试专用的临时 ShellCheck：从 koalaman/shellcheck 官方 GitHub Release 动态取最新版的 linux.x86_64 静态包，解到 scratch 目录，只通过 PATH 前置使用；不 sudo、不进 ~/.local/bin。
+- 修掉 `shellcheck -S error` 报的全部问题；不改 syntax.sh 的判定。确需 `# shellcheck disable=SCxxxx` 时只加在那一行上并写原因。
+- 文件边界：agents/mcp/agent-msg/tests/sidebar.sh 和 sidebar.mjs 属于界面重设计团队，若报错在那里，只记录，不改，回复里列出交给领导转。
+
+## 2. focal 容器 job
+- actions/setup-node 装的 Node（来自 actions/node-versions 的构建）在 glibc 2.31 上退出 127；bootstrap 自己的兜底（nodejs.org 官方 tar，必要时 unofficial-builds glibc-217）在 20.04 容器里已验证能跑（#828）。
+- 改法：去掉 setup-node，改为在容器里运行 `./bootstrap.sh --only node`（走 requirements.tsv 的 install_node_official_tarball，版本动态解析），再 `echo "$HOME/.local/bin" >> "$GITHUB_PATH"` 并 `node --version`。这样 CI 同时验证了 20.04 上的 Node 兜底安装。注释写清为什么不用 setup-node。
+- 若 `--only node` 在容器 root 下有问题（HOME、sudo），优先修 bootstrap 让它在 root 下也能工作，而不是在 CI 里绕开；无法修时再考虑直接 source 调用 install_node_official_tarball，并回复说明。
+- 验证：本机 docker ubuntu:20.04 按 ci.yml 的步骤（root、DEBIAN_FRONTEND/TZ、先装前提再复制仓库）跑一遍：安装前提 → `./bootstrap.sh --only node` → syntax.sh → smoke.sh → `./bootstrap.sh --dry-run`；用完删容器。可以给 bootstrap/tests/ubuntu-focal.sh 加一个 `--ci` 模式复现这几步（测试成员的文件，由测试成员加）。
+
+## 分工
+- 研发：ShellCheck 报的源文件（除 sidebar.sh/sidebar.mjs）、.github/workflows/ci.yml、bootstrap/ 下实现（若需修 root 下的问题）。
+- 测试：bootstrap/tests/ 下的测试脚本（syntax.sh 的判定不改；ubuntu-focal.sh 加 --ci）。
+
+## 完成标准（相关测试）
+带临时 ShellCheck 的 syntax.sh 通过（报告 warning 数）；smoke.sh；ubuntu-focal.sh --ci（容器内按 CI 步骤）通过；git diff --check。
+
+## 追加：默认安装 GitHub CLI（领导 #918，排在 CI 修复之后）
+- tools.tsv：`gh|brew|gh|gh|--version|macos|GitHub CLI|` 和 `gh|custom|github-release|gh|--version|ubuntu|GitHub CLI latest|`；Ubuntu 侧在 run_ubuntu_release_installers 里和 lazygit 等一样调用 `install_gh_ubuntu`（一行包装 install_github_release，与 install_tmux_ubuntu 同级）。dependencies.tsv：`gh|curl`。
+- 资产：`gh_{version}_linux_amd64.tar.gz` / `gh_{version}_linux_arm64.tar.gz`，里面是 `gh_<v>_linux_amd64/bin/gh`；unpack_github_release 已用 find 找二进制，带目录的资产不用改。
+- 通用能力扩展：install_github_release 支持可选的前置参数 `--checksums <资产名模板>`（同样替换 {version}），传给 unpack_github_release；后者下载该文件，取与资产名完全匹配的那行 sha256，用 `sha256sum`（Linux）或 `shasum -a 256`（macOS）校验下载的包，不匹配或找不到那一行就失败（不安装、不替换已有二进制）。不传时行为不变。gh 用 `--checksums "gh_{version}_checksums.txt"`。
+- 已装判断：沿用 should_install_cmd / release_is_current（`gh --version` 输出 `gh version X.Y.Z (日期)`，现有正则能匹配）。本机已有官方 ~/.local/bin/gh：是最新时跳过；测试不得覆盖或删除它（真实安装只在容器里）。
+- CI：ubuntu-install job 的 `--only` 列表和 “Run installed tools” 循环加 gh。
+- README：软件列表加 gh，装完后运行 `gh auth login`。收尾提示（workflow.sh print_post_install_notes）加一条：有 gh 且 `gh auth status` 失败时 [NEXT] 提示 `gh auth login`。
+- smoke.sh：--list 有 gh 两行；`--dry-run --only gh` 在 ubuntu/macos 下分别是 custom github-release 和 brew gh，且带 curl（ubuntu）；checksum 校验用替身（本地文件 + 假 checksums）测：匹配时安装、不匹配时失败且不替换已有二进制、找不到行时失败。
+- 相关测试：syntax.sh（带 ShellCheck）、smoke.sh、--list、--dry-run --only gh（本机、ubuntu、macos）、git diff --check；容器里可加一次 `./bootstrap.sh --only gh` 真实安装验证。
+
+## 改范围：不再支持 Ubuntu 20.04（领导 #934，用户决定“全部去掉，不再支持 20.04”）
+本节替代上面 #808 设计和 #914 第 2 项（focal job）的内容；#808 那几节保留作历史，以本节为准。
+- 删除：ci.yml 的 ubuntu-focal job；bootstrap/tests/ubuntu-focal.sh（含 --ci）；bootstrap/requirements.tsv、REQUIREMENTS_MANIFEST 及 validate_manifests 里的检查、tool_requirement_unmet、install_tool_or_fallback、dry-run 的 glibc 标注；lib/core.sh 的 glibc_version、os_release_version、version_at_least 和两个 OVERRIDE 变量（别处仍在用的保留并说明）；install_neovim_compat 和 neovim-releases；unofficial-builds glibc-217 路径（NODE_UNOFFICIAL_URL）；smoke.sh 里对应用例；README/AGENTS.md 里 20.04 的说明，README 改为“支持 Ubuntu 22.04 及以上”。
+- 保留：node 版本解析只认正式版；agent-mcp 没有 node 时记失败；git symbolic-ref 写法和 /proc/PID/cmdline 的测试改动。
+- 保留并收窄：NodeSource 失败后删掉它的源、改装 nodejs.org 官方 tar（install_node_official_tarball，去掉 glibc-217 部分）。理由：22.04+ 上 NodeSource 也会失败（网络、源或 key 出问题、新大版本的包暂缺），而发行版 nodejs 远低于 NODE_MIN_MAJOR，不能当兜底；官方 tar 是唯一能装上满足版本的办法。调用点只剩“NodeSource 失败”这一处，ubuntu.sh 里 node 和 neovim 恢复为直接调用原安装器。
+- 其余照旧：SC1087 修复和 3 处 warning；gh 加进清单（含 --checksums）。
+- 相关检查：syntax.sh（带临时 ShellCheck）、smoke.sh、--list、--dry-run（默认、--only node,neovim,gh；本机、ubuntu、macos）、git diff --check。不做真实安装。

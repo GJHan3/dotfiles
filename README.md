@@ -114,7 +114,7 @@ only after its installed version matches the resolved stable release.
 
 `bootstrap.sh` can:
 
-- install `git`, `zsh`, `tmux`, `neovim`, `ripgrep`, `fd`, `fzf`, `lazygit`,
+- install `git`, `zsh`, `tmux`, `neovim`, `ripgrep`, `fd`, `fzf`, `lazygit`, `gh`,
   `stylua`, `yazi`, `sshfs`, `node`, `codex`, `claude`,
   `agy`,
   `lark-cli`, and `whiteboard-cli`, and optionally `tailscale` (`--with tailscale`)
@@ -145,8 +145,6 @@ does not remove it.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the same checks on Ubuntu and macOS
 for every push and weekly, and performs a real install of selected tools on Ubuntu.
-Because GitHub no longer offers Ubuntu 20.04 runners, a separate job runs the checks and
-the install plan in an `ubuntu:20.04` container.
 Release lookups use `GITHUB_TOKEN` when it is set, to avoid anonymous API limits.
 
 For Yazi's `sshfs.yazi` workflow, `bootstrap.sh` also installs the platform SSHFS
@@ -156,8 +154,8 @@ dependency:
   published, and otherwise builds the newest SSHFS release from source; the
   source build is installed under `~/.local` and removed once the official package
   is installed; the installed version is read from `sshfs -V`
-- Ubuntu/Debian: installs the `sshfs` package; standalone Neovim, LazyGit, Yazi,
-  and StyLua release binaries are checked with `--version` before activation
+- Ubuntu/Debian: installs the `sshfs` package; standalone Neovim, LazyGit, GitHub CLI,
+  Yazi, and StyLua release binaries are checked with `--version` before activation
   under `~/.local` to avoid unnecessary writes to `/opt` and `/usr/local`
 
 After bootstrap, follow the highlighted terminal prompts from `bootstrap.sh`.
@@ -170,7 +168,8 @@ script now prints a `[WARN]` block so the missing command is obvious.
 Typical follow-up commands are `codex` or `codex login` for Codex CLI
 authentication, `lark-cli config init --new` and optional `lark-cli auth login`
 for Lark CLI setup, `whiteboard-cli --help` to verify the whiteboard renderer,
-`claude` for Claude Code,
+`claude` for Claude Code, `gh auth login` to sign in to the GitHub CLI (bootstrap
+asks for it with `[NEXT]` while `gh auth status` fails),
 `sudo tailscale up` on Linux or `open -a Tailscale` on macOS to join the tailnet, `tailscale status` to
 list devices, and `proxy_on` if you want to enable the local proxy manually.
 Proxy is off by default. If the running tmux server is older or newer than the installed
@@ -261,8 +260,9 @@ machine, not just this machine itself.
 - macOS and Ubuntu install the same tools; only platform helpers differ, and the smoke
   test fails when a tool is declared for just one platform. Each CI run, including the
   weekly one, lists the versions both platforms get and warns about large differences. Ubuntu takes `tmux` (from
-  the official `tmux/tmux-builds`), `fzf`, `neovim`, `lazygit`, `yazi`, and `stylua`
-  from GitHub releases, because apt versions are much older. After the new `tmux` or
+  the official `tmux/tmux-builds`), `fzf`, `neovim`, `lazygit`, `gh`, `yazi`, and `stylua`
+  from GitHub releases, because apt versions are much older. The GitHub CLI archive is
+  checked against the SHA-256 in the release's checksums file before it is installed. After the new `tmux` or
   `fzf` works, bootstrap removes the old apt copy unless another package needs it.
 - `ffmpeg` and `poppler` provide Yazi's video and PDF previews.
 - `agy` is the Google Antigravity CLI. On macOS it is installed from the
@@ -281,19 +281,7 @@ machine, not just this machine itself.
   bootstrap skills installer; application configuration and login remain manual.
 - Machine-specific overrides can go in `~/.config/zsh/local/*.zsh`.
 - Private environment variables can go in `~/.zsh.secrets`.
-- `bootstrap.sh` supports macOS and Ubuntu/Debian; on Ubuntu, 20.04 and newer.
-  Tools whose usual build needs a newer system are listed with the minimum glibc in
-  `bootstrap/requirements.tsv`; on an older system bootstrap installs them another
-  way, or skips them with a `[WARN]`, and the dry-run plan says which. Check another
-  glibc with `BOOTSTRAP_GLIBC_VERSION_OVERRIDE=2.31 ./bootstrap.sh --dry-run`.
-- Known limits on Ubuntu 20.04 (glibc 2.31):
-  - Neovim comes from the Neovim project's builds for older systems
-    (`neovim/neovim-releases`, glibc 2.17), because its usual Linux build needs glibc 2.34.
-  - Node.js comes from the official nodejs.org binary under `~/.local/opt` instead of
-    NodeSource, whose packages need glibc 2.34 from Node.js 27 on; where that binary does
-    not run either, from the glibc 2.17 build of unofficial-builds.nodejs.org (x64 only).
-  - Packages from apt are the old 20.04 versions, for example ripgrep 11, fd 7, git 2.25,
-    ImageMagick 6, FFmpeg 4, and Python 3.8. Bootstrap does not replace them.
+- `bootstrap.sh` supports macOS and Ubuntu/Debian; on Ubuntu, 22.04 and newer.
 - For private network access, `bootstrap.sh --only tailscale` installs Tailscale from the
   official stable package source: the standalone macOS package on macOS, and the
   official Tailscale apt repository on Ubuntu/Debian. It does not authenticate

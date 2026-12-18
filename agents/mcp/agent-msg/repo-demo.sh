@@ -198,6 +198,7 @@ setup() {
   echo "repo-demo.sh $(date '+%Y-%m-%d %H:%M:%S')" >"$MARKER"
   local remotes="$DEMO_DIR/remotes" seeds="$DEMO_DIR/.seeds"
   mkdir -p "$remotes" "$seeds"
+  # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
   echo "建本地“远端”：$remotes"
   for name in $PROJECTS manifest; do
     seed="$seeds/$name"
@@ -220,8 +221,10 @@ setup() {
   echo
   echo "下一步："
   echo "  1. 在自己的 tmux 里新开一个窗口：cd $DEMO_DIR/workspace/kernel-demo"
+  # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
   echo "  2. 开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”；在 AI中心 的申请卡片上点 Review，"
   echo "     镜像选 $DEMO_DIR/mirror，再点 Open。"
+  # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
   echo "完整步骤见 docs/agent-msg.md 的“repo 工作区隔离 / 怎么试”。"
 }
 

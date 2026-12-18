@@ -82,26 +82,24 @@ if "$BOOTSTRAP_ENTRY" --link --with tailscale > "${TEST_TMP_DIR}/link-with.txt" 
   fail "--link was combined with --with"
 fi
 assert_contains "${TEST_TMP_DIR}/link-with.txt" '--link cannot be combined with.*--with'
-# A tool that needs a newer glibc than this system has is marked in the plan: with the way it is
-# installed instead, or as skipped. With a new enough glibc, nothing is marked.
-for glibc in 2.31 2.39; do
-  plan="${TEST_TMP_DIR}/glibc-${glibc}.txt"
-  BOOTSTRAP_OS_OVERRIDE=ubuntu BOOTSTRAP_GLIBC_VERSION_OVERRIDE=$glibc "$BOOTSTRAP_ENTRY" --dry-run --only node,neovim > "$plan" ||
-    fail "the plan with glibc ${glibc} failed"
-  assert_contains "$plan" '^[[:space:]]+node[[:space:]]'
-  assert_contains "$plan" '^[[:space:]]+neovim[[:space:]]'
-  if [[ $glibc == 2.31 ]]; then
-    assert_contains "$plan" '^[[:space:]]+node[[:space:]].*\(glibc 2\.31 < [0-9.]+: via [A-Za-z_][A-Za-z0-9_]*\)'
-    assert_contains "$plan" '^[[:space:]]+neovim[[:space:]].*\((glibc 2\.31 < [0-9.]+: via [A-Za-z_][A-Za-z0-9_]*|skipped: needs glibc [0-9.]+)\)'
-  else
-    assert_not_contains "$plan" '\(glibc [0-9.]+ < |\(skipped: needs glibc'
-  fi
-done
 "$BOOTSTRAP_ENTRY" --list > "${TEST_TMP_DIR}/list-default.txt"
 assert_contains "${TEST_TMP_DIR}/list-default.txt" '^NAME[[:space:]]+KIND[[:space:]]+PLATFORM[[:space:]]+DEFAULT[[:space:]]'
 assert_contains "${TEST_TMP_DIR}/list-default.txt" '^tailscale[[:space:]]+custom[[:space:]]+all[[:space:]]+no[[:space:]]'
 assert_contains "${TEST_TMP_DIR}/list-default.txt" '^git[[:space:]]+(brew|apt)[[:space:]]+(macos|ubuntu)[[:space:]]+yes[[:space:]]'
 assert_not_contains "${TEST_TMP_DIR}/list-default.txt" '^git[[:space:]]+(brew|apt)[[:space:]]+(macos|ubuntu)[[:space:]]+no[[:space:]]'
+
+# The GitHub CLI is installed by default: Homebrew on macOS, its GitHub release on Ubuntu.
+assert_contains "${TEST_TMP_DIR}/list-default.txt" '^gh[[:space:]]+brew[[:space:]]+macos[[:space:]]+yes[[:space:]]+gh[[:space:]]'
+assert_contains "${TEST_TMP_DIR}/list-default.txt" '^gh[[:space:]]+custom[[:space:]]+ubuntu[[:space:]]+yes[[:space:]]+github-release[[:space:]]'
+[[ "$(grep -c '^gh[[:space:]]' "${TEST_TMP_DIR}/list-default.txt")" -eq 2 ]] || fail "--list does not have exactly two gh rows"
+plan="${TEST_TMP_DIR}/ubuntu-gh.txt"
+BOOTSTRAP_OS_OVERRIDE=ubuntu "$BOOTSTRAP_ENTRY" --dry-run --only gh > "$plan" || fail "--only gh failed on ubuntu"
+assert_contains "$plan" '^[[:space:]]+gh[[:space:]]+custom[[:space:]]+github-release[[:space:]]'
+assert_contains "$plan" '^[[:space:]]+curl[[:space:]]+apt[[:space:]]'
+plan="${TEST_TMP_DIR}/macos-gh.txt"
+BOOTSTRAP_OS_OVERRIDE=macos "$BOOTSTRAP_ENTRY" --dry-run --only gh > "$plan" || fail "--only gh failed on macos"
+assert_contains "$plan" '^[[:space:]]+gh[[:space:]]+brew[[:space:]]+gh[[:space:]]'
+assert_not_contains "$plan" 'github-release'
 
 # Every tool must be managed on both platforms, except helpers only one of them needs:
 # SSHFS build tools and the input-method switcher on macOS, system packages on Ubuntu.
@@ -662,15 +660,62 @@ done
   assert_not_contains "${TEST_TMP_DIR}/ask-git.txt" 'Git user\.name \(Enter to skip\)'
 )
 
-# A row of requirements.tsv with the wrong number of fields is refused, and says so.
-printf '%s\n' '# a broken row' 'neovim|glibc' > "${TEST_TMP_DIR}/invalid-requirements.tsv"
-original_requirements_manifest=$REQUIREMENTS_MANIFEST
-REQUIREMENTS_MANIFEST="${TEST_TMP_DIR}/invalid-requirements.tsv"
-if validate_manifests > "${TEST_TMP_DIR}/invalid-requirements.txt" 2>&1; then
-  fail "a requirements row with 2 fields was accepted"
-fi
-assert_contains "${TEST_TMP_DIR}/invalid-requirements.txt" '[Rr]equirements.*row 2.*expected [0-9]+ fields, found 2'
-REQUIREMENTS_MANIFEST=$original_requirements_manifest
 validate_manifests > /dev/null 2>&1 || fail "the manifests of the repository are not valid"
+
+# The GitHub CLI release is installed only when its checksums file has a line for exactly
+# this archive with the same sha256; otherwise the gh already there stays. A test HOME, and
+# a curl that serves local files for the release URLs: nothing is downloaded or installed here.
+real_gh="$(command -v gh 2> /dev/null || true)"
+real_gh_sum="$([[ -z "$real_gh" ]] || cksum < "$real_gh")"
+gh_fixture="${TEST_TMP_DIR}/gh-release"
+gh_home="${TEST_TMP_DIR}/gh-home"
+mkdir -p "${gh_fixture}/gh_2.99.0_linux_amd64/bin" "$gh_home"
+printf '#!/bin/sh\necho "gh version 2.99.0 (2030-01-01)"\n' > "${gh_fixture}/gh_2.99.0_linux_amd64/bin/gh"
+chmod +x "${gh_fixture}/gh_2.99.0_linux_amd64/bin/gh"
+tar -C "$gh_fixture" -czf "${gh_fixture}/gh_2.99.0_linux_amd64.tar.gz" gh_2.99.0_linux_amd64
+gh_sha="$({ sha256sum "${gh_fixture}/gh_2.99.0_linux_amd64.tar.gz" 2> /dev/null ||
+  shasum -a 256 "${gh_fixture}/gh_2.99.0_linux_amd64.tar.gz"; } | awk '{print $1}')"
+[[ "$gh_sha" =~ ^[0-9a-f]{64}$ ]] || fail "no sha256 of the test archive"
+other_sha="$(printf '%064d' 0)"
+# install_gh <checksums file content>: the exit status of install_gh_ubuntu.
+install_gh() (
+  printf '%b' "$1" > "${gh_fixture}/gh_2.99.0_checksums.txt"
+  HOME=$gh_home
+  should_install_cmd() { true; }
+  need_apt_package() { return 1; }
+  detect_arch() { echo x86_64; }
+  latest_github_version() { echo 2.99.0; }
+  curl() {
+    local url="" out=""
+    while (($#)); do
+      case "$1" in
+        -o) out=$2; shift 2 ;;
+        http*) url=$1; shift ;;
+        *) shift ;;
+      esac
+    done
+    printf '%s\n' "$url" >> "${TEST_TMP_DIR}/gh-urls.txt"
+    [[ "$url" == https://github.com/cli/cli/releases/download/v2.99.0/* && -f "${gh_fixture}/${url##*/}" ]] || return 22
+    if [[ -n "$out" ]]; then cp "${gh_fixture}/${url##*/}" "$out"; else cat "${gh_fixture}/${url##*/}"; fi
+  }
+  install_gh_ubuntu
+) >> "${TEST_TMP_DIR}/gh-install.txt" 2>&1
+install_gh "${other_sha}  gh_2.99.0_linux_arm64.tar.gz\n${gh_sha}  gh_2.99.0_linux_amd64.tar.gz\n" ||
+  fail "gh was not installed with a matching checksum: $(cat "${TEST_TMP_DIR}/gh-install.txt")"
+[[ "$("${gh_home}/.local/bin/gh" --version)" == *2.99.0* ]] || fail "the gh release was not installed"
+assert_contains "${TEST_TMP_DIR}/gh-urls.txt" '/v2\.99\.0/gh_2\.99\.0_checksums\.txt$'
+assert_contains "${TEST_TMP_DIR}/gh-urls.txt" '/v2\.99\.0/gh_2\.99\.0_linux_amd64\.tar\.gz$'
+printf '#!/bin/sh\necho "gh version 2.0.0 (2020-01-01)"\n' > "${gh_home}/.local/bin/gh"
+cp "${gh_home}/.local/bin/gh" "${TEST_TMP_DIR}/gh-old"
+if install_gh "${other_sha}  gh_2.99.0_linux_amd64.tar.gz\n"; then
+  fail "gh was installed with a checksum that does not match"
+fi
+cmp -s "${gh_home}/.local/bin/gh" "${TEST_TMP_DIR}/gh-old" || fail "a bad checksum replaced the installed gh"
+# The right sha256 for another file name does not count.
+if install_gh "${gh_sha}  gh_2.99.0_linux_amd64.tar.gz.sbom\n${other_sha}  gh_2.99.0_linux_arm64.tar.gz\n"; then
+  fail "gh was installed without a checksum line for its archive"
+fi
+cmp -s "${gh_home}/.local/bin/gh" "${TEST_TMP_DIR}/gh-old" || fail "a missing checksum replaced the installed gh"
+[[ -z "$real_gh" || "$(cksum < "$real_gh")" == "$real_gh_sum" ]] || fail "the gh of this machine was changed"
 
 echo "bootstrap smoke tests passed"
