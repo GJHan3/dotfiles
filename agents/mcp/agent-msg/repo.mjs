@@ -2,55 +2,285 @@
 // of the leader's workspace and a mirror that the user downloaded. team.mjs makes it in the
 // background, and the sidebar shows how far it is. Nothing here runs when it is imported, because
 // the sidebar imports it too. See docs/design.md.
-import { file } from "./common.mjs";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { accessSync, appendFileSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
+import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
+import { file, readJson } from "./common.mjs";
 
 // The fourth field of "@team_worktree" for a repo workspace; a git work tree has none.
 export const KIND = "repo";
 export const workspaceSpec = (root, path, branch) => [root, path, branch, KIND].join("‖");
 
+// A team name as a directory and a branch name; the same for git work trees.
+export const teamSlug = (team) => team.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/\.{2,}/g, ".").replace(/^[-.]+|[-.]+$/g, "").replace(/\.lock$/, "") || "team";
+
+const isDirectory = (path) => Boolean(statSync(path, { throwIfNoEntry: false })?.isDirectory());
+
 // The repo workspace that a directory is in: the nearest one above that has .repo/manifests.git,
 // with symbolic links resolved, or "" when there is none.
 export function findWorkspace(dir) {
-  throw new Error("not implemented");
+  let here;
+  try {
+    here = realpathSync(dir);
+  } catch {
+    return "";
+  }
+  for (;;) {
+    if (isDirectory(join(here, ".repo/manifests.git"))) return here;
+    const up = dirname(here);
+    if (up === here) return "";
+    here = up;
+  }
+}
+
+const gitConfig = (path, key) =>
+  new Promise((resolve) => execFile("git", ["config", "--file", path, "--get", key], { timeout: 10000 }, (error, stdout) => resolve(error ? "" : stdout.trim())));
+const gitConfigSync = (path, key) => {
+  try {
+    return execFileSync("git", ["config", "--file", path, "--get", key], { timeout: 5000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
+};
+
+// The manifest file that a workspace uses: .repo/manifest.xml includes it, or, made by an older
+// repo, is a link to it.
+function manifestName(root) {
+  const path = join(root, ".repo/manifest.xml");
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return relative(join(root, ".repo/manifests"), resolve(dirname(path), readlinkSync(path)));
+  const text = readFileSync(path, "utf8");
+  return text.match(/<include\s+name="([^"]+)"/)?.[1] ?? "";
 }
 
 // What the team needs to make the same workspace: { root, url, branch, manifest, groups,
 // localManifests, problem }. It never throws; problem tells what could not be read.
 export async function readWorkspace(root) {
-  throw new Error("not implemented");
+  const workspace = { root, url: "", branch: "", manifest: "", groups: "", localManifests: [], problem: "" };
+  try {
+    const config = join(root, ".repo/manifests.git/config");
+    workspace.url = await gitConfig(config, "remote.origin.url");
+    workspace.branch = (await gitConfig(config, "branch.default.merge")).replace(/^refs\/heads\//, "");
+    workspace.groups = await gitConfig(config, "manifest.groups");
+    workspace.manifest = manifestName(root);
+    const locals = join(root, ".repo/local_manifests");
+    workspace.localManifests = isDirectory(locals) ? readdirSync(locals).filter((name) => name.endsWith(".xml")).sort() : [];
+    if (!workspace.url) workspace.problem = "manifest 仓库没有 remote.origin.url";
+    else if (!workspace.branch) workspace.problem = "manifest 仓库没有 branch.default.merge（不是按分支 repo init 的）";
+    else if (!workspace.manifest) workspace.problem = ".repo/manifest.xml 里找不到用的是哪个 manifest";
+  } catch (error) {
+    workspace.problem = String(error.message).split("\n")[0].slice(0, 200);
+  }
+  return workspace;
+}
+
+// Whether there is a project, a *.git directory outside .repo, at most three levels down.
+function hasProject(dir, depth = 1) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  const dirs = entries.filter((entry) => entry.isDirectory() && entry.name !== ".repo");
+  if (dirs.some(({ name }) => name.endsWith(".git"))) return true;
+  return depth < 3 && dirs.some(({ name }) => hasProject(join(dir, name), depth + 1));
 }
 
 // Whether a directory is a mirror made by "repo init --mirror": { ok, note }. Quick enough to call
 // whenever the sidebar draws. url is the manifest of the leader's workspace.
+const checked = new Map(); // "dir url" -> { time, result }
+const CHECK_MS = 5000;
 export function checkMirror(dir, url) {
-  throw new Error("not implemented");
+  const key = `${dir}\n${url}`;
+  const cached = checked.get(key);
+  if (cached && Date.now() - cached.time < CHECK_MS) return cached.result;
+  const config = join(dir, ".repo/manifests.git/config");
+  let result;
+  if (!isDirectory(dir) || !existsSync(config)) result = { ok: false, note: "不像 repo 镜像：没有 .repo/manifests.git" };
+  else if (gitConfigSync(config, "repo.mirror") !== "true") result = { ok: false, note: "这是普通 repo 工作区，不是 repo init --mirror 建的镜像" };
+  else if (!hasProject(dir)) result = { ok: false, note: "镜像里还没有项目，先在镜像里 repo sync" };
+  else {
+    const other = gitConfigSync(config, "remote.origin.url");
+    result = { ok: true, note: url && other && other !== url ? `镜像的 manifest 是 ${other}，和领导工作区的不同：只有同名项目能借用` : "" };
+  }
+  checked.set(key, { time: Date.now(), result });
+  return result;
 }
 
-// Where the workspace of a team goes, in the state directory: { path, branch }. Makes nothing.
+// Where the workspace of a team goes, in the state directory: { path, branch }. Makes its empty
+// directory, so that two teams approved at once never get the same one.
 export function workspacePath(root, team) {
-  throw new Error("not implemented");
+  const base = join(file("workspaces"), `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`);
+  mkdirSync(base, { recursive: true, mode: 0o700 });
+  const slug = teamSlug(team);
+  for (let number = 1; number < 100; number++) {
+    const name = number === 1 ? slug : `${slug}-${number}`;
+    const path = join(base, name);
+    if (existsSync(`${path}.sync.log`)) continue;
+    try {
+      mkdirSync(path);
+    } catch (error) {
+      if (error.code === "EEXIST") continue;
+      throw error;
+    }
+    return { path, branch: `team/${name}` };
+  }
+  throw new Error("too many workspaces with this name");
 }
+
+// The repo command: the one on the PATH, or else the launcher in the leader's workspace.
+function repoCommand(root) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    try {
+      accessSync(join(dir, "repo"), constants.X_OK);
+      return join(dir, "repo");
+    } catch {}
+  }
+  const own = join(root, ".repo/repo/repo");
+  return existsSync(own) ? own : "";
+}
+
+// The current branch of the leader's copy of repo, or its commit. A launcher that is not in that
+// copy looks for "stable", which a clone of it does not have.
+function repoRevision(dir) {
+  for (const args of [["symbolic-ref", "--short", "HEAD"], ["rev-parse", "HEAD"]]) {
+    try {
+      return execFileSync("git", ["-C", dir, ...args], { timeout: 5000, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" }).trim();
+    } catch {}
+  }
+  return "";
+}
+
+// The lines that tell why a command failed: those with error or fatal, or else the last ones.
+function reason(output) {
+  const lines = output.split(/[\r\n]+/).map((line) => line.trim()).filter((line) => line && !/will not be able to verify|verification of repo code/.test(line));
+  const errors = lines.filter((line) => /error|fatal|failed/i.test(line));
+  return (errors.length ? errors.slice(-3) : lines.slice(-3)).join(" ").slice(0, 300);
+}
+
+// repo writes its progress only to a terminal, not to the log. So it is read from the log when it
+// is there, and else counted: the projects that are checked out, of those in the manifest.
+const PERCENT = /(\d+)% \((\d+)\/(\d+)\)/g;
 
 // repo init, the local manifests, repo sync and repo start, with all output in log. Calls
 // onProgress({ step, progress }) at most once a second; rejects with a short reason.
-export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress) {
-  throw new Error("not implemented");
+export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress = () => {}) {
+  const { root, url, branch: manifestBranch, manifest, groups, localManifests = [] } = workspace;
+  const repo = repoCommand(root);
+  if (!repo) throw new Error("没有 repo 命令：PATH 上没有 repo，领导工作区里也没有 .repo/repo/repo");
+  mkdirSync(path, { recursive: true });
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  let last = 0;
+  const report = (step, progress = "") => {
+    if (Date.now() - last < 1000) return;
+    last = Date.now();
+    onProgress({ step, progress });
+  };
+  const run = (step, args, count) =>
+    new Promise((resolve, reject) => {
+      appendFileSync(log, `\n$ repo ${args.join(" ")}\n`);
+      last = 0;
+      report(step);
+      const child = spawn(repo, args, { cwd: path, env, stdio: ["ignore", "pipe", "pipe"] });
+      let output = "";
+      let seen = "";
+      const take = (chunk) => {
+        const text = chunk.toString();
+        appendFileSync(log, text);
+        output = (output + text).slice(-20000);
+        const found = [...text.matchAll(PERCENT)].pop();
+        if (found) seen = `${found[1]}% (${found[2]}/${found[3]})`;
+      };
+      child.stdout.on("data", take);
+      child.stderr.on("data", take);
+      const timer = setInterval(() => report(step, seen || count?.() || ""), 1000);
+      child.on("error", (error) => {
+        clearInterval(timer);
+        reject(new Error(`repo ${step} 没能运行：${error.message}`));
+      });
+      child.on("close", (code, signal) => {
+        clearInterval(timer);
+        if (code === 0) resolve();
+        else reject(new Error(`repo ${step} 失败${signal ? `（${signal}）` : ""}：${reason(output) || `退出码 ${code}`}`));
+      });
+    });
+
+  const own = join(root, ".repo/repo");
+  const tool = isDirectory(own) ? ["--repo-url", own, "--no-repo-verify", ...(repoRevision(own) ? ["--repo-rev", repoRevision(own)] : [])] : [];
+  await run("init", ["init", "-u", url, "-b", manifestBranch, "-m", manifest, ...(groups ? ["-g", groups] : []), ...(mirror ? [`--reference=${mirror}`] : []), ...tool]);
+
+  if (localManifests.length) {
+    const to = join(path, ".repo/local_manifests");
+    mkdirSync(to, { recursive: true });
+    for (const name of localManifests) copyFileSync(join(root, ".repo/local_manifests", name), join(to, name));
+    appendFileSync(log, `\n本地 manifest：${localManifests.join(" ")}\n`);
+  }
+
+  // The projects in the manifest, to count those that are checked out.
+  // Without them there is only no progress.
+  let projects = [];
+  appendFileSync(log, "\n$ repo list -p\n");
+  await new Promise((done) =>
+    execFile(repo, ["list", "-p"], { cwd: path, env, timeout: 60000 }, (error, stdout, stderr) => {
+      appendFileSync(log, error ? `${stderr || error.message}\n（读不出项目列表，同步时没有进度）\n` : stdout);
+      done((projects = error ? [] : stdout.split("\n").filter(Boolean)));
+    }),
+  );
+  const count = () => {
+    if (!projects.length) return "";
+    const done = projects.filter((project) => existsSync(join(path, project, ".git"))).length;
+    return `${Math.floor((100 * done) / projects.length)}% (${done}/${projects.length})`;
+  };
+  const jobs = Math.min(8, Math.max(2, cpus().length));
+  await run("sync", ["sync", "-c", "--no-tags", "--no-clone-bundle", "--fail-fast", `-j${jobs}`], count);
+  await run("start", ["start", branch, "--all"]);
 }
 
 // A workspace being made, one file each in <state>/sync: see "job" in docs/design.md.
 export const jobFile = (id) => file(`sync/${id}.json`);
+const ID = /^[\w-]+$/; // ids come from randomUUID; nothing else may name a file
 export function writeJob(job) {
-  throw new Error("not implemented");
+  if (!ID.test(job.id)) throw new Error("bad job id");
+  mkdirSync(file("sync"), { recursive: true, mode: 0o700 });
+  const path = jobFile(job.id);
+  writeFileSync(`${path}.tmp`, JSON.stringify({ ...job, updated: Date.now() }), { mode: 0o600 });
+  renameSync(`${path}.tmp`, path);
 }
 export function loadJob(id) {
-  throw new Error("not implemented");
+  return ID.test(id) ? readJson(jobFile(id), null) : null;
 }
 export function removeJob(id) {
-  throw new Error("not implemented");
+  if (ID.test(id)) rmSync(jobFile(id), { force: true });
 }
-// The jobs of one tmux server, for the sidebar. A job whose process is gone counts as failed.
+
+export const alive = (pid) => {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+};
+
+// The jobs of one tmux server, for the sidebar. A job whose process is gone counts as failed; one
+// without a process yet is starting, for a few seconds.
+const STARTING_MS = 5000;
+const stale = ({ status, pid, started }) => ["syncing", "opening"].includes(status) && (pid ? !alive(pid) : Date.now() - started > STARTING_MS);
 export function loadJobs(tmux) {
-  throw new Error("not implemented");
+  let names;
+  try {
+    names = readdirSync(file("sync")).filter((name) => name.endsWith(".json"));
+  } catch {
+    return [];
+  }
+  return names
+    .map((name) => readJson(file(`sync/${name}`), null))
+    .filter((job) => job?.id && job.tmux === tmux)
+    .map((job) => (stale(job) ? { ...job, status: "failed", error: "同步进程已中断" } : job))
+    .sort((a, b) => a.started - b.started);
 }
 
 // Put before the command of a member in a repo workspace. The user's own values, from the shell
