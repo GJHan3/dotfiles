@@ -18,7 +18,7 @@ fi
 source_dir="$(cd "$source_dir" && pwd -P)"
 revision="$(git -C "$source_dir" symbolic-ref --short HEAD || git -C "$source_dir" rev-parse HEAD)"
 TEST_DIR="$(cd "$(mktemp -d /tmp/agent-repo.XXXXXX)" && pwd -P)"
-unset TMUX TMUX_PANE CODEX_HOME BR2_DL_DIR BR2_CCACHE_DIR REPO_URL REPO_REV
+unset TMUX TMUX_PANE CODEX_HOME CLAUDE_CONFIG_DIR BR2_DL_DIR BR2_CCACHE_DIR REPO_URL REPO_REV
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 export HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/config" XDG_CACHE_HOME="$TEST_DIR/cache"
 export AGENT_MSG_STATE_DIR="$TEST_DIR/state" AGENT_MSG_SELF_CHECK=0 GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
