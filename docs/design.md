@@ -523,3 +523,9 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   2. 第 268 行改成 `grep -F '🌱' || true`，没有匹配时由下一行的断言带着内容失败，不再悄悄退出。断言本身不变。
   3. team-fixture.bash 加 `trap '...' ERR`：被 `set -e` 结束时打印“脚本名: line N: exit S”，所有用 fixture 的测试以后都不会再悄悄失败。只是诊断。
 - 相关检查：syntax.sh、evolve.sh 连跑 3 次、background.sh、git diff --check。
+
+# 设计：第十五轮 CI 的两处 macOS 失败（领导 #1355，run 50402364081）
+## 1. restore.sh:203 “the work tree was not made again”
+- 根因（产品，竞争）：team.mjs `restore` 对每个成员并行调用 `ensureWorktree`（`Promise.all(saved.members…)`）。隔离组的架构和开发共用同一个工作区，于是两份 `git worktree prune` 和 `git worktree add` 同时跑在同一个仓库、同一个路径上：一个的 prune 会删掉另一个刚登记、还没检出完的工作区，另一个的 add 又因为路径已登记而失败。两个错误都被 `.catch(() => {})` 吞掉，结果目录不完整或没有。在 Linux 上用纯 git 复现：两份 prune+add 并行跑 30 次，有 2 次文件缺失；macOS 慢，更容易碰上。
+- 修法（研发，team.mjs）：`restore` 先把成员的 worktree 规格去重，再用 `for … of` 依次 `await ensureWorktree(spec)`，不再并行。`ensureWorktree` 本身不变。
+- 测试：restore.sh:203 的断言不变。这个竞争在 restore.sh 里只是偶发，不加新用例；修复后它就是确定的了。
