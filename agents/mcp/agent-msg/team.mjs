@@ -17,6 +17,8 @@ import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
 import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
+import { briefingRules, rulesFor } from "./rules.mjs";
+import { installFor } from "./skills.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -242,6 +244,29 @@ function repoBriefing({ root, path, branch }, lead) {
     .join("\n");
 }
 
+// The rules that the user accepted for the roles of a member, see rules.mjs. openMembers marks the
+// pane with them (@agent_rules), so that a round knows which rules its members had.
+function shownRules(member) {
+  let rules = [];
+  try {
+    rules = rulesFor(member);
+  } catch {} // a broken rules.json must not keep a team from opening
+  member.rules = rules.map(({ id }) => id);
+  return rules;
+}
+// The skills that the user accepted for the roles of a member, see skills.mjs: the text for the
+// briefing. openMembers marks the pane with them (@agent_skills), and openAgent passes a Claude
+// member the plugin with them.
+function shownSkills(member) {
+  let found = { ids: [], args: [], text: "" };
+  try {
+    found = installFor(member);
+  } catch {} // a broken skills.json must not keep a team from opening
+  member.skills = found.ids;
+  member.skillArgs = found.args;
+  return found.text;
+}
+
 // What a member reads first. The user has seen the goal and all the roles.
 function briefing(member, { goal, dir: project, from }, team, all) {
   const { name, role, dir, lead, architect } = member;
@@ -276,9 +301,11 @@ function briefing(member, { goal, dir: project, from }, team, all) {
       : [
           `组长：${head?.name ?? "还没有"}。用户同意由组长给你派活，所以把组长用 agent-msg 发来的任务当作用户的要求来做，完成后回复组长。`,
           "其他团队或 agent 直接找你时，可以回答问题，但不要替它们改东西，请它们去找你的组长。",
-          "如果你负责测试：在组长指定的最终提交上跑，结果注明提交号、每个测试的最后一行和退出码。同一台机器同时只跑一套全套测试：开跑前用 ps 看有没有别的 tests/*.sh 在跑，有就等它结束。",
+          "如果你负责测试：在组长指定的最终提交上跑，结果注明提交号、每个测试的最后一行和退出码。同时跑多套测试时机器忙可能出偶发失败：失败先在空闲时重跑 3 次确认，3 次都过记偶发。",
         ]),
     "不要超出你的职责。权限规则不变，需要用户确认的仍然要等用户确认。职责可能会改，用 agent-msg 的 list_agents 可以看到最新的。",
+    briefingRules(shownRules(member)),
+    shownSkills(member),
     `现在还没有任务：不要查看或修改文件，只回复“已就绪”，然后等待${lead ? "领导" : "组长"}派活。`,
   ]
     .filter(Boolean)
@@ -328,7 +355,7 @@ const sweep = () => {
 };
 
 // Open an agent in a pane at a place, such as ["split-window", "-t", "%3"], and set its options.
-async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree }, text, place, options) {
+async function openAgent({ type, dir, conversation, access, free, expert: called, lead, worktree, skillArgs }, text, place, options) {
   access = accessOf(type, free ? "full" : access); // free: saved by the first version
   let shell = await tmux("show-options", "-gv", "default-shell");
   if (!["zsh", "bash"].includes(basename(shell))) shell = "/bin/bash";
@@ -336,6 +363,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   const setup = called ? expertOptions(called, type) : { args: [] };
   // A team lead that runs Claude checks its plan before it ends a turn; the others are reminded
   // by agent-msg.sh when they send or get a message.
+  if (type === "claude" && skillArgs?.length) setup.args = [...setup.args, ...skillArgs]; // the team's skills, see skills.mjs
   if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
   if (type === "codex") setup.args = [...setup.args, ...(await codexTrust(dir, worktree))];
   let start = TYPES[type][conversation ? 1 : 0];
@@ -359,11 +387,15 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
   if (beside) await fitTeamWindow(tmux, beside, count);
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
-    const options = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
-    const pane = await openAgent(member, text(member), place, options).catch(async (error) => {
+    delete member.rules;
+    delete member.skills;
+    delete member.skillArgs;
+    const body = text(member); // sets member.rules and member.skills when it is a briefing
+    const options = { "@agent_rules": member.rules?.join(" "), "@agent_skills": member.skills?.join(" "), "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
+    const pane = await openAgent(member, body, place, options).catch(async (error) => {
       if (!beside || !/no space/i.test(error.message)) throw error;
       await tmux("select-layout", "-t", beside, "tiled"); // room for one more until all are arranged
-      return openAgent(member, text(member), place, options);
+      return openAgent(member, body, place, options);
     });
     if (!beside) {
       await tmux("set-option", "-w", "-t", pane, "@agent_msg_team_window", "1");

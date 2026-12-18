@@ -19,15 +19,29 @@ export function createStore() {
     writeFileSync(file("queue.json.tmp"), JSON.stringify(state));
     renameSync(file("queue.json.tmp"), file("queue.json"));
   };
-  const record = (job, status, detail) => {
-    const path = file("history.jsonl");
-    const { id, type, replyTo, from, to, body } = job;
-    appendFileSync(path, `${JSON.stringify({ time: new Date().toISOString(), id, type, replyTo, from, to, status, detail, body })}\n`);
+  // A line at the end of a log; a log that grew too large loses its older half.
+  const append = (name, entry) => {
+    const path = file(name);
+    appendFileSync(path, `${JSON.stringify(entry)}\n`);
     if (statSync(path).size > HISTORY_BYTES) {
       const lines = readFileSync(path, "utf8").split("\n");
       writeFileSync(`${path}.tmp`, lines.slice(Math.floor(lines.length / 2)).join("\n"));
       renameSync(`${path}.tmp`, path);
     }
+  };
+  const record = (job, status, detail) => {
+    const { id, type, replyTo, from, to, body } = job;
+    append("history.jsonl", { time: new Date().toISOString(), id, type, replyTo, from, to, status, detail, body });
+  };
+  // What happened to a team besides its messages, for its retrospective (retro.mjs): kind is
+  // stuck, unstuck, prompt, prompt_gone, answered, reminded, round_start or round_end. Returns
+  // its number, such as "E17", which the lead cites.
+  const event = ({ team = "", kind, pane = "", ref = "", value = "" }) => {
+    state.nextEvent = (state.nextEvent ?? 0) + 1;
+    const id = `E${state.nextEvent}`;
+    save();
+    append("events.jsonl", { time: new Date().toISOString(), id, team, kind, pane, ref, value });
+    return id;
   };
   const runScript = (job, args, input) =>
     new Promise((resolve) => {
@@ -54,10 +68,18 @@ export function createStore() {
     else if (question && job.type === "question") state.questions = state.questions.filter((other) => other !== question);
     if (question && status === "delivered" && job.type === "reply") supersede(question, job);
     save();
+    const at = Date.now(); // a round starts no later than the record of its task
     record(job, status, detail);
+    if (job.stuck) event({ team: job.stuck.team, kind: "unstuck", pane: job.target, ref: `#${job.id}`, value: Date.now() - job.stuck.since });
+    // A task from the leader of a team starts a round of it, and the answer of its lead ends it.
+    if (status === "delivered" && job.type === "reply") store.rounds?.ended(job);
     // A task that reached a team lead from its leader makes the plan of that team out of date, see
     // "task-arrived" in agent-msg.sh. Only once the lead has it, not when it was sent.
-    if (status === "delivered" && job.type === "question" && !job.host && !job.remote && !job.via) runScript(job, ["task-arrived", job.sender, job.target, String(job.id)]);
+    if (status === "delivered" && job.type === "question" && !job.host && !job.remote && !job.via)
+      runScript(job, ["task-arrived", job.sender, job.target, String(job.id)]).then(({ text }) => {
+        const team = text.match(/^round (\S+)$/m)?.[1];
+        if (team) store.rounds?.started(job, team, at);
+      });
     const answer = waiting.get(job.id);
     waiting.delete(job.id);
     if (answer) answer({ status, detail });
@@ -67,5 +89,7 @@ export function createStore() {
   const useServer = (tmux) => {
     if (!state.servers.includes(tmux)) state.servers.push(tmux);
   };
-  return { state, waiting, save, record, runScript, finish, useServer };
+  // "rounds" is set by the daemon, see createRounds in retro.mjs.
+  const store = { state, waiting, save, record, event, runScript, finish, useServer, rounds: null };
+  return store;
 }
