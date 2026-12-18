@@ -166,7 +166,19 @@ const PERCENT = /(\d+)% \((\d+)\/(\d+)\)/g;
 
 // repo init, the local manifests, repo sync and repo start, with all output in log. Calls
 // onProgress({ step, progress }) at most once a second; rejects with a short reason.
-export async function syncWorkspace({ workspace, path, branch, mirror, log }, onProgress = () => {}) {
+export async function syncWorkspace(job, onProgress = () => {}) {
+  try {
+    await sync(job, onProgress);
+  } catch (error) {
+    // Also when it failed before repo ran, such as without a repo command: the log is never empty.
+    try {
+      appendFileSync(job.log, `\n同步失败：${error.message}\n`);
+    } catch {}
+    throw error;
+  }
+}
+
+async function sync({ workspace, path, branch, mirror, log }, onProgress) {
   const { root, url, branch: manifestBranch, manifest, groups, localManifests = [] } = workspace;
   const repo = repoCommand(root);
   if (!repo) throw new Error("没有 repo 命令：PATH 上没有 repo，领导工作区里也没有 .repo/repo/repo");
