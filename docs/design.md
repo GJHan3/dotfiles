@@ -369,3 +369,13 @@ B. 不再静默跳过：
 - 测试：容器运行脚本放 `bootstrap/tests/ubuntu-focal.sh`（新，可重复执行：建容器、复制仓库、跑 dry-run/真实安装/健康检查/测试、输出结果表、删容器），以及 smoke.sh 新用例。
 - 研发：bootstrap/ 下实现文件、README.md、.github/workflows/ci.yml。
 - 架构：docs/design.md、结果表决策。
+
+## 结果表后的决定（测试 #811，提交 5ea7912 上的容器运行）
+20.04 真实安装：只有 node 和 neovim 本身装不上，其余失败（npm、codex、whiteboard-cli、lark-cli、lark-skills、agent-skills、syntax.sh 的 .mjs、agent-msg test.sh）都是缺 node 的连带结果。
+- requirements.tsv 定稿为 4 列：`tool|requirement|minimum|fallback`。requirement 目前只有 `glibc`；minimum 是版本；fallback 是 `bootstrap/custom/` 里的函数名，或 `-` 表示只跳过并 [WARN]（不记失败，是已知限制，WARN 写原因和手动办法）。读取函数放 lib/manifest.sh：`tool_requirement_unmet NAME`（满足返回 1，不满足时把 fallback 放进全局 `TOOL_FALLBACK`）。glibc 版本取自 lib 的 `glibc_version`，可被 BOOTSTRAP_GLIBC_VERSION_OVERRIDE 覆盖（只用于测试/dry-run）。dry-run 计划行在 requirement 不满足时 LABEL 后加 `(glibc <x> < <min>: via <fallback>)` 或 `(skipped: needs glibc <min>)`。
+- node：`node|glibc|2.34|install_node_official_tarball`（门槛以研发查到的 NodeSource 实际依赖为准）。兜底函数从 nodejs.org 官方 dist index 动态解析 NODE_TARGET_MAJOR（或满足 NODE_MIN_MAJOR 的最新版）的 linux-x64/arm64 tar.xz，装到 ~/.local/opt/node 并链接到 ~/.local/bin；若官方二进制本身也要求更高 glibc，则用 Node 项目的 unofficial-builds.nodejs.org 的 glibc-217 构建（同样动态解析）。不加 NodeSource 源。
+- **修旧问题**：NodeSource 失败后“改用发行版 nodejs”的兜底仍会从 NodeSource 源拉包，必须先移除 NodeSource 源（或用 apt 的 `nodejs/<发行版>` 指定来源）再兜底。
+- neovim：`neovim|glibc|<官方 tar 实际要求，测得 2.34>|install_neovim_compat`，兜底从 neovim 官方组织为旧 glibc 提供的构建（研发确认来源，如 neovim/neovim-releases）动态取最新版；找不到可信官方来源就用 `-`：跳过并 WARN。
+- agent-mcp：没有 node 时不能静默打印 Added，要 record_install_failure（与 #771 的“选了却没装上要进汇总”一致）。
+- ripgrep 11、fd 7 等 apt 旧版：只在 README 已知限制里说明，不处理。
+- 测试成员现在就用官方 Node 二进制（脚本的测试专用 --node-tarball 选项，不改 bootstrap）补跑 agent-msg test.sh、team.sh 和 syntax.sh，尽早暴露 git 2.25 / tmux / python 问题；最终验收以 bootstrap 自己装的 node 为准。
