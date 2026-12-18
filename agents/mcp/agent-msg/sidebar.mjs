@@ -33,6 +33,7 @@ const ICONS = {
   ask: "🔒", auto: "🤖", full: "🔓",
   lead: "⭐", arch: "📐", owner: "👑",
   proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
+  repo: "📦", mirror: "🪞", sync: "📥", center: "🤖",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"] };
@@ -743,11 +744,11 @@ function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) 
 // In a repo workspace the team can work in a repo workspace of its own, made with a mirror that
 // the user downloaded; see repo.mjs. draft.mirror is the chosen one, "" for none.
 function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width) {
-  if (worktree) return wrap(`📦 repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2).map((text) => ({ parts: [["on", `  ${text}`]] }));
+  if (worktree) return wrapText(`${ICONS.repo} repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2, 3).map((text) => ({ parts: [["on", `  ${text}`]] }));
   if (there.length) return [];
   if (workspace.problem) {
     draft.isolate = false;
-    return wrap(`读不出 repo 工作区：${clean(workspace.problem)}`, width - 2).map((text) => ({ parts: [["bad", `  ${text}`]] }));
+    return wrapText(`${ICONS.error} 读不出 repo 工作区：${clean(workspace.problem)}`, width - 2, 3).map((text) => ({ parts: [["bad", `  ${text}`]] }));
   }
   const { url, branch, manifest } = workspace;
   const saved = settings();
@@ -784,8 +785,8 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
     ? `团队在独立的 repo 工作区里，按领导工作区的 manifest（${clean(url)} ${clean(branch)} ${clean(manifest)}）同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
     : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
   const rows = [
-    { parts: [["dim", "  📦 "], [draft.isolate ? "on" : "text", "repo 工作区隔离"]], right: [[draft.isolate ? "onButton" : "offButton", draft.isolate ? " ✓ 已隔离 " : " 隔离 "], ["text", " "]], act: toggle, rightAct: toggle },
-    ...wrap(note, width - 4).map((text) => ({ parts: [["dim", `    ${text}`]], act: toggle })),
+    { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "repo 工作区"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
+    ...wrapText(note, noteWidth(width) - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: toggle })),
   ];
   draft.badMirror = false;
   if (!draft.isolate) return rows;
@@ -793,10 +794,16 @@ function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width
   const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
   draft.badMirror = !ok;
   const hint = mirror ? why : "没选镜像：从服务器完整下载，更慢、更占空间";
+  // The path takes what the icon and the button leave; the word stays while 14 are left for it.
+  const right = [["text", " "], button("secondary", mirror ? "Clear" : "Pick")];
+  const room = width - widthOf([["text", `  ${ICONS.mirror} `], ...right]);
+  const word = room - 5 >= 14 ? [["dim", "镜像 "]] : [];
+  const label = [["text", `  ${ICONS.mirror} `], ...word];
+  const shown = mirror ? [ok ? "text" : "bad", shortPath(mirror, Math.max(room - widthOf(word), 4))] : ["dim", "none"];
   return [
     ...rows,
-    { parts: [["dim", "    镜像 "], [mirror ? (ok ? "text" : "bad") : "dim", mirror ? clean(home(mirror)) : "未选择"]], right: [["offButton", mirror ? " 不用镜像 " : " 选择 "], ["text", " "]], act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
-    ...wrap(hint, width - 6).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `      ${text}`]], act: pick })),
+    { parts: [...label, shown], right, act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
+    ...wrapText(hint, noteWidth(width) - 5).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `     ${text}`]], act: pick })),
   ];
 }
 
@@ -809,19 +816,22 @@ async function syncAction(id) {
   draw();
 }
 function syncRows(width) {
-  const STEPS = { init: "初始化", sync: "同步", start: "开分支", open: "打开成员" };
+  const STEPS = { init: "init", sync: "sync", start: "branch", open: "open" };
+  const inside = noteWidth(width) - 4;
   return loadJobs(server).flatMap(({ id, team, status, step, progress, error, path, log }) => {
     const done = status === "failed" || status === "canceled";
     const said = syncStatus.get(id);
+    const lines = (text, style) => wrapText(text, inside, 3).map((line) => ({ parts: [[style, line]] }));
     const rows = [
-      status === "syncing"
-        ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", `同步工作区 ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`]], right: [["offButton", " 取消 "]], rightAct: () => syncAction(id) }
-        : status === "opening"
-          ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", "正在打开成员"]] }
-          : { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`]], right: [["offButton", " 关闭 "]], rightAct: () => syncAction(id) },
-      ...(done ? wrap(status === "canceled" ? "已取消" : `同步失败：${clean(error)}`, width - 6).map((text) => ({ parts: [["bad", text]] })) : []),
-      ...(done ? wrap(`工作区 ${clean(home(path))}，日志 ${clean(home(log))}`, width - 6).map((text) => ({ parts: [["dim", text]] })) : []),
-      ...(said ? wrap(said, width - 6).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+      { parts: [["text", `${ICONS.repo} `], ["bold", "「"], named(["bold", clean(team)]), ["bold", "」"]], right: [[done ? "bad" : "wait", ` ${clean(status)}`]] },
+      ...(status === "syncing" ? lines(`${ICONS.sync} ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`.trimEnd(), "wait") : []),
+      ...(status === "opening" ? lines(`${ICONS.work} 正在打开成员`, "wait") : []),
+      ...(status === "failed" ? lines(`${ICONS.error} ${clean(error)}`, "bad") : []),
+      ...(status === "canceled" ? lines("已取消", "bad") : []),
+      { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
+      { parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] },
+      ...(said ? wrapText(said, inside).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+      ...(status === "syncing" || done ? [{ right: [button("secondary", done ? "Close" : "Cancel")], rightAct: () => syncAction(id) }] : []),
     ];
     return frame(rows, done ? "bad" : "wait", "card");
   });
@@ -872,7 +882,7 @@ function buildTeam(proposal, height, width) {
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : draft.badMirror ? "镜像不对，点镜像行重选或点‘不用镜像’" : "";
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : draft.badMirror ? "镜像不对，点镜像行重选或点 Clear" : "";
   const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
   const status = teamStatus || missing || `点名字选择或取消，点 ${ICONS.remove} 删除。每个成员都会消耗额度`;
   const ready = chosen.length && !missing;
@@ -1247,7 +1257,7 @@ async function shouldQuit(info) {
 let wasAlone = false;
 async function markAlone(alone) {
   if (alone === wasAlone) return;
-  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? "🤖 AI中心 · q 收起" : "🤖 AI中心"]);
+  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? `${ICONS.center} AI中心 · q hide` : `${ICONS.center} AI中心`]);
   if (done !== null) wasAlone = alone; // else the next round tries again
 }
 
