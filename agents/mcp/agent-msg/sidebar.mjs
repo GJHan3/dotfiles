@@ -363,7 +363,7 @@ const updatedAgo = (time) => (ago(time) === "now" ? "just now" : `${ago(time)} a
 const progressBar = (done, total, size = 5) => "▓".repeat(Math.round((done / total) * size)) + "░".repeat(size - Math.round((done / total) * size));
 
 // A new task reached the team lead, which has not written a plan for it yet ("stale" in
-// plans.json): "📥 planning #12", and the time on the right. Narrow, the time goes first, then the
+// plans.json): the planning icon, "planning #12", and the time on the right. Narrow, the time goes first, then the
 // number. No progress, steps, or "全部完成" of the old plan.
 function planningRows(plan, start, inline, act) {
   const time = giving(["dim", ` ${updatedAgo(plan.stale.since)} `], 1);
