@@ -547,7 +547,7 @@ for _ in $(seq 50); do ! grep -q '"messages":2' "${XDG_CONFIG_HOME}/agent-msg/te
 expect "the new limit" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"messages":2'
 for _ in 1 2 3; do last="$(msg tell --from "$member_of_team" 资料 x)"; done
 expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
-wait_for 'hit msg limit'
+wait_for 'hit msg' # "limit" may wrap to the next row
 click '🔄 Reset'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
