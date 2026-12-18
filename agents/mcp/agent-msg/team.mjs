@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
 import { file, request, requestOrStart } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
+import { installedTypes, memberType } from "./roles.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -129,13 +130,14 @@ const BUILT_IN = [ARCHITECT, COORDINATOR];
 function checkMembers(members, base) {
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
   if (members.length > MAX_MEMBERS) throw new Error(`a team has at most ${MAX_MEMBERS} members`);
+  const installed = installedTypes();
   return members.map((member) => {
     const known = member?.expert ? expert(String(member.expert)) : undefined;
     if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
     const asked = member?.type === "gemini" ? "agy" : member?.type; // agy is the CLI for Gemini
-    // The architect and the team lead may run as either type; other experts have their own.
-    const type = (BUILT_IN.includes(known?.name) && asked) || known?.type || asked;
     const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
+    // The architect and the team lead may run as either type; other experts have their own.
+    const type = memberType({ asked: known && !BUILT_IN.includes(known.name) ? undefined : asked, expertType: known?.type, member: { name, role }, installed });
     if (type === "agy") throw new Error("Gemini (agy) can lead a team, but cannot be a member; choose claude or codex");
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");

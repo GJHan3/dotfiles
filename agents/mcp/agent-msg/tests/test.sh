@@ -561,4 +561,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; 
 
 # Sizes, clients and the switch for all windows, in a tmux of its own with the hooks of tmux/.tmux.conf.
 "${PROGRAM_DIR}/tests/sidebar.sh" || fail "the sidebar tests"
+# Which type of agent a member gets, and the types of the experts.
+"${PROGRAM_DIR}/tests/roles.sh" || fail "the roles tests"
 echo "agent-msg tests passed"

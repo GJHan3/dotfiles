@@ -87,6 +87,7 @@ const tools = [
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
       "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose 1 to 3 members, as a team has at most 4 with the architect. agent-msg adds an architect (架构) to every new team: it designs the work, the interfaces, and who changes which files, and it is also the team lead. For a large team, set lead=true to add a dedicated team lead (组长) that only coordinates; it then leads instead. List only the members who do the work; the architect and the lead count toward the limit. Use one team for each independent project or part, at most 10. Look at the project first, so that the roles fit it. " +
+      "Types: the architect and developers (开发, 研发) are claude; testers, reviewers, 界面审美, the team lead (组长) and other roles are codex, since an agent of the other type finds more problems when it checks the work. Leave type out and agent-msg chooses so, and claude when codex is not installed. " +
       "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it.",
     inputSchema: {
       type: "object",
@@ -102,7 +103,7 @@ const tools = [
             type: "object",
             properties: {
               name: { type: "string", description: "Short name for what it does, in the language of the user, such as 审查." },
-              type: { type: "string", enum: ["claude", "codex"], description: "Gemini (agy) can lead a team, but not be a member. A check by another type than the one that did the work finds more." },
+              type: { type: "string", enum: ["claude", "codex"], description: "May be left out: then it follows the role, claude for the architect and developers (架构, 开发, 研发), codex for testers, reviewers, 界面审美, the team lead (组长) and other roles, as a check by the other type finds more problems; claude when codex is not installed. Gemini (agy) can lead a team, but not be a member." },
               role: { type: "string", description: "One or two sentences: what it is responsible for, and which files it may change, if any. Two members must not change the same files." },
               dir: { type: "string", description: "Its working directory, absolute or relative to yours. Leave it out for the same one as yours. It must exist." },
               expert: { type: "string", description: "Name of an expert from list_experts. It sets the type, and its role is the default." },

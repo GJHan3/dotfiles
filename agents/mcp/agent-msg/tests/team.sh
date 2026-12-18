@@ -318,15 +318,18 @@ other="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 审�
 expect "same name in two teams" "$(msg ask --from %0 支付:审查 问一下)" "sent to 支付:审查 (${other})"
 expect "name of two agents" "$(msg ask --from %0 审查 问一下)" 'matches several panes'
 member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 甲$//p')"
-expect "Claude with full access" "$(arguments_of "$other")" '--dangerously-skip-permissions'
-expect "an expert" "$(arguments_of "$other")" '--plugin-dir'
+# The reviewer is a Codex expert, the architect a Claude one.
+expect "Codex with full access" "$(arguments_of "$other")" '--dangerously-bypass-approvals-and-sandbox'
+expect "a Codex expert" "$(arguments_of "$other")" '--profile agent-msg-expert'
+expect "Claude with full access" "$(arguments_of "$(named 支付:架构)")" '--dangerously-skip-permissions'
+expect "a Claude expert" "$(arguments_of "$(named 支付:架构)")" '--plugin-dir'
 expect "a Claude lead has the hook" "$(arguments_of "$(named 支付:架构)")" "plan-check"
 [[ "$(arguments_of "$other")" != *plan-check* ]] || fail "a member that does not lead got the hook"
 [[ "$(arguments_of "$first")" != *plan-check* ]] || fail "a member got the hook of the lead"
-expect "its instructions" "$(arguments_of "$other")" '代码审查/instructions.md'
+expect "its instructions" "$(arguments_of "$(named 支付:架构)")" '架构/instructions.md'
 expect "its role" "$(msg list --all)" 'role: 审查其他成员的改动'
 expect "no such expert" "$(propose %0 '{"team":"x","goal":"g","members":[{"expert":"没有这个","lead":true}]}')" 'no expert called'
-expect "the experts" "$(msg experts)" "代码审查$(printf '\t')claude"
+expect "the experts" "$(msg experts)" "代码审查$(printf '\t')codex"
 
 # Experts for Codex and agy, only on this machine.
 experts="${XDG_CONFIG_HOME}/agent-msg/experts"
@@ -426,4 +429,56 @@ for i in 3 4 5 6 7 8 9; do fake_team "假的${i}"; done
 expect "a tenth team" "$(AGENT_MSG_MAX_TEAMS=50 propose "$leader2" "$(team 第十组 "$(member 甲 claude 写文档)")")" 'Nothing is open yet'
 fake_team 假的10
 expect "no more than 10 teams" "$(AGENT_MSG_MAX_TEAMS=50 propose "$leader2" "$(team 第十一组 "$(member 甲 claude 写文档)")")" 'at most 10 teams'
+
+# A member without a type gets one by its role: developers and the architect Claude, the others
+# Codex. Without Codex in PATH, Claude. A type that was given is kept.
+leader3="$(t new-window -P -F '#{pane_id}' -t work: "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
+sleep 1
+untyped() { printf '{"name":"%s","role":"%s"}' "$@"; }
+# A PATH with only the given agents, as stubs, and what agent-msg needs. The programs of the
+# system come from a folder of links without the agents, which may be installed there.
+system="${TEST_DIR}/system"
+mkdir -p "$system"
+for program in /usr/bin/* /bin/*; do
+  [[ -f "$program" && -x "$program" ]] || continue
+  case "${program##*/}" in claude | codex | agy) ;; *) ln -sfn "$program" "${system}/${program##*/}" ;; esac
+done
+only() { # <agent>...: prints the PATH
+  local dir="${TEST_DIR}/only-$(IFS=-; echo "$*")" agent
+  mkdir -p "$dir"
+  for agent in "$@"; do ln -sf "${TEST_DIR}/bin/${agent}" "${dir}/${agent}"; done
+  ln -sf "$NODE" "${dir}/node"
+  ln -sf "$(command -v tmux)" "${dir}/tmux"
+  echo "${dir}:${system}"
+}
+# types <team>: "name=type ..." of the proposal of leader3 for that team, once the daemon saved it.
+types() {
+  local i shown
+  for ((i = 0; i < 50; i++)); do
+    shown="$(TEAM="$1" LEAD="$leader3" node -e '
+      const { proposals = [] } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+      const proposal = proposals.find(({ lead, team }) => lead === process.env.LEAD && team === process.env.TEAM);
+      if (proposal) console.log(proposal.members.map(({ name, type }) => `${name}=${type}`).join(" "));' "${AGENT_MSG_STATE_DIR}/queue.json" 2>/dev/null)"
+    [[ -z "$shown" ]] || break
+    sleep 0.1
+  done
+  echo "$shown"
+}
+with_both="$(only claude codex)" with_claude="$(only claude)"
+! env PATH="$with_claude" /bin/sh -c "command -v codex" >/dev/null || fail "codex is still in: $with_claude"
+expect "types by role" "$(PATH="$with_both" propose "$leader3" "$(team 类型组 "$(untyped 测试 检查研发的改动)" "$(untyped 研发 写代码)" "$(member 审查 claude 看改动)")")" 'Nothing is open yet'
+shown="$(types 类型组)"
+for want in 架构=claude 测试=codex 研发=claude 审查=claude; do expect "type by role" " $shown " " $want "; done
+expect "a team lead" "$(PATH="$with_both" propose "$leader3" "{\"team\":\"组长组\",\"goal\":\"x\",\"lead\":true,\"members\":[$(untyped 研发 写代码)]}")" 'Nothing is open yet'
+shown="$(types 组长组)"
+for want in 架构=claude 组长=codex 研发=claude; do expect "types with a team lead" " $shown " " $want "; done
+# agent-msg.sh adds these folders to PATH, so Codex cannot be hidden when it is installed there;
+# tests/roles.sh covers that case without them.
+if [[ -x /usr/local/bin/codex || -x /opt/homebrew/bin/codex ]]; then
+  echo "codex is installed in /usr/local/bin or /opt/homebrew/bin, so a team without it is not tested here"
+else
+  expect "no Codex" "$(HOME="${TEST_DIR}/home" PATH="$with_claude" propose "$leader3" "$(team 无codex组 "$(untyped 测试 检查改动)" "$(member 审查 codex 看改动)")")" 'Nothing is open yet'
+  shown="$(types 无codex组)"
+  for want in 测试=claude 审查=codex; do expect "types without Codex" " $shown " " $want "; done
+fi
 echo "agent-msg team tests passed"
