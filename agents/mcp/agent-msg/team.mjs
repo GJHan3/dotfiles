@@ -14,7 +14,7 @@ import { file, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
-import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
+import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, leaderWorkspaces, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
 import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
 import { briefingRules, rulesFor } from "./rules.mjs";
@@ -774,6 +774,10 @@ const actions = { experts: listExperts, propose, open, build, cancel, refuse, ro
   const { removed, notes } = sweepClaudeTrust();
   for (const path of removed) console.log(`removed ${path}`);
   for (const note of notes) console.error(note);
+}, "repo-workspaces": (root) => {
+  // The team workspaces made for one leader's repo workspace, for repo-demo.sh.
+  if (!root) throw new Error("usage: team.mjs repo-workspaces <leader workspace root>");
+  for (const path of leaderWorkspaces(findWorkspace(root) || root)) console.log(path);
 } };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
