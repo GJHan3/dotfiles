@@ -1,5 +1,5 @@
 // The repo settings, all in one object "repo" of the settings file (team.json, see common.mjs):
-// where team workspaces go, the mirror remembered for each manifest, and what to do without one.
+// where team workspaces go, and the mirror remembered for each manifest.
 // Older versions kept the mirrors in repoMirrors and repoMirror: they are read, never removed, so
 // that other machines with an older version still find them. See docs/repo-isolation-design.md 15.
 import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -11,9 +11,8 @@ import { REPO_WORKSPACES_ENV, workspaceRoot } from "./repo.mjs";
 const object = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
 const text = (value) => (typeof value === "string" ? value.trim() : "");
 export const expandHome = (path) => (path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path);
-export const NO_MIRROR = ["none", "leader"];
 
-// { repo, workspaces, mirrors, last, noMirror }: repo is the object to save, with the old mirrors
+// { repo, workspaces, mirrors, last }: repo is the object to save, with the old mirrors
 // merged in; the others are what counts now, each setting as { value, source } with source env,
 // set or default. A mirror of "" is one the user cleared: it hides an old key of the same manifest.
 export function readRepoSettings() {
@@ -22,13 +21,12 @@ export function readRepoSettings() {
   const mirrors = {};
   for (const [url, path] of Object.entries(object(all.repoMirrors))) if (typeof path === "string") mirrors[url] = { path };
   for (const [url, entry] of Object.entries(object(saved.mirrors))) {
-    if (typeof object(entry).path === "string") mirrors[url] = { path: entry.path, ...(text(entry.kind) ? { kind: entry.kind } : {}) };
+    if (typeof object(entry).path === "string") mirrors[url] = { path: entry.path };
   }
   const last = typeof saved.last === "string" ? saved.last : typeof all.repoMirror === "string" ? all.repoMirror : "";
   const env = text(process.env[REPO_WORKSPACES_ENV]);
   const workspaces = env ? { value: env, source: "env" } : text(saved.workspaces) ? { value: text(saved.workspaces), source: "set" } : { value: file("workspaces"), source: "default" };
-  const noMirror = NO_MIRROR.includes(saved.noMirror) ? { value: saved.noMirror, source: "set" } : { value: "none", source: "default" };
-  return { repo: { ...saved, mirrors, last }, workspaces, mirrors, last, noMirror };
+  return { repo: { ...saved, mirrors, last }, workspaces, mirrors, last };
 }
 
 // Replaces only "repo" in the settings file; a key set to undefined goes back to its default.
@@ -42,9 +40,9 @@ export function saveRepoSettings(change) {
 
 // The mirror remembered for a manifest, as the user wrote it, or "".
 export const mirrorFor = (url) => readRepoSettings().mirrors[url]?.path ?? "";
-export function rememberMirror(url, path, kind) {
+export function rememberMirror(url, path) {
   const { mirrors } = readRepoSettings();
-  saveRepoSettings({ mirrors: { ...mirrors, [url]: { path, ...(kind ? { kind } : {}) } }, last: path });
+  saveRepoSettings({ mirrors: { ...mirrors, [url]: { path } }, last: path });
 }
 // A cleared one stays as "", so that an old key does not bring it back.
 export function forgetMirrors(urls) {
@@ -66,11 +64,15 @@ export function buildrootEnv() {
   return `export BR2_DL_DIR="\${BR2_DL_DIR:-${escaped(dl)}}" BR2_CCACHE_DIR="\${BR2_CCACHE_DIR:-${escaped(ccache)}}"; mkdir -p "$BR2_DL_DIR" "$BR2_CCACHE_DIR";`;
 }
 
-// The old shared caches, ${XDG_CACHE_HOME:-~/.cache}/buildroot/{dl,ccache}, that are not empty
-// while the new ones are: [{ name, from, to }]. Nothing moves them; the settings show how.
-export function oldBuildrootCaches() {
-  const old = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "buildroot");
+// The old shared caches, ${XDG_CACHE_HOME:-~/.cache}/buildroot/{dl,ccache}, when one of them is
+// not empty while its new place is: { from, to, command }, the two buildroot directories and the
+// command that moves them, in one line with absolute paths in single quotes; or null. Nothing
+// runs it: the settings show it, with a button that copies it.
+const sq = (path) => `'${path.replace(/'/g, `'\\''`)}'`;
+export function oldBuildrootCache() {
+  const from = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "buildroot");
   const dirs = buildrootDirs();
+  const to = dirname(dirs.dl);
   const empty = (dir) => {
     try {
       return !readdirSync(dir).length;
@@ -78,5 +80,9 @@ export function oldBuildrootCaches() {
       return true;
     }
   };
-  return ["dl", "ccache"].filter((name) => !empty(join(old, name)) && empty(dirs[name]) && join(old, name) !== dirs[name]).map((name) => ({ name, from: join(old, name), to: dirs[name] }));
+  const moved = ["dl", "ccache"].filter((name) => !empty(join(from, name)) && empty(dirs[name]) && join(from, name) !== dirs[name]);
+  if (!moved.length) return null;
+  // The empty directory is made first and taken away again, so that mv puts the old one there.
+  const command = moved.map((name) => `mkdir -p ${sq(dirs[name])} && rmdir ${sq(dirs[name])} && mv ${sq(join(from, name))} ${sq(`${to}/`)}`).join(" && ");
+  return { from, to, command };
 }
