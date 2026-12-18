@@ -67,6 +67,10 @@ for mode in color plain; do
     msg sidebar
   fi
   proposal 取消 %0
+  expect "no saved mirror" "$(view)" '镜像 none'
+  expect "download warning" "$(view)" '🔔 没选镜像：会从服务器完整下载，更慢、更占空间'
+  check_screen no-mirror '🔔 没选镜像' '255;199;119'
+  # Open directly after resizing: no toggle and no mirror selection.
   hold_sync 取消
   wait_for '(0/3)'
   check_card syncing '📥 sync'
@@ -74,6 +78,21 @@ for mode in color plain; do
   check_card canceled '🚫 已取消'
   close_job ' canceled'
   rm "$TEST_DIR/hold"
+
+  proposal "关闭$mode" %0
+  click '📦 repo 工作区'
+  wait_for '⚪ off'
+  at_widths "$mode isolation disabled"
+  expect "still off after redraw" "$(view | grep -F '📦 repo 工作区')" '⚪ off'
+  [[ "$(view)" != *'🪞'* && "$(view)" != *'没选镜像'* ]] || fail "mirror controls when off"
+  cp "$TEST_DIR/calls" "$TEST_DIR/before-open"
+  click '🚀 Open 2' right
+  [[ "$(cards)" != *syncing* && "$(cards)" != *opening* ]] || fail "sync card when off"
+  wait_team "关闭$mode"
+  cmp "$TEST_DIR/before-open" "$TEST_DIR/calls" || fail "repo invoked when off"
+  check_dir "关闭$mode:架构" "$leader"
+  check_dir "关闭$mode:开发" "$leader/kernel/src"
+  msg team --from "$sidebar" pause "$(named "关闭$mode:开发")"
 
   echo '<broken>' >"$leader/.repo/local_manifests/bad.xml"
   proposal 失败 %0

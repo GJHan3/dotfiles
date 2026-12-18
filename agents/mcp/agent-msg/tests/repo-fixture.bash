@@ -169,6 +169,11 @@ at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
   t resize-pane -t "$sidebar" -x 112
   sleep 1
 }
+# A new repo team starts isolated even when no mirror has been chosen.
+expect_repo_default() {
+  wait_for '📦 repo 工作区'
+  expect "default repo isolation" "$(view | grep -F '📦 repo 工作区')" '🟢 on'
+}
 proposal() {
   local output
   output="$(printf '{"team":"%s","goal":"测试隔离","members":[{"name":"开发","type":"claude","role":"改内核","dir":"%s/kernel/src"}]}' "$1" "$leader" |
@@ -178,9 +183,8 @@ proposal() {
   t resize-pane -t "$sidebar" -x 112
   wait_for "组队申请 $1" # the companion proposal of the integration team may be listed already
   click 'Review' right
-  wait_for '📦 repo 工作区'
+  expect_repo_default
   [[ "$(view)" != *'git 独立工作区'* ]] || fail "git isolation in a repo workspace"
-  if [[ "$(view | grep -F '📦 repo 工作区')" != *'🟢 on'* ]]; then click '📦 repo 工作区'; fi
   wait_for '🪞'
   wait_for '.xml @ main' # default.xml, or boards/foo.xml at the end
   [[ "$(view)" != *file://* ]] || fail "the URL of the manifest is shown: $(view)"
