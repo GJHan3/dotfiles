@@ -90,7 +90,7 @@ for mode in color NO_COLOR; do
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     check_view 'R3' 'trial'
     click 'R3'
-    check_view '核对测试范围' 'from' '! Revoke'
+    check_view 'from' '核对测试范围' '! Revoke' # from shows only once R3 is open
     click '! Revoke'
     check_view '! Revoke?'
     run_retro check R3 trial

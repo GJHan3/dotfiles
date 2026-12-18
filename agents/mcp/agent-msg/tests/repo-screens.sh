@@ -220,7 +220,7 @@ for mode in color plain; do
   [[ "$(view)" != *'🪞'* && "$(view)" != *'没选镜像'* ]] || fail "mirror controls when off"
   cp "$TEST_DIR/calls" "$TEST_DIR/before-open"
   click '🚀 Open 2' right
-  [[ "$(cards)" != *syncing* && "$(cards)" != *opening* ]] || fail "sync card when off"
+  [[ "$(cards)" != *'📦 「'* ]] || fail "sync card when off: $(cards)" # the proposal itself says opening members…
   wait_team "关闭$mode"
   cmp "$TEST_DIR/before-open" "$TEST_DIR/calls" || fail "repo invoked when off"
   check_dir "关闭$mode:架构" "$leader"
