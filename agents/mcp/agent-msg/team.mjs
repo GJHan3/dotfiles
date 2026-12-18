@@ -31,7 +31,7 @@ const TYPES = {
 // for agy for this run only, not saved, in which the directory is trusted. Codex still asks once
 // in a new git project whether to trust it, but not in a project of its team's own repo workspace
 // (see codexTrust); Claude asks in a directory that the user did not trust before, nor one above
-// it. That is kept on purpose.
+// it, except in its team's own repo workspace (see trustClaudeMembers). That is kept on purpose.
 const ACCESS = {
   claude: { auto: "--permission-mode auto", full: "--dangerously-skip-permissions" }, // full: no checks at all
   codex: { auto: "--approve-for-me", full: "--dangerously-bypass-approvals-and-sandbox" }, // auto stays in its sandbox
