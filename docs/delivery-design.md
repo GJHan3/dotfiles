@@ -215,3 +215,14 @@ for try in 1..3:
 - Q4 `screen_ready` 在各尺寸下对空输入框判断正确；输入框有内容时判为不就绪也正确。
 
 修订：重试等待改为 0.2/1/2 秒，不做临时放大（见第二部分）。
+
+## 实现时确认的改动（研发 #361，架构已认可）
+
+1. `box_text` 找不到边框时，除光标行和上方连续非空行，也取下方连续非空行（遇空行停）：旧版 Codex 输入框占满时光标在第一行。
+2. 每次按 Enter 前都重新 `read_screen` + `holds`（`press_enter`），不是我们的就不按：等待期间用户接着打的字不会被提交。
+3. 判断用户拖过边框时比较各面板的 `left,top,宽x高`，不比较 `#{window_layout}`：tmux 3.8a 的 window_layout 随当前面板变化，
+   会误判。`@agent_msg_arranged` 存的也是这个。
+4. `fitTeamWindow` 在第一个成员开出新窗口后立即按总人数调用（之前还没有团队窗口）；加到已有窗口时在开之前调用。
+   split 报 no space 时先 `select-layout tiled` 再试一次，全部开完后 `arrangeTeam` 统一排版。
+5. 系统通知（`job.system`）卡住时只发状态栏提示；`STUCK_UNSEEN` 的 job 之后输入框为空时重投一次，第二次标为失败；
+   发送者还在等回执时立即告诉它“在对方输入框里没提交，不要重发”。
