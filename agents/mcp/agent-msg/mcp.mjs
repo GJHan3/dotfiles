@@ -87,7 +87,9 @@ const tools = [
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
       "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose 1 to 3 members, as a team has at most 4 with the architect. agent-msg adds an architect (架构) to every new team: it designs the work, the interfaces, and who changes which files, and it is also the team lead. For a large team, set lead=true to add a dedicated team lead (组长) that only coordinates; it then leads instead. List only the members who do the work; the architect and the lead count toward the limit. Use one team for each independent project or part, at most 10. Look at the project first, so that the roles fit it. " +
-      "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it.",
+      "Types: the architect and developers (开发, 研发) are claude; testers, reviewers, 界面审美, the team lead (组长) and other roles are codex, since an agent of the other type finds more problems when it checks the work. Leave type out and agent-msg chooses so, and claude when codex is not installed. " +
+      "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it. " +
+      "When two or more isolated teams' branches in the same repository wait to be merged, propose the team 集成验证 with members [{expert: \"验证员\"}]: agent-msg makes 集成负责人 its architect, and it verifies and test-merges the branches and reports to you; you and the user merge. With only one branch, merge it yourself. agent-msg proposes it by itself once, with your first isolated team.",
     inputSchema: {
       type: "object",
       properties: {
@@ -102,7 +104,7 @@ const tools = [
             type: "object",
             properties: {
               name: { type: "string", description: "Short name for what it does, in the language of the user, such as 审查." },
-              type: { type: "string", enum: ["claude", "codex"], description: "Gemini (agy) can lead a team, but not be a member. A check by another type than the one that did the work finds more." },
+              type: { type: "string", enum: ["claude", "codex"], description: "May be left out: then it follows the role, claude for the architect and developers (架构, 开发, 研发), codex for testers, reviewers, 界面审美, the team lead (组长) and other roles, as a check by the other type finds more problems; claude when codex is not installed. Gemini (agy) can lead a team, but not be a member." },
               role: { type: "string", description: "One or two sentences: what it is responsible for, and which files it may change, if any. Two members must not change the same files." },
               dir: { type: "string", description: "Its working directory, absolute or relative to yours. Leave it out for the same one as yours. It must exist." },
               expert: { type: "string", description: "Name of an expert from list_experts. It sets the type, and its role is the default." },
@@ -113,6 +115,23 @@ const tools = [
         from,
       },
       required: ["team", "goal", "members"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: "answer_prompt",
+    description:
+      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI中心 when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        member: { type: "string", description: "Name or pane ID of the member, as in the notice." },
+        prompt: { type: "string", description: "The number of the box from the notice, such as 3fa94c1b. It changes when the box changes." },
+        choice: { type: "integer", minimum: 1, description: "The number of the option, as listed in the notice." },
+        from,
+      },
+      required: ["member", "prompt", "choice"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -139,6 +158,10 @@ async function call(name, args = {}) {
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
+  if (name === "answer_prompt") {
+    if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");
+    return run(["answer-prompt", ...self, args.member, args.prompt, String(args.choice)]);
+  }
   if (name === "propose_team") return run(["propose", ...self], JSON.stringify({ team: args.team, goal: args.goal, members: args.members, lead: args.lead === true }));
   const command = { question: "ask", reply: "reply", notice: "tell" }[args.type];
   if (!command) return invalid("type must be question, reply, or notice");

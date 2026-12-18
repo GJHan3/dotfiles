@@ -43,6 +43,11 @@ Usage:
   agent-msg sidebar                  Open or close a pane that shows all of this, in every window
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
+  agent-msg clear-waiting            Empty the list of questions waiting for an answer (for the user)
+  agent-msg prompt-answers [notify|low|all]
+                                     Whether leaders may answer confirmation boxes of their members (for the user)
+  agent-msg answer-prompt <member> <box> <option>
+                                     Answer a confirmation box of your team member, if the user allows it
   agent-msg propose                  Ask the user to open a team; reads JSON: goal, members (for agents)
   agent-msg experts                  List the experts that a team can have
   agent-msg plan                     Save the plan of your team; reads JSON: now, steps (for team leads)
@@ -274,8 +279,14 @@ self_check() {
   rmdir "${dir}/self-check.lock"
 }
 
-# Whether the screen shows a menu with numbered choices, one of them selected.
-screen_asks() { grep -qE '^ *(❯|›|>) [0-9]+\. ' <<<"${ABOVE}"$'\n'"${BOX}${BELOW}"; }
+# Whether the screen shows a menu with numbered choices, one of them selected, or Claude's menu
+# without numbers: a line that starts with ❯, and the footer "enter to confirm". As findPrompt in
+# prompts.mjs.
+screen_asks() {
+  local screen="${ABOVE}"$'\n'"${BOX}${BELOW}"
+  grep -qE '^ *(❯|›|>) [0-9]+\. ' <<<"$screen" && return 0
+  grep -qiE '^ *enter to confirm' <<<"$screen" && grep -qE '^ *❯ [^ ]' <<<"$screen"
+}
 
 # check_agent <agent> <folder> <file prefix>: whether its screens are judged right. Returns 2
 # when it asks the user something, so that they cannot be judged.
@@ -434,7 +445,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -759,6 +770,11 @@ send() {
       "$(label "$SELF")" "$(label "$target")" \
       "$(name_of "$SELF")（$(address_for "$SELF" "$target")）→ $(name_of "$target")（$(address_for "$target" "$SELF")）" \
       '' '' "$(ssh_host "$target")" || exit $?
+  # The lead of an isolated team reported to its leader: register its branch with the integration
+  # team (integration.mjs). It must never make the reply fail.
+  if [[ "$type" == reply && "$(show "$SELF" '#{@team_lead}')" == 1 && "$target" == "$(show "$SELF" '#{@agent_lead}')" && -n "$(show "$SELF" '#{@team_worktree}')" ]]; then
+    printf '%s' "$text" | AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" done "$SELF" >/dev/null 2>&1 || true
+  fi
   local saved
   saved=$(show "$SELF" '#{?#{@team_lead},#{?#{==:#{@agent_type},claude},hook,#{@plan_saved}},hook}')
   if [[ "$saved" != hook ]] && (($(date +%s) - ${saved:-0} > 120)); then
@@ -1025,6 +1041,13 @@ case ${1:-} in
   submit-left) submit_left "$2"; exit ;;
   notice) notice "$2"; exit ;;
   alive) same_server; exit ;;
+  agent-panes) # for the daemon: each pane that runs an agent, one in a line
+    same_server || exit 1
+    panes=$(tmux list-panes -a -F "#{pane_id}"$'\t'"${KIND_FORMAT}") || exit 1
+    while IFS=$'\t' read -r pane kind; do
+      [[ -z "$(agent_kind "$kind")" ]] || echo "$pane"
+    done <<<"$panes"
+    exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
@@ -1137,6 +1160,30 @@ case ${1:-} in
       *) die "unknown action" ;;
     esac
     AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/team.mjs" "$@"
+    ;;
+  answer-prompt)
+    # The leader answers a confirmation box of a member, as far as the user allows, see prompts.mjs.
+    AGENT_MSG_TMUX=$SERVER exec node "${PROGRAM_DIR}/prompts.mjs" answer "$SELF" "${2:-}" "${3:-}" "${4:-}"
+    ;;
+  prompt-answers)
+    [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may choose who answers the confirmation boxes of members"
+    case ${2:-} in
+      notify | low | all) ;;
+      '') echo "Now: $(sed -n 's/.*"prompts" *: *"\([a-z]*\)".*/\1/p' "$SETTINGS_FILE" 2>/dev/null | head -n 1 | grep . || echo notify)"; exit ;;
+      *) die "choose notify (only you answer), low (leaders answer low risks) or all (leaders answer all)" ;;
+    esac
+    mkdir -p "$(dirname "$SETTINGS_FILE")"
+    FILE=$SETTINGS_FILE LEVEL=$2 node -e '
+      const fs = require("fs"), file = process.env.FILE;
+      let settings = {};
+      try { settings = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+      fs.writeFileSync(file + ".tmp", JSON.stringify({ ...settings, prompts: process.env.LEVEL }));
+      fs.renameSync(file + ".tmp", file);' || exit 1
+    echo "Confirmation boxes of members: $2"
+    ;;
+  clear-waiting)
+    [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may clear the waiting list"
+    AGENT_MSG_TMUX=$SERVER exec node "$DAEMON" clear-waiting
     ;;
   reset)
     [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may reset the limits"

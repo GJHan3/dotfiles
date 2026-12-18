@@ -31,7 +31,7 @@ export const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r
 // Returns a function that tells whether this program was updated, such as by a git pull. It says so
 // only once the files have stayed the same since the last call, because they are replaced one after
 // the other; "missing" means that they are gone.
-const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs"];
+const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs", "prompts.mjs", "experts.mjs", "waiting.mjs"];
 export function watchProgram() {
   const version = () => {
     try {
