@@ -732,7 +732,9 @@ async function restore(id, width, height) {
   if (live.some(({ team_id }) => team_id === id)) throw new Error("this team is open already");
   const taken = new Set(live.filter(({ agent_lead }) => agent_lead).map(({ team_name }) => team_name));
   const team = numbered(saved.team, taken);
-  await Promise.all(saved.members.filter(({ worktree }) => worktree).map(({ worktree }) => ensureWorktree(worktree)));
+  // One after another: members that share a work tree would run git worktree prune and add on the
+  // same repository at once, and then it is not made again.
+  for (const spec of new Set(saved.members.map(({ worktree }) => worktree).filter(Boolean))) await ensureWorktree(spec);
   const again = (agent) => ({ ...agent, dir: statSync(agent.dir, { throwIfNoEntry: false })?.isDirectory() ? agent.dir : (parseTree(agent.worktree).root ?? homedir()), conversation: conversationExists(agent.type, agent.conversation) ? agent.conversation : undefined });
   // The model each one had, as long as it can still start; else the current settings, and said so.
   const once = onceChoices(`restore:${id}`);
