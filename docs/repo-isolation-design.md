@@ -429,9 +429,31 @@ source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不
 
 - `$3` 的 `trustedWorkspaces` 只有 agy 用；Claude 和 Codex 都把链接的 git worktree 算到主仓库，用户早已信任主仓库，所以 git 团队不弹框。repo 项目的 `.git` 是指向 `.repo/projects/…` 的符号链接，git 根就是项目目录，是新目录，所以弹框。Codex 不认上级目录的信任，Claude 认（家目录除外）。
 - **Codex**：用内联表 `-c 'projects={"<路径>"={trust_level="trusted"}}'`（点分带引号的写法实测无效），只对这次启动有效，不写 `config.toml`。只信任成员目录所在项目的 git 根（`git -C <dir> rev-parse --show-toplevel`，且必须在团队工作区里；不在项目里就用成员目录本身），不列全部项目：框只针对启动目录弹一次，几百个项目的参数会超过 tmux 命令长度上限。副作用：这次运行看不到用户 `config.toml` 里其他目录的信任，成员只在自己目录里工作，可以接受。专家成员（`CODEX_HOME` 不同）同样加。
-- **Claude**：交互模式没有命令行或 `--settings` 的办法，只能写 `~/.claude.json` 的 `projects["<团队工作区根>"].hasTrustDialogAccepted`。这个文件每个运行中的 Claude 都在写，我们拿不到它的锁，有极小概率覆盖用户刚写的内容。这是改用户真实配置、可能丢数据的事，交给领导和用户决定（#614 的追问）；决定之前 Claude 成员照旧弹框，用户可以选 Low risk 让领导代答。
+- **Claude**：交互模式没有命令行或 `--settings` 的办法，只能写 `~/.claude.json` 的 `projects["<团队工作区根>"].hasTrustDialogAccepted`。这个文件每个运行中的 Claude 都在写，我们拿不到它的锁，有极小概率覆盖用户刚写的内容。这是改用户真实配置、可能丢数据的事，交给领导和用户决定（#653）。用户选了写，见 11.1.3。
 - **classify()**：去掉“框里提到 repository root 就判 other”的一刀切。提到 repository root 时，要求框里列出的所有绝对路径（包括这个根）都在团队工作区（`@team_worktree` 第 2 段）里，才是 trust-dir；否则 other。git 团队的根算到主仓库、在工作区外，照样是 other。
 - 打开和恢复都走 `openAgent()`，按 `parseTree(worktree).kind === KIND` 且团队工作区存在时加；恢复时工作区不在就不加。
+
+### 11.1.3 Claude 成员：写 `~/.claude.json`（用户选了 A，#658）
+
+新模块 `agents/mcp/agent-msg/claude-trust.mjs`（研发），只做这一件事：
+
+```js
+// root：团队工作区根（@team_worktree 第 2 段的真实路径），必须在 <state>/workspaces/ 下，否则拒绝。
+export function trustClaude(root): { ok: boolean, changed: boolean, note: string }
+export function untrustClaude(root): { ok: boolean, changed: boolean, note: string }
+// 删掉 <state>/workspaces/ 下已不存在的目录的记录。
+export function sweepClaudeTrust(): { removed: string[], notes: string[] }
+```
+
+- 文件：`${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json`（和 Claude 自己的规则一致，研发核实）。不存在就什么都不做（返回 ok=false，note 说明），不创建它。
+- **只动一个键**：`projects["<root>"].hasTrustDialogAccepted = true`。已经是 true：不写（changed=false）。条目存在但没有这个键：只往这个条目里插这一个键。没有条目：只往 `projects` 里插 `"<root>": {"hasTrustDialogAccepted": true}`。没有 `projects`：在顶层插。删除只删我们加的：条目里只有这一个键就删整个条目，否则只删这个键。
+- **逐字节不变**：不能 `JSON.stringify` 整个文件（会改格式）。用一个只认 JSON 结构的小扫描器找到插入/删除位置，做文本拼接；拼好后校验：新文本能解析、解析结果等于旧结果加（减）这一个键、新文本去掉这段拼接的字节等于旧文本。任一不满足就不写。
+- **写入步骤**：读文本 A 并解析（解析不了就不写）→ 把 A 复制到 `<state>/claude-json.bak`（权限 600，每次覆盖）→ 生成 B 并校验 → 写到同目录临时文件（权限和原文件一致）→ rename 之前再读一次，不等于 A 就放弃（别的进程刚写过）→ rename → 读回：等于 B 就成功；不等于 B 说明别的进程在我们之后写了，**不恢复备份**（恢复会覆盖它的改动），按它的内容里有没有这个键判断成败。只有读回的内容等于 B 却解析失败这种不可能情况才恢复备份。只试一次，不重试。
+- 已知的残余风险：读到 rename 之间（毫秒级）另一个 Claude 写入，会被我们覆盖；rename 前的再读把窗口缩到最小，但不能消除，因为拿不到 Claude 的锁。文档写明。
+- **什么时候写**：`build()` 里同步完成、打开成员之前；`restore()` 里团队工作区存在时；`launch()` 给已有 repo 团队加人时。只有成员里有 Claude 时才写。失败不影响打开成员（照旧弹框），给领导的通知里加一句“没能预先信任 Claude 成员的工作区：原因；成员会弹信任框”。
+- **什么时候删**：`forget()`（在 AI中心里删掉存档的团队）删这个团队的工作区根；`restore()` 发现工作区不在了时删；`sweepClaudeTrust()` 在 `open()`、`restore()`、`forget()` 开头各跑一次，并由 `repo-demo.sh clean` 调用（`node team.mjs claude-trust-sweep`）。暂停不删。
+- **手动撤销**：在 `~/.claude.json` 的 `projects` 里删掉键为 `…/agent-msg/workspaces/…` 的条目；或运行 `node ~/dotfiles/agents/mcp/agent-msg/team.mjs claude-trust-sweep`（只删已不存在的）。
+- **测试**（测试成员，`tests/repo-trust.sh`，一律 `HOME=临时目录`）：只多一个键、其余逐字节不变；已有键不动；条目存在但没有键；没有 projects；文件不存在；不在 workspaces 下的路径被拒绝；读到 rename 之间被另一进程改动时放弃且不丢它的改动；读回不等于我们写的时不恢复备份；`forget`、工作区被删后的 `restore`、sweep 都删记录；暂停恢复不重复写（文件 mtime 不变）。
 
 ### 11.1.2 另外两个没有通知的出口
 
