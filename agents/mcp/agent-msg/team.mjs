@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
 import { file, request, requestOrStart } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
+import { fitTeamWindow } from "./size.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -271,6 +272,7 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
     const pane = await openAgent(member, text(member), place, options);
     beside ??= pane;
     opened(member, pane);
+    await fitTeamWindow(tmux, pane); // before the layout, which then counts with that width
     const [width, count] = (await show(pane, "#{window_width} #{window_panes}")).split(" ").map(Number);
     await tmux("select-layout", "-t", pane, width / count >= 80 ? "even-horizontal" : "tiled");
   }
@@ -358,6 +360,7 @@ async function restore(id, width, height) {
     const size = width > 0 && height > 0 ? ["-x", width, "-y", height] : [];
     const place = exists ? ["new-window", "-t", `=${head.session}:`] : ["new-session", "-s", head.session, ...size];
     leader = await openAgent(head, news, place, { "@pane_name": head.name, "@agent_role": head.role, "@leader_id": head.id });
+    await fitTeamWindow(tmux, leader);
   }
   const text = (member) => {
     if (!member.conversation) return briefing(member, { goal: saved.goal, dir: saved.leader.dir, from: "领导" }, team, members);

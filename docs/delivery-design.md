@@ -89,7 +89,9 @@ for try in 1..3:
   - 发送者（job.sender，若它是 agent 面板且不是目标本身）；
   - 目标所属团队的领导：目标面板的 `@agent_lead`；若目标就是领导本身或没有团队，则只通知发送者；
     发送者与领导是同一面板时只发一次。
-  - 方式：和 team.mjs 的 `tell` 一样走内部 submit，`type: "notice"`，`system: true`，`from: "agent-msg"`；
+  - 方式：和 team.mjs 的 `tell` 一样走内部 submit，`type: "notice"`，`from: "agent-msg"`，
+    `system: "这是 agent-msg 程序自动发出的通知。"`（common.mjs 的 `compose` 改为：`system` 是字符串时用它作末行，
+    为 `true` 时仍是原来的 AI中心那句；已有调用不变）；
     正文（中文）：`<成员 label> 的输入框里有消息 #<id> 没有提交（<detail>），它之后的 <n> 条消息在排队。
     处理：在那个面板按回车；面板太小时先 tmux resize-pane -Z -t <pane> 放大再按回车。agent-msg 会继续每 15 秒重试。`
   - 同时 `runScript(job, ["notice", ...])` 给状态栏（有客户端时可见）。
@@ -108,8 +110,7 @@ for try in 1..3:
   - `fitTeamWindow(tmux, pane)`：pane 的会话 `#{session_attached}` 为 0 时 `resize-window -x 200 -y 50`，并设窗口选项
     `@agent_msg_fixed_size 1`；有客户端时什么都不做；出错忽略。
   - `followClients(tmux)`：`@agent_msg_fixed_size` 为 1 且会话已有客户端的窗口：`set-option -wu window-size`、
-    `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端。须验证 unset 后窗口确实立即按客户端尺寸重排
-    （不行就再 `resize-window -A` 之后 unset window-size）。
+    `set-option -wu @agent_msg_fixed_size`，让它重新跟随客户端（研发已验证 tmux 3.8a 下 unset 后立即跟随，不需要 `resize-window -A`）。
   - `followServers(servers)`：节流 3 秒，对每个 tmux 服务器调用 `followClients`，错误忽略。
 - `team.mjs`：只在开成员窗口/面板后、`select-layout` 之前调用 `fitTeamWindow`（各一行 + import）；恢复团队开窗口处同理。
 - `daemon.mjs`：tick 里调用 `followServers(state.servers)`。
@@ -132,7 +133,9 @@ for try in 1..3:
   `store.mjs`（如需在 finish/status 中处理 stuck）、`docs/agent-msg.md`。
 - 测试：`agents/mcp/agent-msg/tests/` 下全部文件（含 `fake-agent.mjs`、`tests/screens/`、新增脚本）。
 - 架构：`docs/delivery-design.md`、检查实现。
-- 不碰：`sidebar.mjs`、`tmux/.tmux.conf`、`common.mjs` 的已有导出。
+- 研发另可改 `common.mjs` 三处：`compose` 的 `system` 字符串、`start()` 环境变量白名单加 `AGENT_MSG_STUCK_RETRY`/
+  `AGENT_MSG_STUCK_NOTIFY`、`PROGRAM` 加 `size.mjs`。
+- 不碰：`sidebar.mjs`、`tmux/.tmux.conf`、`common.mjs` 其他已有导出的行为。
 
 ## 完成标准
 
