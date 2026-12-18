@@ -566,7 +566,13 @@ Claude 2.1.352：
   - 这一行匹配 `^[•◦] Reviewing approval request \(` 且含 `esc to interrupt)` 时，返回 0，并设：
     - `REVIEW_SECS`：括号里的 `1h 02m 03s`、`27m 06s`、`45s` 换算成秒。
     - `REVIEW_CMD`：紧跟其后的 `└ ` 行，去掉缩进和 `└ `；再去掉开头的 `<shell> -lc ` 及包住命令的一层引号，只保留一行，截到 80 字符，超出加 `…`。没有就为空。
-  - 状态行在窄面板折行时，把后续行接上再匹配（以第一步的 40 列画面为准）。
+  - 窄面板不折行，而是直接截断加 `…`（第一步实测，真实 Codex 0.177.4，经本地模拟 API 触发；#1111）：
+    - 40 列：`◦ Reviewing approval request (12s • esc…`、`  └ /usr/bin/zsh -lc 'touch review-…`；
+    - 30 列：`◦ Reviewing approval request …`，没有计时。
+    所以匹配规则改为：该行以 `[•◦] Reviewing approval request` 开头，后面是行尾、` (`、` …` 或 `…` 之一，不再要求有 `esc to interrupt)`。
+    计时读得出（截断时也要读出括号里完整的时间部分）就设 `REVIEW_SECS`，读不出就设为空。
+    命令被截断时保留 `…`；去引号时只去开头那一个，没有结尾的引号也行。
+  - 审核期间输入框还在，光标 x=2，标题转圈。所以现在它被判成 working，投递也会往输入框里打字，这正是要改的地方。
   - 写成和 `BROWSE_VIEWS` 一样的表 `REVIEW_LINES`（模式和说明），方便以后加 Claude 的写法。
 - `judge_screen` 的顺序：ready → bg → working → **reviewing** → browsing。reviewing 优先于 working，浏览界面仍优先于 reviewing。
 - `agent-msg list` 的状态列打印 `reviewing:<时长>`，时长是 `45s`、`5m`、`1h2m` 这种短写（sidebar 已经会按 `:` 拆开，和 `bg:N` 一样）。有命令时，下面多一行 `        reviewing: <命令>`。
@@ -578,7 +584,8 @@ Claude 2.1.352：
 
 - `watchReviewing({ state, event }, submit)`：daemon 启动时调用一次。每 `REVIEW_TICK_MS`（10 秒，测试可用环境变量 `AGENT_MSG_REVIEW_TICK` 改，单位秒）对 `state.servers` 每个服务器跑一次 `agent-msg reviewing`（带 `TMUX` 环境变量，同 prompts.mjs 的 tmuxAt）。
 - 记录存 `reviewing.json`：`[{ tmux, pane, since, secs, command, notified, misses }]`。`since = now − secs*1000`，以屏幕上的计时为准，daemon 重启也不会重算。
-  - 同一面板 secs 变小（新一次审核）：换一条新记录。
+  - 同一面板 secs 变小（新一次审核）：换一条新记录。secs 读不出（窄面板）时**不当作 0**：已有记录就沿用它的 since；没有记录就以第一次看到的时间作为 since。
+  - `agent-msg reviewing` 读不出计时时，秒数那一列打印 `-`；`list` 的状态列只打印 `reviewing`，不带时长。
   - 连续 2 次扫描都不是 reviewing（`misses`≥2）才删记录，防止状态行闪烁时重复通知。
 - 阈值 `reviewNotifyMs()`：
   - 环境变量 `AGENT_MSG_REVIEW_NOTIFY`（秒）优先。
