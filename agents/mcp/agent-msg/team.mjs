@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, writeArchive, writePlans } from "./archive.mjs";
 import { file, request, requestOrStart, sleep } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
+import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
@@ -154,7 +155,7 @@ function checkMembers(members, base) {
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
     if (!name || !role) throw new Error("each member needs a name and a role");
     // Only the sidebar may set access, see open().
-    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT, coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
+    return { name, type, role, dir: checkDirectory(member.dir, base), lead: Boolean(member.lead), architect: known?.name === ARCHITECT || Boolean(known?.architect), coordinator: known?.name === COORDINATOR, access: accessOf(type, member.access), expert: member.expert };
   });
 }
 
@@ -195,13 +196,13 @@ async function propose(leader, from) {
   const dir = await show(leader, "#{pane_current_path}");
   const team = cleanName(called);
   if (!Array.isArray(members) || !members.length) throw new Error("members is required: a list of { name, type, role }");
-  if (members.some((member) => BUILT_IN.includes(member?.expert) || BUILT_IN.includes(member?.name)))
+  if (members.some((member) => [...BUILT_IN, INTEGRATION_LEAD].includes(member?.expert) || BUILT_IN.includes(member?.name)))
     throw new Error(`agent-msg adds the ${ARCHITECT} to a new team itself, and the ${COORDINATOR} when you set lead=true; list only the members who do the work`);
   // Only agent-msg sets these.
   const workers = members.map(({ lead: _lead, architect: _architect, ...member } = {}) => member);
   const isNew = !(await everybody()).some((member) => member.leader === leader && member.team === team);
   if (!isNew && lead) throw new Error(`「${team}」 is open already; a ${COORDINATOR} can only come with a new team`);
-  const roles = isNew ? [{ expert: ARCHITECT }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
+  const roles = isNew ? [{ expert: architectFor(team) }, ...(lead ? [{ expert: COORDINATOR }] : [])] : [];
   const wanted = checkMembers([...roles, ...workers], dir).map(({ access, ...member }) => member); // the user decides that
   const there = await checkTeam(leader, team, wanted);
   // In a git repository the user can give the team a work tree of its own. It is suggested when
@@ -372,12 +373,15 @@ async function launch(proposal, members, there, made, id) {
       : made.length ? `\n团队在独立的 git 工作区里，不会动你的目录：${made.map(({ path, branch }) => `${path}（分支 ${branch}）`).join("、")}。${proposal.dirty ? "你的目录有没提交的改动，它们不在团队的工作区里。" : ""}完成后组长会汇报分支，由你和用户决定怎么合并。` : "");
   const old = there.find(({ lead }) => lead);
   if (old) await tell(old.pane, `${team}:${old.name}`, `你的团队来了新组员，由用户批准，正在启动：\n${list}`);
+  // The first isolated team of a leader brings the integration team along; see integration.mjs.
+  const offered = made.length && !there.length ? await offerIntegration({ server, leader, from, dir: proposal.dir, team, isolated: true }).catch(() => "") : "";
   await tell(
     leader,
     from,
     `用户批准了「${team}」团队，正在启动。以这份名单为准，用户可能改过：\n${list}\n` +
       `把整个任务交给组长，不要绕过它给组员派活：send_message，type=question，to=${team}，user_said 填空字符串。组长看不到你和用户的对话，所以写清目标、背景、限制和完成标准，怎么拆分由它决定。它全部完成后会回复你一次，由你验收并告诉用户。\n` +
-      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。",
+      "成员如果停在“是否信任这个目录”之类的确认，只有用户能处理：派活后告诉用户留意 AI中心里的“待处理”。" +
+      offered,
   );
 }
 
@@ -607,7 +611,12 @@ async function listExperts() {
   for (const { name, type, description, access, role } of experts()) console.log(`${name}\t${type}\t${description}\t${access}\t${role}`);
 }
 
-const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, save: () => saveTeams(server) };
+// From agent-msg.sh, after the lead of a team replied to its leader: the report is on stdin.
+async function done(pane) {
+  console.log(await onTeamDone({ server, pane, report: readFileSync(0, "utf8"), tell }));
+}
+
+const actions = { experts: listExperts, propose, open, build, cancel, refuse, role: changeRole, types, pause, restore, forget, plan, plans, done, save: () => saveTeams(server) };
 Promise.resolve(actions[action](...args)).catch((error) => {
   console.error(`agent-msg: ${error.message}`);
   process.exit(1);

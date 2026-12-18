@@ -87,7 +87,8 @@ const tools = [
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
       "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose 1 to 3 members, as a team has at most 4 with the architect. agent-msg adds an architect (架构) to every new team: it designs the work, the interfaces, and who changes which files, and it is also the team lead. For a large team, set lead=true to add a dedicated team lead (组长) that only coordinates; it then leads instead. List only the members who do the work; the architect and the lead count toward the limit. Use one team for each independent project or part, at most 10. Look at the project first, so that the roles fit it. " +
-      "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it.",
+      "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it. " +
+      "When two or more isolated teams' branches in the same repository wait to be merged, propose the team 集成验证 with members [{expert: \"验证员\"}]: agent-msg makes 集成负责人 its architect, and it verifies and test-merges the branches and reports to you; you and the user merge. With only one branch, merge it yourself. agent-msg proposes it by itself once, with your first isolated team.",
     inputSchema: {
       type: "object",
       properties: {
