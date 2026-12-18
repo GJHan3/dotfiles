@@ -238,6 +238,7 @@ check_projects() {
 }
 job_field() { node -p 'require(process.argv[1])[process.argv[2]]' "$job" "$1"; }
 hold_sync() {
+  local pid
   rm -f "$TEST_DIR/sync.pid"
   touch "$TEST_DIR/hold"
   click '打开 2 个' right
@@ -247,8 +248,12 @@ hold_sync() {
     sleep 0.2
   done
   [[ -s "$TEST_DIR/sync.pid" ]] || fail "sync did not start: $(view)"
-  job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')"
+  job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json' ! -name "${2:-none}")"
   [[ -f "$job" && "$(job_field status)" == syncing && "$(job_field team)" == "$1" ]] || fail "unexpected sync job: $job"
+  pid="$(job_field pid)"
+  expect "worker command" "$(ps -ww -p "$pid" -o args=)" "team.mjs build $(job_field id)"
+  [[ "$(ps -p "$pid" -o pgid= | tr -d ' ')" == "$pid" ]] || fail "worker is not the group leader"
+  [[ "$(ps -p "$(cat "$TEST_DIR/sync.pid")" -o ppid= | tr -d ' ')" == "$pid" ]] || fail "worker did not spawn repo"
   [[ "$(node -p '(require("fs").statSync(process.argv[1]).mode & 0o777).toString(8)' "$job")" == 600 ]] || fail "job readable by others"
   [[ -z "$(named "$1:开发")$(named "$1:架构")" ]] || fail "members opened before sync"
 }
@@ -295,13 +300,23 @@ restore_team
 check_dir 内核:开发 "$leader"
 check_dir 内核:架构 "$leader"
 notice '不在了'
-expect 'restore warning' "$(cat "$TEST_DIR/args-$(named 内核:开发)")" '先不要改文件'
+restored="$(cat "$TEST_DIR/args-$(named 内核:开发)")"
+expect 'restore warning' "$restored" '先不要改文件'
+[[ "$restored" != *'你们在独立的 repo 工作区'* ]] || fail "briefing still claims isolation"
+expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "$tree‖team/内核‖repo"
 [[ ! -e "$tree" && -z "$(find "$base" -mindepth 1 -type d)" ]] || fail "workspace recreated"
 msg team --from "$sidebar" pause "$(named 内核:开发)"
 
 # The previous choice is shown again. Moving a remote makes real repo sync fail.
 proposal 失败组 %0
 wait_for "$mirror"
+click '不用镜像' right
+wait_for '未选择'
+# Choosing the starting directory explicitly is different from going back.
+click '镜像 '
+wait_for "$mirror"
+click '选这里' right
+wait_for '不用镜像'
 click '不用镜像' right
 wait_for '未选择'
 mv "$remotes/extra.git" "$remotes/hidden.git"
@@ -327,8 +342,25 @@ close_job '同步失败'
 
 proposal 取消组 %0
 hold_sync 取消组
+first_job="$job"
+first_child="$(cat "$TEST_DIR/sync.pid")"
+[[ "$(job_field path)" == "$base/取消组" ]] || fail "unexpected first workspace"
+# Approve the same name while its first sync is still pending. Both workspaces
+# must exist independently, and canceling the second must leave the first alive.
+proposal 取消组 %0
+hold_sync 取消组 "${first_job##*/}"
+[[ "$(job_field path)" == "$base/取消组-2" && -d "$base/取消组/.repo" && -d "$base/取消组-2/.repo" ]] || fail "workspace collision"
+second_id="$(job_field id)"
+msg team --from "$sidebar" cancel "$second_id"
+[[ "$(job_field status)" == canceled ]] || fail "second sync not canceled"
+msg team --from "$sidebar" cancel "$second_id"
+job="$first_job"
+for ((i=0; i<100; i++)); do
+  [[ "$(view)" == *已取消* ]] || break
+  sleep 0.1
+done
 worker="$(job_field pid)"
-child="$(cat "$TEST_DIR/sync.pid")"
+child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
 click '取消 ' right
 wait_for '已取消'
