@@ -63,7 +63,7 @@ ensure_nodesource_ubuntu() {
 }
 
 # The newest release of a Node.js major in a dist index (on stdin) that has a build of the given
-# kind, such as linux-x64 or linux-x64-glibc-217; prereleases do not count.
+# kind, such as linux-x64; prereleases do not count.
 node_index_release() {
   local major=$1 kind=$2
   sed -n 's/^[[:space:]]*{"version":"\(v'"$major"'\.[0-9][0-9]*\.[0-9][0-9]*\)".*"'"$kind"'".*/\1/p' | head -n 1
@@ -79,11 +79,10 @@ unpack_node_tarball() {
   "${HOME}/.local/opt/${name%.tar.gz}/bin/node" --version >/dev/null 2>&1
 }
 
-# Node.js from the official tarball, for systems too old for NodeSource: the build of
-# nodejs.org, or, if that does not run here, the glibc 2.17 build of the Node.js project's
-# unofficial-builds (x64 only). Installed to ~/.local/opt and linked into ~/.local/bin.
+# Node.js from the official nodejs.org tarball, when NodeSource failed. Installed to
+# ~/.local/opt and linked into ~/.local/bin.
 install_node_official_tarball() {
-  local arch index version dir="" work_dir result=0 command old
+  local arch index version dir="" work_dir command old
   case "$(detect_arch)" in
     x86_64) arch=x64 ;;
     arm64) arch=arm64 ;;
@@ -104,14 +103,6 @@ install_node_official_tarball() {
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotfiles-node.XXXXXX")" || return 1
   if unpack_node_tarball "${NODE_DIST_URL}/${version}/node-${version}-linux-${arch}.tar.gz" "$work_dir"; then
     dir="node-${version}-linux-${arch}"
-  elif [[ "$arch" == x64 ]]; then
-    print_warning "Official Node.js binary does not run here" "Trying the glibc 2.17 build of unofficial-builds.nodejs.org."
-    index="$(fetch_url "${NODE_UNOFFICIAL_URL}/index.json")" || result=1
-    version="$(printf '%s\n' "$index" | node_index_release "$NODE_TARGET_MAJOR" linux-x64-glibc-217)"
-    if (( result == 0 )) && [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
-      unpack_node_tarball "${NODE_UNOFFICIAL_URL}/${version}/node-${version}-linux-x64-glibc-217.tar.gz" "$work_dir"; then
-      dir="node-${version}-linux-x64-glibc-217"
-    fi
   fi
   rm -rf "$work_dir"
   [[ -n "$dir" ]] || return 1

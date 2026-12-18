@@ -15,6 +15,7 @@ neovim|curl
 tmux|curl
 fzf|curl
 lazygit|curl
+gh|curl
 stylua|curl,unzip
 yazi|curl,unzip
 tailscale|curl

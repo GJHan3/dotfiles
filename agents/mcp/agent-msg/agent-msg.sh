@@ -849,7 +849,7 @@ send() {
   # The lead of an isolated team reported to its leader: register its branch with the integration
   # team (integration.mjs). It must never make the reply fail.
   if [[ "$type" == reply && "$(show "$SELF" '#{@team_lead}')" == 1 && "$target" == "$(show "$SELF" '#{@agent_lead}')" && -n "$(show "$SELF" '#{@team_worktree}')" ]]; then
-    printf '%s' "$text" | AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" done "$SELF" >/dev/null 2>&1 || true
+    printf '%s' "$text" | AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" "done" "$SELF" >/dev/null 2>&1 || true
   fi
   local saved
   saved=$(show "$SELF" '#{?#{@team_lead},#{?#{==:#{@agent_type},claude},hook,#{@plan_saved}},hook}')

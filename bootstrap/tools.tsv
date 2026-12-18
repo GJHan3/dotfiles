@@ -8,6 +8,7 @@ fzf|brew|fzf|fzf|--version|macos|fzf|
 ripgrep|brew|ripgrep|rg|--version|macos|ripgrep|
 fd|brew|fd|fd|--version|macos|fd|
 lazygit|brew|lazygit|lazygit|--version|macos|LazyGit|
+gh|brew|gh|gh|--version|macos|GitHub CLI|
 node|brew|node|node|--version|macos|Node.js|
 stylua|brew|stylua|stylua|--version|macos|StyLua|
 yazi|brew|yazi|yazi|--version|macos|Yazi|
@@ -50,6 +51,7 @@ whiteboard-cli|npm|@larksuite/whiteboard-cli@latest|whiteboard-cli|--help|all|La
 node|custom|nodesource-current|node|--version|ubuntu|Node.js latest current|
 neovim|custom|github-release|nvim|--version|ubuntu|Neovim stable|
 lazygit|custom|github-release|lazygit|--version|ubuntu|LazyGit latest|
+gh|custom|github-release|gh|--version|ubuntu|GitHub CLI latest|
 stylua|custom|github-release|stylua|--version|ubuntu|StyLua latest|
 yazi|custom|github-release|yazi|--version|ubuntu|Yazi latest|
 tailscale|custom|official-package|tailscale|status|all|Tailscale latest|
