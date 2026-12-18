@@ -131,11 +131,11 @@ job="$(find "$AGENT_MSG_STATE_DIR/sync" -name '*.json')"
 reason="$(job_field error)"
 [[ -n "$reason" ]] || fail "no failure reason"
 shown="$(node -e 'console.log(process.argv[1].replace(/^(?:repo \S+ (?:失败|没能运行)(?:（[^）]*）)?：\s*|(?:fatal|error):\s*)+/i, ""))' "$reason")"
-expect "sidebar failure" "$(view)" "❌ ${shown:0:12}"
+expect "sidebar failure" "$(cards)" "❌ ${shown:0:12}"
 for prefix in 'repo sync 失败' 'fatal:' 'error:'; do
-  [[ "$(view)" != *"$prefix"* ]] || fail "the reason has '$prefix': $(view)"
+  [[ "$(cards)" != *"$prefix"* ]] || fail "the reason has '$prefix': $(view)"
 done
-rows="$(view | awk '/❌ / { start = NR } /📂 / && start { print NR - start; exit }')"
+rows="$(cards | awk '/❌ / { start = NR } /📂 / && start { print NR - start; exit }')"
 ((rows <= 3)) || fail "the reason has $rows rows: $(view)"
 expect "the log of a failure" "$(view)" '.sync.log'
 
@@ -175,7 +175,7 @@ msg team --from "$sidebar" cancel "$second_id"
 msg team --from "$sidebar" cancel "$second_id"
 job="$first_job"
 for ((i=0; i<100; i++)); do
-  [[ "$(view)" == *已取消* ]] || break
+  [[ "$(cards)" == *已取消* ]] || break
   sleep 0.1
 done
 worker="$(job_field pid)"
