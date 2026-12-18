@@ -4,10 +4,10 @@
 // the sidebar imports it too. See docs/repo-isolation-design.md.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { cpus } from "node:os";
-import { basename, delimiter, dirname, join, relative, resolve } from "node:path";
-import { file, readJson } from "./common.mjs";
+import { accessSync, appendFileSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { cpus, homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { file, readJson, readSettings } from "./common.mjs";
 
 // The fourth field of "@team_worktree" for a repo workspace; a git work tree has none.
 export const KIND = "repo";
@@ -109,20 +109,141 @@ export function checkMirror(dir, url) {
   return result;
 }
 
-// Where the workspace of a team goes, in the state directory: { path, branch }. Makes its empty
-// directory, so that two teams approved at once never get the same one.
+// Where the team workspaces go: AGENT_MSG_REPO_WORKSPACES, else repoWorkspaces in the settings
+// (team.json), else <state>/workspaces. Only new workspaces go there: a team keeps its path in
+// @team_worktree. The variable counts only where team.mjs and the sidebar run, in tmux.
+export const REPO_WORKSPACES_ENV = "AGENT_MSG_REPO_WORKSPACES";
+const lowSpace = Number(process.env.AGENT_MSG_LOW_SPACE); // for tests: a positive whole number of bytes
+export const LOW_SPACE = Number.isInteger(lowSpace) && lowSpace > 0 ? lowSpace : 20 * 2 ** 30; // bytes
+const listFile = () => file("repo-workspaces.list"); // every team workspace made here, one a line
+const expand = (input) => (input === "~" ? homedir() : input.startsWith("~/") ? join(homedir(), input.slice(2)) : input);
+// The nearest directory at or above path that exists.
+function existing(path) {
+  while (!existsSync(path) && dirname(path) !== path) path = dirname(path);
+  return path;
+}
+const realOr = (path) => {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+};
+
+// Whether input can hold the team workspaces: { ok, path, note }, with ~ expanded in path and the
+// reason in note. With create, makes the directory as the settings page saves it; otherwise only
+// the nearest directory that exists has to be writable.
+export function checkWorkspaceRoot(input, { create = false } = {}) {
+  const text = String(input ?? "").trim();
+  const no = (note, path = "") => ({ ok: false, path, note });
+  if (!text) return no("没有写路径");
+  if (!isAbsolute(expand(text))) return no("要写绝对路径，或以 ~/ 开头");
+  const path = resolve(expand(text));
+  const above = existing(path);
+  const real = join(realOr(above), relative(above, path));
+  if (real === "/") return no("不能是根目录 /", path);
+  if (real === realOr(homedir())) return no("不能是主目录本身", path);
+  // Not inside a git repository or a repo workspace: their tools would see the team workspaces.
+  for (let dir = realOr(above); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return no(`在 git 仓库 ${dir} 里面`, path);
+    if (isDirectory(join(dir, ".repo"))) return no(`在 repo 工作区 ${dir} 里面`, path);
+    if (dirname(dir) === dir) break;
+  }
+  if (above === path && !isDirectory(path)) return no("不是目录", path);
+  if (above !== path && !isDirectory(above)) return no(`${above} 不是目录`, path);
+  if (above !== path && create) {
+    try {
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      return no(`建不了：${error.code || error.message}`, path);
+    }
+  }
+  const writable = above !== path && create ? path : above;
+  try {
+    accessSync(writable, constants.W_OK);
+  } catch {
+    return no(writable === path ? "没有写权限" : `${writable} 没有写权限`, path);
+  }
+  return { ok: true, path, note: "" };
+}
+
+// The root that new team workspaces go in: { path, source, problem }. A root that cannot be used
+// is not replaced by the default: the user chose where hundreds of GB of build output go.
+export function workspaceRoot() {
+  const env = String(process.env[REPO_WORKSPACES_ENV] ?? "").trim();
+  const set = readSettings().repoWorkspaces;
+  const [input, source] = env ? [env, "env"] : typeof set === "string" && set.trim() ? [set.trim(), "settings"] : ["", "default"];
+  if (!input) return { path: file("workspaces"), source, problem: "" };
+  const { path, note } = checkWorkspaceRoot(input);
+  return { path: path || input, source, problem: note };
+}
+
+// The directory of one leader's workspace in a root, and the name of a team's workspace in it
+// that is free, or "" when none is.
+const leaderDir = (root) => `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`;
+const names = (team) => Array.from({ length: 99 }, (_, index) => (index ? `${teamSlug(team)}-${index + 1}` : teamSlug(team)));
+
+// Where the workspace of a team would go if it were approved now: { path, free, problem }, with
+// the free bytes where it would go, or null. Makes nothing.
+export function previewWorkspace(leaderRoot, team) {
+  const { path: root, problem } = workspaceRoot();
+  const base = join(root, leaderDir(leaderRoot));
+  const name = names(team).find((name) => !existsSync(join(base, name)) && !existsSync(join(base, `${name}.sync.log`))) ?? names(team)[0];
+  const path = join(base, name);
+  let free = null;
+  try {
+    const { bavail, bsize } = statfsSync(existing(path));
+    free = Number(bavail) * Number(bsize);
+  } catch {}
+  return { path, free, problem };
+}
+
+// Every team workspace made here (real paths), see workspacePath.
+export function recordedWorkspaces() {
+  let text = "";
+  try {
+    text = readFileSync(listFile(), "utf8");
+  } catch {}
+  return [...new Set(text.split("\n").filter(Boolean))];
+}
+
+// The team workspaces of one leader's workspace that are there: in the root now in use, in the
+// default one, and in the list.
+export function leaderWorkspaces(leaderRoot) {
+  const dir = leaderDir(leaderRoot);
+  const found = [workspaceRoot().path, file("workspaces")].flatMap((root) => {
+    const base = join(root, dir);
+    try {
+      return readdirSync(base, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => realOr(join(base, entry.name)));
+    } catch {
+      return [];
+    }
+  });
+  const listed = recordedWorkspaces().filter((path) => basename(dirname(path)) === dir && isDirectory(path));
+  return [...new Set([...found, ...listed])];
+}
+
+// Where the workspace of a team goes: { path, branch }. Makes its empty directory, so that two
+// teams approved at once never get the same one, and adds it to the list.
 export function workspacePath(root, team) {
-  const base = join(file("workspaces"), `${basename(root)}-${createHash("sha1").update(root).digest("hex").slice(0, 8)}`);
+  const { path: top, problem } = workspaceRoot();
+  if (problem) throw new Error(`工作区根目录 ${top} 不能用：${problem}`);
+  const base = join(top, leaderDir(root));
   mkdirSync(base, { recursive: true, mode: 0o700 });
-  const slug = teamSlug(team);
-  for (let number = 1; number < 100; number++) {
-    const name = number === 1 ? slug : `${slug}-${number}`;
+  for (const name of names(team)) {
     const path = join(base, name);
     if (existsSync(`${path}.sync.log`)) continue;
     try {
       mkdirSync(path);
     } catch (error) {
       if (error.code === "EEXIST") continue;
+      throw error;
+    }
+    try {
+      mkdirSync(dirname(listFile()), { recursive: true, mode: 0o700 });
+      appendFileSync(listFile(), `${realpathSync(path)}\n`); // one write: two teams at once both stay
+    } catch (error) {
+      rmSync(path, { recursive: true, force: true });
       throw error;
     }
     return { path, branch: `team/${name}` };
