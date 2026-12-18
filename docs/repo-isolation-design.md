@@ -648,6 +648,13 @@ docs/agent-msg.md 的 repo 一节：工作区默认在哪；怎么在 Settings �
    - 镜像仍在申请页就近选（跟着 manifest），不变。
    - 草图 R4 的 `📂` 行注释改为“点了跳到 Settings 的 📦 Repo 小节”；14.5.1 里“申请页 📂 行打开同一浏览器”作废。
 
+6. （#1060，用户：“只能选已经下好的 repo 镜像”）镜像只能选已经存在、已经 sync 过的目录：`--mirror` 镜像或普通 repo 工作区，至少有一个项目。AI Hub 不新建镜像，不替用户 init 或 sync，也不自动选目录。`Use leader ws` 是例外：那是用户自己点的，而且领导工作区是已经下好的。
+   - `checkMirror` 对 `.repo` 存在但没有项目的目录拒绝，原因写“镜像里还没有项目，请先 repo sync”。没有 `.repo` 的目录写“不是 repo 镜像或 repo 工作区”。
+   - 镜像浏览用 buildBrowser 的 `check`：不合格时底部写原因，Use this 不生效，Type path 也一样。
+   - 浏览列表给合格的子目录加 🪞 标记：browse 对象多一个可选字段 `mark(dir) => icon`，镜像浏览传 `(dir) => looksLikeMirror(dir) ? ICONS.mirror : ""`。
+   - `looksLikeMirror(dir)`（repo.mjs）只用 stat，不跑 git：`.repo/manifests.git` 存在，并且 `.repo/project-objects` 或 `.repo/worktrees` 下至少有一个 `*.git`；`--mirror` 镜像则是 `.repo/manifests.git` 加顶层至少一个 `*.git` 目录。每个列表最多查前 200 个子目录。真正的判断仍以 checkMirror 为准。
+   - 测试：空的 `.repo`（没 sync）在浏览页被拒、底部有原因；合格的普通工作区和 `--mirror` 能选，列表里有 🪞。
+
 下面 15.2、15.4、15.5、15.6 里关于 Isolate 和 Buildroot 的行、键、草图和建议以本节为准，作废。
 
 ### 15.1 #1010 实证（测试成员，离线，repo c306084，Git 2.34.1）
