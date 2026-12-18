@@ -258,6 +258,7 @@ t set-environment -gu NO_COLOR
 msg sidebar work:0
 msg sidebar work:0
 button="$(sidebar)"
+wait_sidebar '🌱'
 # With nothing to decide, the hint goes and 🌱 counts 0 in dim, like an empty ❓.
 msg rules --from "$button" reject R1 >/dev/null
 msg rules --from "$button" reject R5 >/dev/null
@@ -265,7 +266,7 @@ ev check R1 rejected
 ev check R5 rejected
 gone '🌱 2 pending'
 gone 'pending'
-styled="$(t capture-pane -ept "$button" | grep -F '🌱')"
+styled="$(t capture-pane -ept "$button" | grep -F '🌱' || true)"
 dim='38;2;130;139;184'
 [[ "$styled" =~ $'\e'\[[0-9\;]*${dim}[0-9\;]*m[^$'\e']*🌱 ]] || fail "🌱 0 is not dim: $(printf '%q' "$styled")"
 # Old messages of AI中心 count as choices of the user, like those of AI Hub.

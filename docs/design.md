@@ -501,3 +501,25 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   - 在等到 `@agent_msg_arranged` 含 `204x50` 的循环之后、`resize-pane -x 36` 之前，再加一次 `check_grid work:small 4 204x50 attached 10`。daemon 排版之后侧边栏也必须仍是 10。
   - 先在旧代码上确认新用例会失败。
 - 相关检查：syntax.sh、layout.sh 连跑 3 次、restore.sh（它先跑 layout.sh）、git diff --check。
+
+# 设计：第十四轮 CI 的两处失败（领导 #1333，run 50396506835）
+## 1. Real install (Ubuntu)：第二次 `--update` 后 agy 的 mtime 变了
+- 结论：不是产品问题，是两次运行之间官方正好发布了新版本。
+  - 第一次安装（21:56:07）下载了 123.7M 的包，装好后 `agy --version` 是 1.6.0（compare-versions 那张表里也是 1.6.0）。
+  - 第二次运行（22:02:12）下载了 124.9M。现在的官方清单（AGY_MANIFEST_URL，查了 12 次都一样）是 1.6.1，它的包正好 124.904 MiB；在不联网的容器里运行这个包里的程序，`--version` 输出 1.6.1。
+  - 所以第二次运行时清单已经是 1.6.1，release_is_current 拿 1.6.1 和已装的 1.6.0 比较，判为需要更新，这是对的。“健康且最新就跳过”没有被违反。
+- 不改产品，也不改比较断言。重跑一次就会通过：现在两次运行都会拿到 1.6.1。
+- 可选、需要领导或用户决定：把断言细化成“二进制变了，就必须是 `--version` 也变了”，以后正好碰上发布时不再误报。这会放松对“发布当天重复下载”的检查，所以先不做。
+
+## 2. macOS team 组：evolve.sh 没有任何 fail 消息就以 1 退出
+- 定位：CI 的 team 组按顺序跑 team、restore、integration、background、evolve。日志里 background 打印 passed 之后就没有 evolve 的输出，2 分钟后退出码 1。Ubuntu 上 evolve.sh 要跑 1 分 40 秒，所以是 evolve.sh 中途被 `set -e` 悄悄结束了。
+- 最可能的一行：evolve.sh:268 `styled="$(t capture-pane -ept "$button" | grep -F '🌱')"`。
+  - 前面 258–260 行关掉侧边栏再重开（`msg sidebar` 两次），然后 `button="$(sidebar)"`，没有等新侧边栏画出来。
+  - `gone 'pending'` 在屏幕还是空白时也会立即通过。
+  - 这时截屏里没有 🌱，grep 返回 1。这是一个赋值，所以 `set -e` 直接结束脚本，不打印任何东西。
+  - macOS 上侧边栏重启慢，所以只在 macOS 出现。
+- 修法（测试成员）：
+  1. evolve.sh 第 260 行 `button="$(sidebar)"` 之后加 `wait_sidebar '🌱'`，和 232–233 行一样，先等新侧边栏画出来，再拒绝规则和检查。
+  2. 第 268 行改成 `grep -F '🌱' || true`，没有匹配时由下一行的断言带着内容失败，不再悄悄退出。断言本身不变。
+  3. team-fixture.bash 加 `trap '...' ERR`：被 `set -e` 结束时打印“脚本名: line N: exit S”，所有用 fixture 的测试以后都不会再悄悄失败。只是诊断。
+- 相关检查：syntax.sh、evolve.sh 连跑 3 次、background.sh、git diff --check。
