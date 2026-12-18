@@ -198,6 +198,7 @@ await check(repo, tree + "/kernel/src", leader + "/kernel", "other");
 await check(repo, tree + "/kernel/src", tree + "/kernel", "other", mirror);
 await check(git, linked, main, "other");
 await check(repo, tree + "/kernel/src", JSON.stringify(leader), "other", tree + "/kernel", " ");
+await check(repo, tree + "/kernel/src", "(" + leader + ")", "other", tree + "/kernel", " ");
 await check(repo, tree + "/kernel/src", leader, "other", tree + "/kernel", " ");
 await check(repo, tree + "/kernel/src", tree + "/kernel", "trust-dir", "", " ");
 await check(repo, tree + "/kernel/src", "", "other");
@@ -254,14 +255,17 @@ wait_for '组队申请 离开'
 click Review right
 wait_for '🚀 Open 2'
 t kill-pane -t "$gone"
-# Capture the error before the next sidebar refresh drops the settled proposal.
-row="$(view | awk '/🚀 Open 2/ { print NR; exit }')"
-[[ -n "$row" ]] || fail "approval disappeared before click"
-t send-keys -t "$sidebar" -l $'\e[<0;77;'"$row"'M'$'\e[<0;77;'"$row"'m'
-for ((i=0; i<100; i++)); do [[ "$(view)" != *领导已经不在了* ]] || break; sleep 0.05; done
-((i < 100)) || fail "no missing-leader error: $(view)"
-for ((i=0; i<100; i++)); do [[ "$(cards)" == *'组队申请 离开'* ]] || break; sleep 0.1; done
-[[ "$(cards)" != *'组队申请 离开'* ]] || fail "proposal still shown"
-no_proposal 离开
+click '🚀 Open 2' right
+wait_for '领导已经不在了，点 Refuse 关掉这条申请'
+node -e 'if (!require(process.argv[1]).proposals.some(p => p.team === "离开")) process.exit(1)' "$queue" ||
+  fail "lost the proposal before Refuse"
 [[ -z "$(named 离开:开发)$(named 离开:架构)" ]] || fail "orphan members opened"
+click '🚫 Refuse'
+for ((i=0; i<100; i++)); do
+  page="$(cards)"
+  [[ "$page" == *'组队申请 离开'* || "$page" == *'🚫 Refuse'* ]] || break
+  sleep 0.1
+done
+((i < 100)) || fail "proposal still shown: $page"
+no_proposal 离开
 echo "agent-msg repo-trust tests passed"
