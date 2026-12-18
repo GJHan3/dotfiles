@@ -151,20 +151,30 @@ expect_alive "clients attached and detached"
 real_tmux=$(command -v tmux)
 cat >"${TEST_DIR}/bin/tmux" <<EOF
 #!/bin/sh
-# Fails display-message for the sidebar (a node process) while the count file says so.
-if [ "\$1" = display-message ] && [ -s "${TEST_DIR}/fail" ] && ps -o comm= -p \$PPID | grep -q "^node"; then
+# Fails display-message for the sidebar while the count file says so. It knows the sidebar by
+# its arguments: the name of the node program differs (a full path in BSD ps, or the name of
+# its main thread in newer Node.js on Linux).
+echo "\$PPID \$(ps -o args= -p \$PPID)" >>"${TEST_DIR}/calls"
+if [ "\$1" = display-message ] && [ -s "${TEST_DIR}/fail" ] && ps -o args= -p \$PPID | grep -q 'sidebar\.mjs'; then
   n=\$(cat "${TEST_DIR}/fail")
   if [ "\$n" -gt 0 ]; then echo \$((n - 1)) >"${TEST_DIR}/fail"; echo "no server running" >&2; exit 1; fi
 fi
 exec "$real_tmux" "\$@"
 EOF
 chmod +x "${TEST_DIR}/bin/tmux"
-# New panes get the PATH of the tmux command that opens them.
+# New panes get the PATH of the tmux command that opens them, or else the global one: both have
+# the fake tmux. It does nothing while the count file is not above 0, so it may stay.
 msg sidebar one:
+tmux set-environment -g PATH "${TEST_DIR}/bin:${PATH}"
 PATH="${TEST_DIR}/bin:${PATH}" open_here one:
 echo 2 >"${TEST_DIR}/fail" # one round: its two queries
 for ((i = 0; i < 50; i++)); do [[ "$(cat "${TEST_DIR}/fail")" == 2 ]] && sleep 0.1 || break; done
-[[ "$(cat "${TEST_DIR}/fail")" != 2 ]] || fail "the sidebar made no tmux query"
+if [[ "$(cat "${TEST_DIR}/fail")" == 2 ]]; then
+  # What the fake tmux saw, and where the sidebar looks for tmux.
+  path=$(tr '\0' '\n' <"/proc/${pid}/environ" 2>/dev/null | grep '^PATH=' ||
+    ps -wwE -o command= -p "$pid" 2>/dev/null | grep -oE '(^| )PATH=[^ ]*' | head -n 1 | sed 's/^ //' || true)
+  fail "the sidebar made no tmux query"$'\n'"sidebar ${pid}: $(ps -o args= -p "$pid" 2>/dev/null || echo gone)"$'\n'"calls: $(wc -l <"${TEST_DIR}/calls" 2>/dev/null | tr -d ' ' || echo 0)"$'\n'"$(tail -n 3 "${TEST_DIR}/calls" 2>/dev/null)"$'\n'"its ${path:-PATH unknown}"
+fi
 expect_alive "one failed tmux query"
 echo 0 >"${TEST_DIR}/fail"
 msg sidebar one: # a new one, so that each case counts on its own
