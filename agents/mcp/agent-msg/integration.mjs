@@ -14,7 +14,7 @@ export const INTEGRATION_TEAM = "集成验证";
 export const INTEGRATION_LEAD = "集成负责人"; // expert, the architect and lead of the team
 export const INTEGRATION_CHECKER = "验证员"; // expert, runs the checks
 export const INTEGRATION_GOAL =
-  "对各团队完成的分支做统一验证：登记分支、收件检查、在干净副本里单独跑全套测试、预测冲突、在临时 integration 分支里合并后再测、失败重跑分类，向领导汇报能不能合；不碰 main、不推送，合并由用户决定。";
+  "对各团队完成的分支做统一验证：登记分支、收件检查、在干净副本里快检查（只跑语法检查和 git diff --check，团队自报的相关测试不重跑）、预测冲突、在临时 integration 分支里合并，全套测试只在集成合并后跑一次（同一轮又合进新分支时只在新的最终提交上再跑一次）、失败的那一项重跑分类，向领导汇报能不能合；推送后 GitHub CI 照常自动跑；不碰 main、不推送，合并由用户决定。";
 
 /** @typedef {{
  *   kind: "git" | "repo",

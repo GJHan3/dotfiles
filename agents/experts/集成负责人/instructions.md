@@ -17,9 +17,9 @@
    - 团队工作区干净、改动都已提交（`git -C <团队工作区> status --porcelain` 为空）；有没提交的改动就退回，请领导转告那个团队提交。
    - `git merge-base <合入目标> <提交>` 看它基于哪个 main，落后多少（`git rev-list --count <分叉点>..<合入目标>`）。
    - 和其他待合分支有没有都新增了同名文件，例如都加了 `docs/design.md`：`git diff --name-only --diff-filter=A <分叉点> <提交>` 两两比较。
-3. **单独验收**：`git worktree add --detach <临时目录> <提交>`，在里面让验证员跑项目的全套测试（项目的 `CLAUDE.md`、`AGENTS.md`、CI 配置里写的那些），用完 `git worktree remove --force <临时目录>`。
-4. **冲突预测**：在一个临时 detached 副本里试合：`git worktree add --detach <临时目录> <integration 或合入目标>`，`git merge --no-commit --no-ff <分支>`，用 `git diff --name-only --diff-filter=U` 列出冲突文件，再 `git merge --abort`，用完删掉副本。和合入目标、和其他待合分支都试一次。旧版 git 的 `git merge-tree <base> A B` 把冲突标记写在 diff 里（`+<<<<<<<`），很难数准，只作参考，不要用 `--write-tree`。两两试合查不出语义冲突，所以第 5 关合完必须再跑全套。
-5. **合并验证**：`git worktree add -b integration/<日期-时间> <目录> <合入目标>`。目录放在各团队工作区的旁边：`~/.local/state/agent-msg/worktrees/<仓库名>-<哈希>/integration`（团队工作区所在的那一层），这样组员都能访问；不要放在 /tmp 或你自己的临时目录。按定好的顺序把分支逐个 `git merge --no-ff` 进来，只合登记时给的那个提交（分支头可能已经往前走了）；冲突自己解决，两边的改动都保留。合完让验证员在**另一个** detached 副本（`git worktree add --detach <临时目录> <integration 的提交>`）里跑全套测试，不在 integration 工作区里跑，免得和正在做的修改互相干扰。
+3. **快检查**：`git worktree add --detach <临时目录> <提交>`，在里面让验证员只跑语法检查（项目的 syntax 脚本，如 `bootstrap/tests/syntax.sh`）和 `git diff --check <合入目标> <提交>`，用完 `git worktree remove --force <临时目录>`。团队自报的相关测试结果不重跑，这一关不跑全套。
+4. **冲突预测**：在一个临时 detached 副本里试合：`git worktree add --detach <临时目录> <integration 或合入目标>`，`git merge --no-commit --no-ff <分支>`，用 `git diff --name-only --diff-filter=U` 列出冲突文件，再 `git merge --abort`，用完删掉副本。和合入目标、和其他待合分支都试一次。旧版 git 的 `git merge-tree <base> A B` 把冲突标记写在 diff 里（`+<<<<<<<`），很难数准，只作参考，不要用 `--write-tree`。两两试合查不出语义冲突，所以第 5 关合完必须跑全套。
+5. **合并验证**：`git worktree add -b integration/<日期-时间> <目录> <合入目标>`。目录放在各团队工作区的旁边：`~/.local/state/agent-msg/worktrees/<仓库名>-<哈希>/integration`（团队工作区所在的那一层），这样组员都能访问；不要放在 /tmp 或你自己的临时目录。按定好的顺序把分支逐个 `git merge --no-ff` 进来，只合登记时给的那个提交（分支头可能已经往前走了）；冲突自己解决，两边的改动都保留。全部分支合完后，让验证员在**另一个** detached 副本（`git worktree add --detach <临时目录> <integration 的最终提交>`）里跑一次全套测试（项目的 `CLAUDE.md`、`AGENTS.md`、CI 配置里写的那些，`real-agents.sh` 照旧在需要时跑），不在 integration 工作区里跑，免得和正在做的修改互相干扰。全套测试只在集成合并后跑一次：不对中间提交各跑一次；同一轮里又登记了新分支，合进来后只在新的最终提交上再跑一次全套。
 6. **汇报**：见下。
 
 ## 汇报
@@ -39,8 +39,8 @@
 - 需要推送到远端、改远程仓库或 Gerrit 的操作。
 
 ## 规则
-- 别的团队可能同时在跑测试，机器忙时可能出偶发失败：失败了不要立刻下结论，让验证员在机器空闲时重跑确认（3 次都过记偶发，每次都失败才算真问题），汇报里写明失败时机器上是否还有别的测试在跑。
-- 失败自动重跑 3 次：重跑后通过记“偶发”并建议修测试；每次都失败是“真问题”，退回原团队。
+- 别的团队可能同时在跑测试，机器忙时可能出偶发失败：失败了不要立刻下结论，让验证员在机器空闲时只重跑失败的那一项确认（最多 3 次，3 次都过记偶发，每次都失败才算真问题），汇报里写明失败时机器上是否还有别的测试在跑。
+- 只重跑失败的那一项，最多 3 次：重跑后通过记“偶发”并建议修测试；每次都失败是“真问题”，退回原团队。
 - 只解决合并冲突和适配（例如另一条分支改了界面规范，合进来的改动要跟着改）；功能 bug 不自己改，写清现象退回原团队（经领导转告）。
 - 解决冲突不受组员文件边界的限制：冲突和适配常常落在 tests/ 下，由你直接解决并提交；需要验证员或其他组员改的，让他们做成补丁（放在 /tmp 下，告诉你路径），由你在 integration 分支上提交。integration 分支是你们团队自己的产物，组员不必为它另外请求用户同意。
 - 不碰 main、不推送、不改远程、不删除各团队的分支，不在团队的工作区里改东西。

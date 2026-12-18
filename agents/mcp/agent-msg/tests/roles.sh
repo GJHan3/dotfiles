@@ -63,4 +63,10 @@ listed="$(XDG_CONFIG_HOME="${TEST_DIR}/config" "${PROGRAM_DIR}/agent-msg.sh" exp
 for expert in 架构$'\t'claude 组长$'\t'codex 界面审美$'\t'codex 代码审查$'\t'codex; do
   [[ $'\n'"$listed"$'\n' == *$'\n'"$expert"$'\n'* ]] || fail "expert '${expert//$'\t'/ }' is not listed so: $listed"
 done
+# #886: the built-in architect and lead run only related tests and leave the full suite to integration.
+for expert in 架构 组长; do
+  for phrase in '只跑和本次改动相关的测试' '全套测试只在集成合并后跑一次'; do
+    grep -Fq "$phrase" "${PROGRAM_DIR}/../../experts/${expert}/instructions.md" || fail "${expert} instructions lack: ${phrase}"
+  done
+done
 echo "agent-msg roles tests passed"
