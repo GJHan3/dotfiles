@@ -532,3 +532,103 @@ bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR
 - 设置：common.mjs 的 `settingsFile`/`readSettings` 是唯一读写入口（daemon、侧边栏设置页、prompts.mjs 共用），daemon 启动时带上
   XDG_CONFIG_HOME（测试 #855 发现关掉开关后仍按键，就是读错了文件）。
 - 显示：📖 browse 状态；成员行「收不到 · 浏览界面|确认框」，窄面板只留「收不到」；团队行 ⛔N；设置页「📖 自动离开浏览界面」On/Off。
+
+# 任务 #1093：Codex 卡在“权限审核”（Reviewing approval request）
+
+现象（今天真实发生两次）：auto 模式下，Codex 执行命令前先让模型审核。状态行是
+`• Reviewing approval request (27m 06s • esc to interrupt)`，下面可能有 `└ /usr/bin/zsh -lc '<命令>…'`。集成验证和 repo隔离 的测试成员分别卡了
+24 分钟和 27 分钟。期间 agent-msg 判成 working（`screen_working` 只看 `esc to interrupt` 和 Working 行），没有提醒任何人，组长以为它在跑测试。
+
+不做：
+- 不自动按 Esc（会打断整轮工作）。
+- 不改 ready、working、bg、browsing 的判断，也不改 #835 的 blocked 通知。
+- 不改 30 分钟的过期时间。
+- reviewing 不是确认框（不需要用户回答），也不是浏览界面。
+
+## 第一步：核实画面（测试，先做；研发同时按下面的约定写，核实后有出入由架构改设计）
+
+私有 tmux、临时目录，录 `capture-pane -p` 加 `SCREEN_FORMAT` 那一行（同 tests/screens 的格式）。
+
+Codex 0.177.4：
+1. 尽量用真实 Codex 复现 auto 模式的权限审核：approval 设为由模型审核，让它执行一条需要审批的命令。限时 20 分钟。
+2. 复现不了，就按领导给的原文构造画面，并在回复里说明。构造的画面要基于真实的 Codex 工作画面（tests/screens/codex-*.working.txt），只把状态行换掉。
+3. 要录的画面：80 列有命令行、40 列（状态行是否折行、`└` 行是否截断）、没有 `└` 行、计时少于 1 分钟（`(45s • esc to interrupt)`）和超过 1 小时（`(1h 02m 03s • …)`，后者照推断构造）。
+4. 确认审核期间输入框是否还在、光标在不在 x=2、标题是否转圈。这些决定它现在被判成什么。
+
+Claude 2.1.352：
+- auto 模式下有没有类似“自动审核/安全检查”长时间运行的状态行。二进制里有字符串 `Waiting for the safety check`，请确认它是否显示在界面上、显示在哪一行、带不带计时。
+- 能用真实 Claude 在私有 tmux 里以 `--permission-mode auto` 复现就录下画面；看不到就说明怎么试的。限时 20 分钟。
+- 有的话，研发把它加进下面的表；没有就在 docs/agent-msg.md 写明“Claude 没有这种状态”。
+
+## 第二步：判断（agent-msg.sh，研发）
+
+- 新函数 `screen_reviewing`，在 `read_screen` 之后用。它找 ABOVE 中最后一个以 `• ` 或 `◦ ` 开头的行。Codex 的消息和状态行都以它开头，状态行在最下面。
+  - 这一行匹配 `^[•◦] Reviewing approval request \(` 且含 `esc to interrupt)` 时，返回 0，并设：
+    - `REVIEW_SECS`：括号里的 `1h 02m 03s`、`27m 06s`、`45s` 换算成秒。
+    - `REVIEW_CMD`：紧跟其后的 `└ ` 行，去掉缩进和 `└ `；再去掉开头的 `<shell> -lc ` 及包住命令的一层引号，只保留一行，截到 80 字符，超出加 `…`。没有就为空。
+  - 状态行在窄面板折行时，把后续行接上再匹配（以第一步的 40 列画面为准）。
+  - 写成和 `BROWSE_VIEWS` 一样的表 `REVIEW_LINES`（模式和说明），方便以后加 Claude 的写法。
+- `judge_screen` 的顺序：ready → bg → working → **reviewing** → browsing。reviewing 优先于 working，浏览界面仍优先于 reviewing。
+- `agent-msg list` 的状态列打印 `reviewing:<时长>`，时长是 `45s`、`5m`、`1h2m` 这种短写（sidebar 已经会按 `:` 拆开，和 `bg:N` 一样）。有命令时，下面多一行 `        reviewing: <命令>`。
+- mcp.mjs 里 list_agents 的描述加上：`reviewing:<time>: Codex has waited that long for the review of a command it wants to run; it takes no messages meanwhile, and only pressing Esc in its pane ends it early`。
+- 投递：`check_ready` 在 `screen_reviewing` 为真时一律返回 NOT_READY，并打印 `not-ready reviewing`，即使输入框是空的也不打字。`not_ready_reason` 也加上 `reviewing`。
+- 新子命令 `agent-msg reviewing`（daemon 用，只看当前 tmux 服务器）：对每个 agent 面板读屏，reviewing 的每个打印一行 `<面板>\t<秒>\t<命令>`，不是的不打印。判断只在 bash 里写一份，JS 不再解析画面。
+
+## 第三步：通知（新模块 reviewing.mjs；daemon.mjs 只加启动和过期文字，研发）
+
+- `watchReviewing({ state, event }, submit)`：daemon 启动时调用一次。每 `REVIEW_TICK_MS`（10 秒，测试可用环境变量 `AGENT_MSG_REVIEW_TICK` 改，单位秒）对 `state.servers` 每个服务器跑一次 `agent-msg reviewing`（带 `TMUX` 环境变量，同 prompts.mjs 的 tmuxAt）。
+- 记录存 `reviewing.json`：`[{ tmux, pane, since, secs, command, notified, misses }]`。`since = now − secs*1000`，以屏幕上的计时为准，daemon 重启也不会重算。
+  - 同一面板 secs 变小（新一次审核）：换一条新记录。
+  - 连续 2 次扫描都不是 reviewing（`misses`≥2）才删记录，防止状态行闪烁时重复通知。
+- 阈值 `reviewNotifyMs()`：
+  - 环境变量 `AGENT_MSG_REVIEW_NOTIFY`（秒）优先。
+  - 否则取 settings 的 `reviewNotify`（分钟），默认 5；为 0 表示关闭通知，但状态照样显示。
+- secs 达到阈值且 `notified` 为空时，通知一次，然后记 `notified = now` 和事件 `{ kind: "reviewing", pane, ref: "<面板> <since>", value: <命令> }`：
+  - 收件人：
+    1. 该面板的组长（`@agent_lead`）；
+    2. `state.questions` 里发给它、已送达、未回答、未被取代的问题的发送者；
+    3. `state.jobs` 里发给它、还在排队的消息的发送者。
+    只取本服务器的面板，去重，不发给它自己；没有组长也没有等它的人时不发。
+  - 发法和 prompts.mjs 相同：`submit({ type: "notice", system: true, from: "AI中心", … })`。
+  - 正文：
+    ```
+    「<团队>」的成员「<名字>」（<面板>）卡在 Codex 的权限审核（Reviewing approval request）已 <N> 分钟，这期间收不到消息，发给它的消息会继续排队。
+    被审核的命令：<命令，没有就写“屏幕上没有显示”>
+    建议：请用户在那个面板按 Esc 中断，再让它重跑，或者把命令拆小；也可以由组长自己跑这条命令，并在汇报里说明。agent-msg 不会替它按 Esc。
+    ```
+    不在团队里的成员，开头写“成员「<名字>」”。
+- 过期：daemon.mjs 的两张原因表各加 reviewing：
+  - 中文：`卡在 Codex 的权限审核里`；
+  - detail：`the agent was reviewing an approval request for <m> min`。
+  - 不加进 `BLOCKING`，所以 #835 的“停在”通知不会和这里的通知重复。
+- 给侧边栏用：导出 `reviewingNow(server)`，返回 `Map(面板 → { since, notified })`，读 reviewing.json。
+- `PROGRAM_FILES`（agent-msg.sh）要加上 `reviewing.mjs`。
+
+## 第四步：显示（sidebar.mjs 最小改动；界面文字按英文化原则用简短英文）
+
+- `ICONS.reviewing = "🛂"`（先 grep 确认没被占用），`states.reviewing = ["wait", ICONS.reviewing, "wait", "reviewing"]`。成员行因此显示 `🛂 reviewing 5m`。
+- `reviewingNow(server)` 里已通知（超过阈值）的面板：成员行 `base: "alert"`，右侧文字用 bad 色。屏幕不再是 reviewing 时这一行自然恢复，记录也随之删除。
+- 设置页紧挨“自动离开浏览界面”加一行 `🛂 Review alert`，选项 `2m` `5m` `10m` `15m` `off`，默认 `5m`，存 `reviewNotify`（分钟，off 存 0）。写法照抄现有的 choices。
+- 不加新卡片、新页面；26、36、60 列和 NO_COLOR 下都要对齐。
+
+## 第五步：测试（测试，只改 tests/）
+
+- tests/screens 加第一步的画面，文件名后缀 `.reviewing.txt`，现有的按文件名断言的测试自动覆盖。另加两张反例：
+  - 对话正文里有这句话、但下面是正常 Working 状态行的画面（`.working.txt`）；
+  - 审核结束后回到空输入框的画面（`.ready.txt`）。
+- fake-agent 加 reviewing 模式：显示带计时的状态行和 `└` 命令行，起始时长可以设定（例如从 4m58s 开始），测试结束后可以切回空输入框。它要记下收到的按键，用来证明没有人按 Esc。
+- 新测试 `tests/reviewing.sh`（或并入 browse.sh）：
+  1. `agent-msg list` 显示 `reviewing:5m`（或相应时长）和 `reviewing: <命令>` 行；list_agents 同样。
+  2. 给它发消息：消息排队，不往输入框打字（fake-agent 没收到任何字符）。
+  3. 阈值设小（`AGENT_MSG_REVIEW_NOTIFY`、`AGENT_MSG_REVIEW_TICK`）：组长和等它回复的发送者各收到一次通知，正文含成员、分钟、命令和建议；再等几轮也不重复。
+  4. 侧边栏成员行显示 `reviewing` 且标红。设置页改成 off 后不再通知，但状态照样显示。
+  5. 恢复（回到空输入框）：标记清掉，reviewing.json 里删掉，排队的消息随后送达；全程没有按过 Esc。
+  6. 和 Working 区分：普通 `• Working (… esc to interrupt)` 仍判 working，不通知。
+  7. 在旧代码（851f330）上失败，把失败输出附在回复里。
+- 只跑相关测试：browse.sh、waiting.sh、delivery.sh、test.sh、sidebar.sh、syntax.sh、新测试和 `git diff --check`。因为改了 check_ready（投递），最后再跑一次 real-agents.sh。
+
+## 分工
+
+- 测试：先做第一步，然后做第五步，只改 `agents/mcp/agent-msg/tests/`。
+- 研发：agent-msg.sh、新的 reviewing.mjs、daemon.mjs（启动和过期文字）、mcp.mjs、sidebar.mjs（上面几处），以及 docs/agent-msg.md（reviewing 状态、通知、设置项，Claude 是否有类似状态）。
+- 完成标准：上面的测试在最终提交上通过，`git diff --check` 无输出，测试先在旧代码上失败。做完由架构向「集成验证」登记，写明分支、提交、改动、跑过的测试和最后一行，并回复领导。
