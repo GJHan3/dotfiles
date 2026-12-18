@@ -1,0 +1,25 @@
+2|20|1|0|lab|hello | work
+› SLOW
+  Offline line 38
+  Offline line 39
+  Offline line 40
+  Offline line 41
+
+  Worked for 24s • 20:45
+
+
+› FOOTER
+
+
+• ↑ previous · ↓ next · enter collapse · esc back
+  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts      verbose
+  New activity · ↓ Back to bottom · esc
+  End of example
+
+  Worked for 2s • 20:45
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  gpt-5.4 default · /tmp/browse000.sample/work · hello
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view

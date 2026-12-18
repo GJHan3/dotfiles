@@ -1,0 +1,25 @@
+0|23|0|0|lab|✳ Claude Code
+  Offline line 25
+  Offline line 26
+  Offline line 27
+  Offline line 28
+  Offline line 29
+  Offline line 30
+  Offline line 31
+  Offline line 32
+  Offline line 33
+  Offline line 34
+  Offline line 35
+  Offline line 36
+  Offline line 37
+  Offline line 38
+  Offline line 39
+  Offline line 40
+  Offline line 41
+
+✻ Churned for 0s · done 8:41 PM
+
+❯ SLOW
+
+────────────────────────────────────────
+  working · Showing detailed transcript…

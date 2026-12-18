@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
+import { readSettings, settingsFile } from "./common.mjs";
 import { checkMirror, loadJobs } from "./repo.mjs";
 import { retroCards, ruleRows } from "./retro-view.mjs";
 
@@ -35,11 +36,15 @@ const ICONS = {
   lead: "⭐", arch: "📐", owner: "👑",
   history: "📜", proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
   repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥", background: "🌀",
-  prompts: "🙋", lowRisk: "🤝", retro: "📝",
+  prompts: "🙋", lowRisk: "🤝", retro: "📝", browsing: "📖",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
 // its prompt while commands run in the background, such as tests; it takes messages.
-const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"] };
+// "browsing" shows a read-only view over its input box, such as the transcript of Codex: it takes
+// no messages until the user leaves it.
+const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"], browsing: ["bad", ICONS.browsing, "bad", "browse"] };
+// Why a pane cannot take messages, see "undeliverable" in daemon.mjs.
+const BLOCKED_WORDS = { browsing: "浏览界面", asks: "确认框" };
 
 Object.assign(color, {
   on: "38;2;79;214;190", onCard: "48;2;27;61;69", onCount: "1;38;2;79;214;190",
@@ -513,8 +518,7 @@ const choices = (chosen, choose, levels = LEVELS, warn = "full") =>
     return [...(index && !plain ? [["text", " "]] : []), shown];
   });
 const levelsOf = () => ["ask", "auto", "full"];
-const settingsFile = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/team.json");
-const settings = () => parse(read2(settingsFile), {});
+const settings = readSettings; // the daemon reads them the same way, see common.mjs
 function saveSettings(change) {
   mkdirSync(dirname(settingsFile), { recursive: true });
   const { free, ...before } = settings();
@@ -995,6 +999,23 @@ function promptRows(width) {
   ];
 }
 
+// Whether the daemon may press, once, the key that a read-only view names to leave it, when a
+// message waits and nobody uses that pane; see "leaveBrowse" in daemon.mjs. On by default.
+const LEAVE_LEVELS = {
+  on: ["good", ICONS.on, "On", "成员停在记录浏览界面 5 分钟、没人操作那个面板时，agent-msg 替你按一次界面上写的退出键"],
+  off: ["dim", ICONS.off, "Off", "只通知发送者和组长，不按键"],
+};
+function leaveRows(width) {
+  const level = settings().leaveBrowse === false ? "off" : "on";
+  const [style, , , note] = LEAVE_LEVELS[level];
+  return [
+    {},
+    { parts: [["text", `  ${ICONS.browsing} `], ["bold", "自动离开浏览界面"]] },
+    { parts: [["text", "  "], ...choices(level, (key) => saveSettings({ leaveBrowse: key === "on" }), LEAVE_LEVELS, "")] },
+    ...wrapText(note, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
+  ];
+}
+
 function buildSettings(height, width) {
   const { minutes, teamMessages, messages } = limits();
   const most = (count) => (count ? `${count} 条` : "不限制");
@@ -1022,6 +1043,7 @@ function buildSettings(height, width) {
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     { parts: [[style, `  ${text}`]] },
     ...promptRows(width),
+    ...leaveRows(width),
     ...ruleRows(width),
   ];
   const last = Math.max(list.length - height, 0);
@@ -1157,6 +1179,7 @@ function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
+  const blocked = new Map(Object.values(state.undeliverable ?? {}).filter(here).map((entry) => [entry.pane, entry])); // panes that cannot take messages
   const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered && !question.superseded);
   // Who asks whom; a session that both share is shown once, and this session not at all.
   // With another machine, only its name is shown; the full names are in the message itself.
@@ -1203,11 +1226,16 @@ function build(height, width) {
           const roleStyle = role ? "dim" : "link";
           const parts = [["rule", `${indent}${branch}`], ["text", `${mark} `], [kind, name], titles(agent, width), giving(["dim", host ? ` · ${clean(host)}` : ""], 5)];
           // Narrow, the number of commands in the background goes first.
-          const right = background ? [[quiet, ` ${text}`], giving([quiet, ` ${background}`], 1), [quiet, " "]] : [[quiet, ` ${text} `]];
+          const stopped = local && blocked.get(pane);
+          const right = stopped
+            ? [["bad", " 收不到"], giving(["bad", ` · ${BLOCKED_WORDS[stopped.reason] ?? clean(stopped.reason)}`], 3), ["bad", " "]]
+            : background
+              ? [[quiet, ` ${text}`], giving([quiet, ` ${background}`], 1), [quiet, " "]]
+              : [[quiet, ` ${text} `]];
           // In a wide pane the role is cut before anything else, and some dots stay.
           const room = width - widthOf(parts) - widthOf(right) - 8;
           if (wide && roleText && room > 4) parts.push([roleStyle, `  ${cut(roleText, room)}`, ...(changing ? [changing] : [])]);
-          out.push({ base: state === "busy" ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [...parts, ["text", " "]], ...dots, right });
+          out.push({ base: state === "busy" || stopped ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [...parts, ["text", " "]], ...dots, right });
           if (!(wide && parts.length > 5) && roleText) out.push({ act: changing, parts: [["rule", below], [roleStyle, roleText]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];
@@ -1224,7 +1252,8 @@ function build(height, width) {
         const pause = local && isTeam && { right: [...hereWord, button("secondary", "Pause")], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
         const plan = local && isTeam && teamIds.has(team) ? planRows(teamIds.get(team), under, width, wide) : undefined;
         const icon = isTeam ? ICONS.team : here ? ICONS.hereWindow : ICONS.window;
-        const row = { base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", `${icon} `], [here ? "bold" : "text", window], ["text", " "]], right: hereWord, ...(here && !pause ? dots : {}), ...pause };
+        const cannot = local && isTeam ? inside.filter((agent) => blocked.has(agent.pane)).length : 0;
+        const row = { base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", `${icon} `], [here ? "bold" : "text", window], ...(cannot ? [giving(["bad", ` ${ICONS.blocked}${cannot}`], 6)] : []), ["text", " "]], right: hereWord, ...(here && !pause ? dots : {}), ...pause };
         // In a wide pane the progress is on the row of the team, and a click on it shows the plan.
         if (plan && wide) row.parts.push(...plan.progress.parts.map((part) => Object.assign([...part.slice(0, 2), plan.progress.act], { step: part.step, short: part.short })));
         out.push(row);

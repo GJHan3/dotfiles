@@ -11,7 +11,7 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, request, requestOrStart, sleep, socketPath, start, watchProgram } from "./common.mjs";
+import { BLOCK_NOTIFY_MS, BROWSE_PRESS_MS, cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, readSettings, request, requestOrStart, sleep, socketPath, start, USER_IDLE_MS, watchProgram } from "./common.mjs";
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
 import { createStore, isOpen } from "./store.mjs";
@@ -38,6 +38,26 @@ const STUCK = 76;
 const STUCK_UNSEEN = 77;
 const STUCK_RETRY_MS = Number(process.env.AGENT_MSG_STUCK_RETRY || 15) * 1000; // how often Enter is tried again
 const STUCK_NOTIFY_MS = Number(process.env.AGENT_MSG_STUCK_NOTIFY || 30) * 1000; // when the sender and the leader are told
+
+// Why a message cannot be typed into a pane: "agent-msg.sh ready" says it in the line
+// "not-ready <reason>", and for a read-only view also the agent and the key that leaves it.
+const BLOCKING = ["browsing", "asks"]; // only the user can end these: the sender and the lead are told
+const VIEWS = { codex: "Codex 的记录浏览界面", claude: "Claude 的详细记录视图" };
+const KEY_NAMES = { Escape: "Esc", "C-o": "Ctrl+O" };
+const notReady = (text) => {
+  const [, reason = "busy", agent = "", key = ""] = String(text).match(/^not-ready (\w+)(?: (\S*))?(?: (\S+))?$/m) ?? [];
+  return { reason, agent, key };
+};
+const duration = (ms) => (ms >= 60000 ? `${Math.round(ms / 60000)} 分钟` : `${Math.round(ms / 1000)} 秒`); // short ones only in tests
+const viewOf = ({ agent }) => VIEWS[agent] ?? "只读的记录界面";
+const keyName = ({ key }) => KEY_NAMES[key] ?? key;
+// What the pane does, after "它", for the notices; and in English for the history.
+const whyText = (blocked) =>
+  ({ browsing: `停在 ${viewOf(blocked)}`, asks: "停在确认框或菜单上", typed: "的输入框里有没发出的文字", ssh: "所在的 ssh 面板不在 agent 的输入框里" })[blocked.reason] ?? "一直没有空的输入框（可能一直在忙）";
+const whyDetail = (blocked, minutes) =>
+  ({ browsing: `the agent stayed in a read-only view for ${minutes} min`, asks: `the agent asked the user something for ${minutes} min`, typed: `the input box of the agent had text in it for ${minutes} min`, ssh: `the ssh pane was not at the input box of an agent for ${minutes} min` })[blocked.reason] ?? "the agent never had an empty input box";
+// Whether the daemon may leave a read-only view for the user, see the settings of the sidebar.
+const leaveBrowse = () => readSettings().leaveBrowse !== false;
 
 // Runs tmux on the server of a job, for what agent-msg.sh has no command for.
 const tmuxOf = (job, ...args) =>
@@ -76,15 +96,17 @@ function createDelivery({ state, waiting, save, record, event, runScript, finish
     record(job, "queued", job.stuck.detail);
     answer({ status: "queued", detail: `stuck: ${job.stuck.detail}` });
   };
+  const after = (job) => state.jobs.filter((other) => other.key === job.key && other !== job).length;
   // Tell the sender and the leader of the target's team, once, through the queue like all others.
   const tellStuck = async (job) => {
     job.stuck.notified = Date.now();
     save();
-    const after = state.jobs.filter((other) => other.key === job.key && other !== job).length;
-    const text = `${job.to}（${job.target}）的输入框里有消息 #${job.id} 没有提交（${job.stuck.detail}），它之后的 ${after} 条消息在排队。`;
+    const text = `${job.to}（${job.target}）的输入框里有消息 #${job.id} 没有提交（${job.stuck.detail}），它之后的 ${after(job)} 条消息在排队。`;
     runScript(job, ["notice", `message ${job.id} → ${job.to} is stuck in the input box; press Enter in ${job.target}`]);
+    await tell(job, `${text}\n处理：在那个面板按回车；面板太小时先 tmux resize-pane -Z -t ${job.target} 放大再按回车。agent-msg 会继续每 ${STUCK_RETRY_MS / 1000} 秒重试。`);
+  };
+  const tell = async (job, body) => {
     if (job.system) return; // a notice about a notice would only add to the queue
-    const body = `${text}\n处理：在那个面板按回车；面板太小时先 tmux resize-pane -Z -t ${job.target} 放大再按回车。agent-msg 会继续每 ${STUCK_RETRY_MS / 1000} 秒重试。`;
     const lead = await tmuxOf(job, "display-message", "-p", "-t", job.target, "#{@agent_lead}");
     const told = new Set([job.target]);
     for (const pane of [job.sender, lead]) {
@@ -94,6 +116,80 @@ function createDelivery({ state, waiting, save, record, event, runScript, finish
       if (!(await tmuxOf(job, "display-message", "-p", "-t", pane, "#{pane_id}"))) continue; // closed meanwhile
       notify({ action: "submit", type: "notice", system: "这是 agent-msg 程序自动发出的通知。", sender: "", target: pane, from: "agent-msg", to: name || pane, route: `agent-msg → ${name || pane}`, body, tmux: job.tmux });
     }
+  };
+
+  // The panes that cannot take messages, for the sidebar: queue.json "undeliverable", by the key of
+  // their jobs. Kept until a message is delivered there, or the pane has no queue and shows neither
+  // a read-only view nor a question.
+  state.undeliverable ??= {};
+  const markUndeliverable = (job) => {
+    const { reason, since } = job.blocked;
+    const ids = state.jobs.filter((other) => other.key === job.key).map(({ id }) => id);
+    state.undeliverable[job.key] = { tmux: job.tmux, pane: job.target, reason, since, ids: ids.length ? ids : [job.id] };
+    save();
+  };
+  let cleared = 0;
+  const clearUndeliverable = async () => {
+    if (Date.now() - cleared < 10000) return;
+    cleared = Date.now();
+    for (const [key, { tmux, pane }] of Object.entries(state.undeliverable)) {
+      if (state.jobs.some((job) => job.key === key)) continue;
+      const { code, text } = await runScript({ tmux }, ["ready", pane]);
+      if (code !== NOT_READY || !BLOCKING.includes(notReady(text).reason)) delete state.undeliverable[key];
+    }
+    save();
+  };
+  // Nobody uses a tmux client that shows the window of the pane, or none shows it.
+  const nobodyAt = async (job) => {
+    const window = await tmuxOf(job, "display-message", "-p", "-t", job.target, "#{window_id}");
+    if (!window) return false;
+    const clients = (await tmuxOf(job, "list-clients", "-F", "#{client_activity} #{window_id}")).split("\n").filter(Boolean);
+    return clients.every((line) => {
+      const [activity, shown] = line.split(" ");
+      return shown !== window || Date.now() - Number(activity) * 1000 >= USER_IDLE_MS;
+    });
+  };
+  // A message that cannot be typed now: why, since when, and what was done about it.
+  const block = async (job, text) => {
+    const now = Date.now();
+    const { reason, agent, key } = notReady(text);
+    if (job.blocked?.reason !== reason) job.blocked = { reason, since: now, reads: 0, notified: 0, pressed: job.blocked?.pressed ?? 0 };
+    Object.assign(job.blocked, { agent, key, reads: job.blocked.reads + 1 });
+    const { blocked } = job;
+    save();
+    if (!BLOCKING.includes(reason) || now - blocked.since < BLOCK_NOTIFY_MS) return;
+    markUndeliverable(job);
+    const press = reason === "browsing" && key && leaveBrowse();
+    if (!blocked.notified) {
+      blocked.notified = now;
+      save();
+      const head = `${job.to}（${job.target}）${whyText(blocked)}，收不到消息；消息 #${job.id} 和之后 ${after(job)} 条在排队。`;
+      const how =
+        reason === "asks"
+          ? "处理：需要用户在那个面板里选。"
+          : `处理：在那个面板${key ? `按 ${keyName(blocked)} ` : "退出这个界面"}回到输入框。${press && !blocked.pressed ? `若 ${duration(BROWSE_PRESS_MS)}内没人操作那个面板，agent-msg 会替你按一次。` : ""}`;
+      runScript(job, ["notice", `${job.to} (${job.target}) cannot take messages: ${reason}`]);
+      await tell(job, `${head}\n${how}`);
+    }
+    // Leave a read-only view for the user, once: its footer names the key, it was seen at least
+    // twice, for long enough, and nobody uses that pane.
+    if (!press || blocked.pressed || blocked.reads < 2 || now - blocked.since < BROWSE_PRESS_MS || !(await nobodyAt(job))) return;
+    blocked.pressed = Date.now();
+    save();
+    const { code } = await runScript(job, ["leave-browse", job.target]);
+    teamOf(job, job.target, job.sender).then((team) => event({ team, kind: "left-browse", pane: job.target, ref: `#${job.id}`, value: key }));
+    await tell(job, code === 0 ? `agent-msg 已在 ${job.to}（${job.target}）自动按了一次 ${keyName(blocked)}，它回到了输入框，排队的消息会照常送达。` : `agent-msg 已在 ${job.to}（${job.target}）自动按了一次 ${keyName(blocked)}，但它仍停在 ${viewOf(blocked)}，不会再按；请在那个面板手动回到输入框。`);
+  };
+  // Tell the sender and the lead that a message was not delivered, and why.
+  const expire = async (job) => {
+    const blocked = job.blocked && job.blocked.reason !== "busy" ? job.blocked : { reason: "busy", since: job.created };
+    const minutes = Math.round((Date.now() - blocked.since) / 60000);
+    finish(job, "expired", whyDetail(blocked, minutes));
+    // The next message to that pane waits for the same thing: it is not told again, nor pressed twice.
+    const next = state.jobs.find((other) => other.key === job.key);
+    if (next && job.blocked && !next.blocked) next.blocked = { ...job.blocked };
+    if (BLOCKING.includes(blocked.reason)) markUndeliverable(next ?? job);
+    await tell(job, `消息 #${job.id} 发给 ${job.to}（${job.target}）已过期没有送到：它${whyText(blocked)}已有 ${duration(Date.now() - blocked.since)}。请处理那个面板后重发。`);
   };
   // A message that was not submitted: press Enter again now and then, while it is still ours.
   const retry = async (job) => {
@@ -132,16 +228,24 @@ function createDelivery({ state, waiting, save, record, event, runScript, finish
         ({ code, text } = await runScript(job, ["deliver", job.sender, job.target], job.text));
         job.delivering = false;
       }
-      if (code === 0) finish(job, "delivered", "");
-      else if (code === STUCK || code === STUCK_UNSEEN) becomeStuck(job, code, text);
-      else if (code !== NOT_READY) finish(job, "failed", text);
-      else if (Date.now() - job.created > EXPIRE_MS) finish(job, "expired", "the agent never had an empty input box");
-      else save();
+      if (code === 0) {
+        finish(job, "delivered", "");
+        if (state.undeliverable[job.key]) {
+          delete state.undeliverable[job.key];
+          save();
+        }
+      } else if (code === STUCK || code === STUCK_UNSEEN) {
+        delete job.blocked;
+        becomeStuck(job, code, text);
+      } else if (code !== NOT_READY) finish(job, "failed", text);
+      else if (Date.now() - job.created > EXPIRE_MS) await expire(job);
+      else await block(job, text);
     } finally {
       busy.delete(job.key);
     }
   };
   const tick = () => {
+    clearUndeliverable();
     const seen = new Set(busy);
     for (const job of [...state.jobs]) {
       if (seen.has(job.key)) continue; // keep the order for each target

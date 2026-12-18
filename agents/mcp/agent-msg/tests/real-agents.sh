@@ -3,7 +3,7 @@
 # Run from a directory already trusted by both CLIs. No trust dialogs are accepted here.
 set -euo pipefail
 skip() { echo "SKIP: $*"; exit 0; }
-for tool in codex claude curl tmux; do
+for tool in codex tmux; do
   command -v "$tool" >/dev/null || skip "missing $tool"
 done
 unset TMUX TMUX_PANE
@@ -16,6 +16,62 @@ cleanup() {
   rm -rf "$dir"
 }
 trap cleanup EXIT
+# --browse-only needs no account, server or Internet. An unsupported URL
+# scheme makes the synthetic turn fail locally but leaves a prompt to browse.
+offline_browse() (
+  export HOME="$dir/home" CODEX_HOME="$dir/codex" OPENAI_API_KEY=dummy
+  mkdir -p "$HOME" "$CODEX_HOME" "$dir/work"
+  cd "$dir/work"
+  cat >"$CODEX_HOME/config.toml" <<CONFIG
+model_provider = "fixture"
+model = "gpt-5.4"
+check_for_update_on_startup = false
+[model_providers.fixture]
+name = "fixture"
+base_url = "offline://fixture/v1"
+wire_api = "responses"
+env_key = "OPENAI_API_KEY"
+request_max_retries = 0
+stream_max_retries = 0
+[projects."$(pwd -P)"]
+trust_level = "trusted"
+CONFIG
+  local pane
+  pane="$(t new-session -dP -F '#{pane_id}' -x 80 -y 24 -s offline 'exec codex --no-alt-screen -s read-only')"
+  export TMUX="$(t display-message -p '#{socket_path},#{pid},0')"
+  wait_screen() {
+    local i
+    for ((i=0; i<100; i++)); do
+      if [[ "$(t capture-pane -pt "$pane")" == *"$1"* ]] &&
+        [[ "$(t display-message -pt "$pane" '#{cursor_x}|#{cursor_y}|#{cursor_flag}|#{pane_in_mode}|#{session_name}|#{pane_title}' \
+          \; capture-pane -pt "$pane" | "$program/agent-msg.sh" judge)" == "$2" ]]; then return; fi
+      sleep 0.2
+    done
+    echo "Codex expected $2 with $1" >&2
+    t capture-pane -pt "$pane" >&2
+    exit 1
+  }
+  wait_screen '›' ready
+  "$program/agent-msg.sh" deliver "$pane" "$pane" <<<offline
+  wait_screen '› offline' ready
+  t send-keys -t "$pane" Escape
+  wait_screen 'esc again' ready
+  t send-keys -t "$pane" Escape
+  wait_screen 'esc back' browsing
+  t send-keys -t "$pane" Escape
+  wait_screen '›' ready
+  t send-keys -t "$pane" C-t
+  wait_screen 'q close' browsing
+  "$program/agent-msg.sh" leave-browse "$pane"
+  wait_screen '›' ready
+  echo "Codex browsing and transcript tests passed offline"
+)
+offline_browse
+t kill-server
+[[ ${1:-} != --browse-only ]] || exit 0
+for tool in claude curl; do
+  command -v "$tool" >/dev/null || skip "missing $tool"
+done
 codex login status >/dev/null 2>&1 || skip "Codex is not signed in"
 claude auth status >/dev/null 2>&1 || skip "Claude is not signed in"
 for host in api.openai.com api.anthropic.com; do

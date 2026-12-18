@@ -1,0 +1,24 @@
+39|22|0|0|lab|hello | work
+/ T R A N S C R I P T / / / / / / / / / / / / / / / / / / / / / / / / / / / / /
+› hello
+  Offline line 30
+  Offline line 31
+  Offline line 32
+  Offline line 33
+  Offline line 34
+  Offline line 35
+  Offline line 36
+  Offline line 37
+  Offline line 38
+  Offline line 39
+  Offline line 40
+  Offline line 41
+
+  Worked for <1s • 20:41
+
+• Copying last message…
+
+• Try pasting. If the text isn’t there, use /export to save the chat.
+^space select
+ ↑/↓ to scroll · pgup/pgdn to page · home/end to jump
+ q close · f3 find · esc browse prompts

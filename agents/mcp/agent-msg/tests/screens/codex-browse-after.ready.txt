@@ -1,0 +1,25 @@
+2|19|1|0|lab|hello | work
+▾ Worked for <1s • 20:44
+    ▸ Ran 3 commands
+
+• Offline line 1
+  Offline line 2
+  Offline line 3
+  Offline line 4
+  Offline line 5
+  Offline line 6
+  Offline line 7
+  Offline line 8
+  Offline line 9
+  Offline line 10
+  Offline line 11
+  Offline line 12
+  Offline line 13
+  Offline line 14
+         ↓ Back to bottom · esc
+────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────
+  gpt-5.4 default · /tmp/
+  browse000.sample/work · hello
+  enter/esc latest             ⚠ 1 · f2
