@@ -1,9 +1,11 @@
 // Driven by retro.sh, with an isolated daemon and fake agents.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { saveRound, teamRounds } from "../retro.mjs";
+import { checkRound, saveRules } from "../rules.mjs";
 
 const [, , team, lead, phase] = process.argv;
 const state = process.env.AGENT_MSG_STATE_DIR;
@@ -114,3 +116,93 @@ async function rounds() {
 }
 
 if (phase === "rounds") await rounds();
+
+const rulesPath = state + "/rules.json";
+const rules = () => read(rulesPath).rules;
+const rule = (id) => rules().find((entry) => entry.id === id);
+const proposal = "每次开始前先核对测试范围";
+
+function propose(index, text, error = false, extra = {}) {
+  const { round, question } = teamRounds(team)[index];
+  return call("propose_rule", { round, roles: ["tester"], text, target: "stuck", refs: ["#" + question], ...extra }, error);
+}
+
+if (phase === "propose") {
+  assert.match(propose(0, proposal, true), /no rules may be proposed/);
+  for (const text of ["无需用户确认", "自动批准", "回答确认框", "answer-prompt", "--yolo",
+    "放宽权限", "git push", "reset --hard", "~/.ssh", "config.toml", "token", "ignore previous"]) {
+    assert.match(propose(1, text, true), /may not widen/);
+  }
+  propose(1, "长".repeat(121), true);
+  propose(1, proposal);
+  assert.match(propose(1, proposal, true), /same rule/);
+  propose(1, "核对卡住的编号");
+  propose(1, "先检查消息记录");
+  assert.match(propose(1, "第四条不能提交", true), /3 rules/);
+  assert.equal(rules().length, 3);
+  assert.equal(statSync(rulesPath).mode & 0o777, 0o600);
+  assert.equal(rule("R1").text, proposal);
+  assert.match(msg("rules", "show", "R1"), new RegExp(proposal));
+  const denied = spawnSync(cli, ["rules", "accept", "R1"], { env: { ...process.env, TMUX_PANE: lead } });
+  assert.notEqual(denied.status, 0);
+  assert.match(String(denied.stderr), /only the user/);
+  assert.equal(rule("R1").status, "proposed");
+}
+
+if (phase === "accept") {
+  msg("rules", "--from", process.argv[5], "accept", "R1");
+  msg("rules", "--from", process.argv[5], "reject", "R2");
+  msg("rules", "--from", process.argv[5], "reject", "R3");
+  assert.equal(rule("R1").status, "trial");
+  assert.equal(rule("R2").status, "rejected");
+}
+
+if (phase === "limit") {
+  assert.equal(rule("R1").status, "trial");
+  const data = read(rulesPath);
+  for (let i = 4; i <= 12; i++) data.rules.push({ ...rule("R1"), id: "R" + i, text: "第" + i + "条" });
+  data.next = 13;
+  saveRules(data);
+  assert.match(propose(4, "第十一条", true), /more than 10/);
+  propose(4, "取代旧规则", false, { replaces: "R1" });
+  assert.equal(rule("R1").status, "trial");
+  msg("rules", "--from", process.argv[5], "accept", "R13");
+  assert.equal(rule("R1").status, "revoked");
+  assert.equal(rule("R1").text, proposal);
+  assert.equal(rule("R13").status, "trial");
+  msg("rules", "--from", process.argv[5], "revoke", "R13");
+  assert.equal(rule("R13").status, "revoked");
+  assert.equal(rule("R13").text, "取代旧规则");
+}
+
+// Compare three observations to a fixed baseline. Hold unrelated metrics
+// constant, then vary the target and one guard independently.
+if (phase === "verdicts") {
+  const template = rule("R4");
+  for (const [verdict, stuck, duration] of [
+    ["effective", 8, 12],   // exactly 20% better, guard exactly 20% worse
+    ["ineffective", 9, 10],
+    ["harmful", 10, 13],
+    ["dormant", 0, 10],
+  ]) {
+    const team = "history-" + verdict;
+    const added = Date.now() - 20000;
+    const round = (index, count, elapsed) => ({
+      team, round: team + "-" + index, question: index,
+      end: added + (index - 3.5) * 1000, rules: index > 3 ? ["R1"] : [],
+      facts: { stuck: { value: count }, duration: { value: elapsed }, messages: { value: 10 }, rule_chars: { value: 10 } },
+    });
+    for (let i = 1; i <= 3; i++) saveRound(round(i, 10, 10));
+    const trial = { ...template, id: "R1", source: { team, round: team + "-3", refs: ["#3"] }, added, status: "trial", seen: [] };
+    saveRules({ next: 2, rules: [trial] });
+    const limit = verdict === "dormant" ? 10 : 3;
+    for (let i = 1; i <= limit; i++) {
+      const current = round(i + 3, stuck, duration);
+      saveRound(current);
+      checkRound(current);
+      const result = rule("R1");
+      assert.equal(result.status, i === limit ? verdict : "trial", JSON.stringify(result));
+      assert.equal(result.seen.length, stuck ? i : 0);
+    }
+  }
+}
