@@ -32,6 +32,7 @@ function label({ model = "", effort = "" } = {}, narrow) {
 let open; // { key, type } of the role that is open in the settings
 let picking; // { at, name } of the member whose model is being chosen, at: "<proposal id>" or "restore:<team id>"
 let status = ""; // what the last change did, or why it failed
+let statusBad = false; // the last change failed
 // What the user chose for single members, by "<at> <name>": the restore page reads its members
 // again each time, so they cannot keep it themselves.
 const chosenHere = new Map();
@@ -56,9 +57,11 @@ function save(key, type, chosen) {
     mkdirSync(dirname(settingsFile), { recursive: true });
     writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...readSettings(), models }));
     renameSync(`${settingsFile}.tmp`, settingsFile);
-    status = `${ROLE_LABELS[key][0]} · ${TYPE_NAMES[type]}：${modelLabel(pair)}，之后新开的成员用它`;
+    status = `Saved: ${ROLE_LABELS[key][0]} · ${TYPE_NAMES[type]} ${modelLabel(pair)}, for new members`;
+    statusBad = false;
   } catch (error) {
-    status = `保存失败：${clean(error.message)}`;
+    status = `Save failed: ${clean(error.message)}`;
+    statusBad = true;
   }
 }
 
@@ -75,7 +78,7 @@ function pickerRows(type, chosen, choose, width, key) {
       const on = chosen.model === id;
       const recommended = key && recommend.includes(key);
       return {
-        parts: [["text", "  "], [on ? "on" : "text", `${mark(on)} ${narrow ? shortModel(id) : id}`], ...(recommended ? [giving(["good", " 推荐"], 3, " ★")] : [])],
+        parts: [["text", "  "], [on ? "on" : "text", `${mark(on)} ${narrow ? shortModel(id) : id}`], ...(recommended ? [giving(["good", " rec"], 3, " ★")] : [])],
         right: [["dim", edge(price(tier))]],
         act: () => choose({ model: id, effort: chosen.effort }),
       };
@@ -133,7 +136,7 @@ export function modelsSection(width) {
   }
   const note = narrow ? "只影响新开的成员" : "只影响之后新开的成员；测试用便宜档省额度。专家文件里写了模型的优先。";
   rows.push(...wrapText(note, noteWidth(width) - 2).map((text) => ({ parts: [["dim", `  ${text}`]] })));
-  if (status) rows.push(...wrapText(status, noteWidth(width) - 2).map((text) => ({ parts: [[status.includes("失败") ? "bad" : "good", `  ${text}`]] })));
+  if (status) rows.push(...wrapText(status, noteWidth(width) - 2).map((text) => ({ parts: [[statusBad ? "bad" : "good", `  ${text}`]] })));
   return rows;
 }
 

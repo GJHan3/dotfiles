@@ -205,7 +205,7 @@
 
 每个新成员用哪个模型、思考强度多大，按角色和类型由你在设置页决定；领导不能指定。设计见 [agent-models-design.md](agent-models-design.md)。
 
-- **设置**：设置页的 `🤖 Models` 一节，每个角色一行（Architect、Dev、Test、Review、Design、Lead、Other），显示它通常的类型（`C` Claude、`X` Codex）和 `模型·强度`。点 `Change`（窄时 `›`）展开：`Default` 在最上面，然后从贵到便宜列出模型，右边是相对档位 `$`…`$$$$`（不是官方价格，`?` 表示内置清单里没有这个模型）；Claude 的 `opus` 对架构和研发标 `推荐`。下面一行 `Effort` 选强度，最左边的 `default` 用 agent 自己的。再下一行可以改另一种类型的设置，`Done` 收起。存在 `~/.config/agent-msg/team.json` 的 `models` 里。
+- **设置**：设置页的 `🤖 Models` 一节，每个角色一行（Architect、Dev、Test、Review、Design、Lead、Other），显示它通常的类型（`C` Claude、`X` Codex）和 `模型·强度`。点 `Change`（窄时 `›`）展开：`Default` 在最上面，然后从贵到便宜列出模型，右边是相对档位 `$`…`$$$$`（不是官方价格，`?` 表示内置清单里没有这个模型）；Claude 的 `opus` 对架构和研发标 `rec`（推荐；窄时 `★`）。下面一行 `Effort` 选强度，最左边的 `default` 用 agent 自己的。再下一行可以改另一种类型的设置，`Done` 收起。存在 `~/.config/agent-msg/team.json` 的 `models` 里。
 - **默认**：`Default` 不加任何参数，用 agent 自己的默认（如 `~/.codex/config.toml` 里的）。没改过设置时，只有测试类成员降一档：Codex 用 `gpt-6.2-sol·low`，Claude 用 `sonnet·low`；其他角色都是 `Default`。
 - **角色**：架构、组长看团队给的标记；其他先看名字，名字看不出来再看职责：测试、验证算 Test，审查、评审算 Review，审美、设计、界面算 Design，研发、开发、实现算 Dev，其余算 Other。
 - **优先级**：申请页上对这个成员的修改（只这一次） > 专家文件里的 `model`、`effort`（类型相同时） > 设置页 > agent 自己的默认。
