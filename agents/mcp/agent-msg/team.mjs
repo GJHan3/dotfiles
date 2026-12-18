@@ -346,6 +346,12 @@ async function open(id) {
   const { proposals = [] } = await request({ action: "status" });
   const waiting = proposals.find((other) => other.id === Number(id) && other.tmux === server);
   if (!waiting) throw new Error("this proposal is no longer open");
+  // Members without their leader would wait for tasks that never come; the proposal goes too.
+  const leaderThere = await show(waiting.lead, "#{pane_id}").then((pane) => pane === waiting.lead, () => false);
+  if (!leaderThere) {
+    await request({ action: "settle", id: Number(id), tmux: server }).catch(() => {});
+    throw new Error("领导已经不在了");
+  }
   // Other agents find a team by its name, so two leaders cannot use the same one.
   const taken = new Set((await everybody()).filter(({ leader }) => leader !== waiting.lead).map(({ team }) => team));
   const team = numbered(cleanName(input.team), taken);
