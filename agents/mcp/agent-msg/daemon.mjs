@@ -73,7 +73,7 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
       told.add(pane);
       const name = await tmuxOf(job, "display-message", "-p", "-t", pane, "#{?#{@pane_name},#{@pane_name},#{@agent_name}}");
       if (!(await tmuxOf(job, "display-message", "-p", "-t", pane, "#{pane_id}"))) continue; // closed meanwhile
-      notify({ action: "submit", type: "notice", system: true, sender: "", target: pane, from: "agent-msg", to: name || pane, route: `agent-msg → ${name || pane}`, body, tmux: job.tmux });
+      notify({ action: "submit", type: "notice", system: "这是 agent-msg 程序自动发出的通知。", sender: "", target: pane, from: "agent-msg", to: name || pane, route: `agent-msg → ${name || pane}`, body, tmux: job.tmux });
     }
   };
   // A message that was not submitted: press Enter again now and then, while it is still ours.
