@@ -11,11 +11,45 @@ program="$(cd "$(dirname "$0")/.." && pwd)"
 dir="$(mktemp -d /tmp/agent-real.XXXXXX)"
 export TMUX_TMPDIR="$dir" XDG_CONFIG_HOME="$dir/config" AGENT_MSG_STATE_DIR="$dir/state" AGENT_MSG_SELF_CHECK=0
 t() { tmux -L real -f /dev/null "$@"; }
-cleanup() {
-  t kill-server 2>/dev/null || true
-  rm -rf "$dir"
+# The managed Codex server and its PID updater can outlive their tmux
+# pane. Match only executables inside this run's private directory, never
+# a shared Codex binary or a process that just mentions the path.
+test_processes() {
+  ps -ww -U "$(id -u)" -o pid=,args= |
+    awk -v root="$dir/" 'index($2, root) == 1 || index($2, "/private" root) == 1'
 }
-trap cleanup EXIT
+stop_test_processes() {
+  local signal pid command i remaining
+  for signal in TERM KILL; do
+    remaining="$(test_processes)" || return 1
+    [[ -n "$remaining" ]] || return 0
+    while read -r pid command; do
+      # Recheck identity in case the process exited between ps and kill.
+      [[ "$(ps -ww -p "$pid" -o args=)" == "$command" ]] || continue
+      kill -s "$signal" "$pid" 2>/dev/null || true
+    done <<<"$remaining"
+    for ((i=0; i<10; i++)); do
+      sleep 0.2
+      remaining="$(test_processes)" || return 1
+      [[ -n "$remaining" ]] || return 0
+    done
+  done
+  printf 'Test processes still running (PID and command):\n%s\n' "$remaining" >&2
+  return 1
+}
+cleanup() {
+  local remaining
+  t kill-server 2>/dev/null || true
+  stop_test_processes || return 1
+  rm -rf "$dir" || return 1
+  sleep 1
+  remaining="$(test_processes)" || return 1
+  if [[ -n "$remaining" || -e "$dir" ]]; then
+    printf 'Test cleanup failed for %s. Remaining processes (PID and command):\n%s\n' "$dir" "$remaining" >&2
+    return 1
+  fi
+}
+trap 'cleanup || exit 1' EXIT
 # --browse-only needs no account, server or Internet. An unsupported URL
 # scheme makes the synthetic turn fail locally but leaves a prompt to browse.
 offline_browse() (
@@ -33,6 +67,9 @@ wire_api = "responses"
 env_key = "OPENAI_API_KEY"
 request_max_retries = 0
 stream_max_retries = 0
+# A managed daemon would outlive tmux and recreate the temporary CODEX_HOME.
+[features]
+daemon_auto_start = false
 [projects."$(pwd -P)"]
 trust_level = "trusted"
 CONFIG
@@ -82,7 +119,7 @@ body='[agent-msg 通知 #305] 测试 → 接收者
 第二行：请不要执行任何命令，也不要修改任何文件。
 第三行：这里放一些和真实通知长度相近的内容，包含路径 /home/user/dotfiles/agents/tools/test.sh 和中文标点，确保会自动换行。
 第四行：请只回复“收到”。'
-ready() { "$program/agent-msg.sh" ready "$1" 2>/dev/null; }
+ready() { "$program/agent-msg.sh" ready "$1" >/dev/null 2>&1; }
 check() {
   local pane=$1 i dimensions
   dimensions="$(t display-message -pt "$pane" '#{pane_width}x#{pane_height}')"
