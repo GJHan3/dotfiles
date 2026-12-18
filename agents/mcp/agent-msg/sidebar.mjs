@@ -358,6 +358,7 @@ let teamIds = new Map(); // name of an open team -> its id; names are unique in 
 let planning = ""; // the id of the team whose plan is shown instead
 let reviving = ""; // the team whose card is open
 let revived = ""; // what happens to it, or why that failed
+let reviveBusy = false; // while the team is being opened
 let forgetting = false; // the delete button waits for a second click
 const closedTeams = () => parse(read("teams.json"), []).filter(({ id }) => !openTeams.has(id)).sort((a, b) => b.saved - a.saved);
 
@@ -436,11 +437,11 @@ function buildPlan(height, width) {
 }
 
 async function revive({ id }) {
-  revived = "正在恢复…";
+  [revived, reviveBusy] = ["正在恢复…", true];
   draw();
   const size = (await run("tmux", ["display-message", "-p", "-t", own, "#{window_width} #{window_height}"])).trim().split(" ");
   const result = await new Promise((resolve) => execFile(script, ["team", "restore", id, ...size], { timeout: 60000 }, (error, stdout, stderr) => resolve(error ? { problem: clean(stderr).replace(/^agent-msg: /, "") || "失败" } : { leader: stdout.trim() })));
-  revived = result.problem ?? "";
+  [revived, reviveBusy] = [result.problem ?? "", false];
   await loadOpenTeams();
   if (!result.problem) reviving = "";
   draw();
@@ -449,10 +450,11 @@ async function revive({ id }) {
 
 let pausing = ""; // the team that waits for a confirmation, as "session team"
 let paused = ""; // what happens to it, or why that failed
+let pauseBusy = false; // while the team is being paused
 async function pauseTeam(pane) {
-  paused = "正在暂停…";
+  [paused, pauseBusy] = ["正在暂停…", true];
   draw();
-  paused = await withInput(["team", "pause", pane], "");
+  [paused, pauseBusy] = [await withInput(["team", "pause", pane], ""), false];
   if (!paused) pausing = "";
   await loadOpenTeams();
   draw();
@@ -460,7 +462,7 @@ async function pauseTeam(pane) {
 
 // The question below a team whose pause button was clicked.
 function pauseRows(team, inside, width) {
-  const busy = paused.startsWith("正在");
+  const busy = pauseBusy;
   const active = inside.filter(({ state }) => state !== "ready").length;
   const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在 ${ICONS.resume} 恢复 页里打开`;
   const rows = [
@@ -482,11 +484,11 @@ function closedTeamRows(team, width) {
   const { id, team: name, members, saved } = team;
   const isOpen = reviving === id;
   const toggle = () => {
-    if (revived.startsWith("正在")) return;
+    if (reviveBusy) return;
     [reviving, revived, forgetting] = [isOpen ? "" : id, "", false];
   };
   if (!isOpen) return [{ act: toggle, parts: [["text", ` ${ICONS.team} `], ["bold", clean(name)], ["dim", ` ${ICONS.owner} + ${members.length} 人`]], right: [["text", " "], button("secondary", "Resume", { icon: ICONS.resume })] }];
-  const busy = revived.startsWith("正在");
+  const busy = reviveBusy;
   const rows = [
     { parts: [["text", `${ICONS.team} `], ["bold", clean(name)]], right: [giving(["dim", ` ${team.paused ? "paused " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`], 1)] },
     ...members.map(({ name, lead, architect, type, conversation }) => ({ parts: [[type, clean(name)], titles({ lead, architect }, width)], right: [["dim", conversation ? "" : " new"]] })),
@@ -547,8 +549,10 @@ const ARCHITECT = "架构";
 const COORDINATOR = "组长";
 const BUILT_IN = [ARCHITECT, COORDINATOR];
 let teamStatus = ""; // what happens after the decision, or why it failed
+let teamBusy = false; // while the decision is carried out
 let configuring = false; // show the settings instead
 let settingStatus = ""; // what happened to the last change
+let settingFailed = false; // whether that change failed
 let counted = 0; // pairs of agents whose messages are counted now
 let limited = ""; // the two agents that reached the limit, until the user clears the counts
 
@@ -578,10 +582,10 @@ async function changeRole({ pane, role }, row) {
 }
 
 async function settle(id, action, { team, members, isolate, mirror } = { members: [] }) {
-  teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
+  [teamStatus, teamBusy] = [action === "open" ? "正在打开…" : "正在拒绝…", true];
   draw();
   const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), mirror: isolate ? mirror ?? "" : "", members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
-  teamStatus = problem;
+  [teamStatus, teamBusy] = [problem, false];
   if (!problem) deciding = undefined;
   draw();
 }
@@ -677,6 +681,7 @@ function buildBrowser(project, height, width) {
 async function changeText(member, field, row) {
   const text = await edit(member[field], row);
   if (text) member[field] = text;
+  if (text && field === "name") member.placeholder = false;
   draw();
 }
 
@@ -686,7 +691,7 @@ function pickExpert(member, chosen) {
   const before = expertList.find(({ name }) => name === member.expert);
   if (chosen) {
     if (!member.role || member.role === before?.role) member.role = chosen.role ?? "";
-    if (/^成员\d+$/.test(member.name) || member.name === before?.name) member.name = chosen.name;
+    if (member.placeholder || member.name === before?.name) [member.name, member.placeholder] = [chosen.name, false];
     Object.assign(member, { expert: chosen.name, type: chosen.type, ...(chosen.access ? { access: chosen.access } : {}) });
   } else delete member.expert;
   scrolled = picking.back;
@@ -848,10 +853,14 @@ function repoIsolation({ workspace, worktree, shared, there = [], isolate }, dra
 
 // The repo workspaces that are being made for teams, see team.mjs: one card each.
 const syncStatus = new Map(); // job id -> what a click did, or why it failed
+const syncBusy = new Set(); // job ids whose click is carried out now
 async function syncAction(id) {
   syncStatus.set(id, "正在处理…");
+  syncBusy.add(id);
   draw();
-  syncStatus.set(id, await withInput(["team", "cancel", id], ""));
+  const problem = await withInput(["team", "cancel", id], "");
+  syncBusy.delete(id);
+  syncStatus.set(id, problem);
   draw();
 }
 // Why a sync failed, without what the card says already: "repo sync 失败：", "error:" and the like.
@@ -880,7 +889,7 @@ function syncRows(width) {
       ...(status === "canceled" ? lines(`${ICONS.refuse} 已取消`, "bad") : []),
       { parts: [["text", `${ICONS.dir} `], ["dim", shortPath(path, inside - 3)]] },
       ...(done ? [{ parts: [["text", "   "], ["dim", shortPath(log, inside - 3)]] }] : []),
-      ...(said ? wrapText(said, inside).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+      ...(said ? wrapText(said, inside).map((text) => ({ parts: [[syncBusy.has(id) ? "wait" : "bad", text]] })) : []),
       ...(status === "syncing" || done ? [{ right: [button("secondary", done ? "Close" : "Cancel")], rightAct: () => syncAction(id) }] : []),
     ];
     return frame(rows, done ? "bad" : "wait", "card");
@@ -902,9 +911,9 @@ function buildTeam(proposal, height, width) {
     const at = members.findIndex(({ architect }) => architect) + 1;
     members.splice(at, 0, { name: COORDINATOR, expert: COORDINATOR, coordinator: true, type: installed.includes(builtIn.type) ? builtIn.type : installed[0], role: builtIn.role, dir, on: true, access: builtIn.access || defaultAccess() });
   };
-  const busy = teamStatus.startsWith("正在");
+  const busy = teamBusy;
   const top = [{ ...back, act: () => (deciding = undefined) }, {}, heading(`${ICONS.proposal} ${there.length ? "团队加人申请" : "组队申请"}`, 0, [["onCount", `${chosen.length}`], ["dim", ` / ${members.length} 人`]])];
-  const addMember = () => members.push({ name: `成员${members.length + 1}`, type: installed[0], role: "", dir, on: true, access: defaultAccess() });
+  const addMember = () => members.push({ name: `成员${members.length + 1}`, placeholder: true, type: installed[0], role: "", dir, on: true, access: defaultAccess() });
   const adding = [
     ...(members.length + there.length < 4 ? [button("secondary", "Member", { icon: ICONS.add, act: addMember })] : []),
     ...(!there.length && !coordinator && builtIn && members.length < 4 ? [button("secondary", "Lead", { icon: ICONS.add, act: addCoordinator })] : []),
@@ -958,16 +967,17 @@ async function changeLimit(key, row) {
   const text = await edit(String(limits()[key]), row);
   if (text === null) return;
   const number = Number(text.trim());
-  if (!/^\d+$/.test(text.trim()) || (key === "minutes" && number < 1)) settingStatus = key === "minutes" ? "计数时长要填 1 以上的整数" : "要填整数，0 表示不限制";
+  if (!/^\d+$/.test(text.trim()) || (key === "minutes" && number < 1)) [settingStatus, settingFailed] = [key === "minutes" ? "计数时长要填 1 以上的整数" : "要填整数，0 表示不限制", true];
   else {
     saveSettings({ limits: { ...limits(), [key]: number } });
-    settingStatus = "已保存，下一条消息起生效";
+    [settingStatus, settingFailed] = ["已保存，下一条消息起生效", false];
   }
   draw();
 }
 
 async function clearCounts() {
-  settingStatus = (await run(script, ["reset"])) === null ? "清零失败" : "已清零";
+  settingFailed = (await run(script, ["reset"])) === null;
+  settingStatus = settingFailed ? "清零失败" : "已清零";
   [counted, limited] = [0, ""];
 }
 
@@ -1025,7 +1035,7 @@ function buildSettings(height, width) {
   const short = rows.some(([title, value]) => widthOf([["text", `  ${title} ${value} `], edit]) > width);
   const limit = ([title, value, key]) => ({ parts: [["text", `  ${title}`]], right: [["bold", value], ["text", " "], short ? [edit[0], edit.short] : [edit[0], edit[1]]], act: (row) => changeLimit(key, row), rightAct: (row) => changeLimit(key, row) });
   const [style, , , text] = LEVELS[defaultAccess()];
-  const failed = /失败|要填/.test(settingStatus);
+  const failed = settingFailed;
   const list = [
     { ...back, act: () => ((configuring = false), (settingStatus = "")) },
     {},
