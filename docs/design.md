@@ -534,12 +534,9 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 现象：新会话 four 里刚打开的侧边栏，kill-session 之后 15 秒进程还在。前面同一脚本里 kill-window、close.sh、q 三种关法都通过了。
 - 侧边栏退出靠三条路：SIGHUP 时 paneGone() 为真就 quit；stdout 写失败时同样检查；refresh 每轮开头连续 3 轮 tmux 失败就检查。stdin 结束或出错没有处理。
 - 本机（Linux）试验：kill-session 时 SIGHUP 在 tmux 删掉窗格之后才到，paneGone() 为真，进程立即退出。本机把 CPU 占满跑 sidebar.sh，也没能复现。
-- 推断的 macOS 差别（没有 macOS 机器，未证实）：
-  - 终端关掉后，Linux 读 pty 返回 EIO，stdin 触发 'error'。没有处理器，进程因未捕获的错误退出，所以 Linux 上即使 SIGHUP 那条路没走通也会退出。
-  - macOS 读 pty 返回 0，stdin 只触发 'end'，没有处理器，进程不退出。
-  - 这时只剩 SIGHUP 和 refresh 两条路：
-    - 若 SIGHUP 到达时窗格还在（顺序和 Linux 不同），paneGone() 为假就被忽略；
-    - 刚启动的第一轮 refresh 要跑 `agent-msg list --all`、loadMachines、daemon hosts，每个最长 20 秒，期间不会开始下一轮。所以 15 秒内没有任何路径让它退出。
+- 推断的 macOS 差别（没有 macOS 机器，未证实）：本机再试：忽略 SIGHUP 时，kill-session 后 stdin 触发 'end'，没有处理器，进程一直活着。所以侧边栏实际上只靠 SIGHUP 那一次检查退出。
+  - 如果 macOS 上 SIGHUP 到达时窗格还在（和 Linux 的顺序不同），paneGone() 为假，这次 SIGHUP 就被忽略。
+  - 剩下只有 refresh：刚启动的第一轮要跑 `agent-msg list --all`、loadMachines、daemon hosts，每个最长 20 秒，期间不会开始下一轮。所以 15 秒内没有任何路径让它退出。
   - 真实用户关掉会话后，也会留下孤儿 node 进程。
 - 修法（产品，研发，sidebar.mjs）：
   1. `process.stdin.on("end")` 和 `process.stdin.on("error")`：都执行 `if (await paneGone()) quit();`。终端不在了，读就会结束，这一条不依赖信号顺序。
