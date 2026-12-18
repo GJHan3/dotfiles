@@ -24,7 +24,7 @@ export const INTEGRATION_GOAL =
  *   project: string,  // repo: path of the project in the workspace; git: ""
  *   branch: string, commit: string,
  *   base: string,     // what it is merged into: main for git, the manifest revision for repo
- *   dirty: boolean,
+ *   dirty: boolean | undefined, // undefined: the work tree is gone, or git failed
  * }} WorkItem */
 
 const KEEP_MS = 30 * 24 * 3600 * 1000;
@@ -56,8 +56,9 @@ function updateState(change) {
   const now = Date.now();
   state.handled = Object.fromEntries(Object.entries(state.handled).filter(([, { time } = {}]) => now - Number(time) < KEEP_MS));
   const path = stateFile();
-  writeFileSync(`${path}.tmp`, JSON.stringify(state), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  const temporary = `${path}.${process.pid}.tmp`; // two processes may write at once
+  writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
+  renameSync(temporary, path);
 }
 
 // The key of a leader in integration.json: its @leader_id, or "<server>|<pane>".
@@ -69,13 +70,18 @@ export async function leaderKey(server, leader) {
 // Which expert is the architect of a new team called so.
 export const architectFor = (team) => (team === INTEGRATION_TEAM ? INTEGRATION_LEAD : "架构");
 
-// The integration team of a leader: { open: { pane, name } } when it is open, { paused: true }
-// when it is paused, or {}.
+// A team is the integration team when its lead is the expert INTEGRATION_LEAD, not by its name:
+// the one of a second leader is renamed, such as 集成验证-2.
+const isIntegrationLead = (pane) => pane.team_lead === "1" && pane.agent_expert === INTEGRATION_LEAD;
+const isIntegrationTeam = (saved) => Boolean(saved.members?.some((member) => member.lead && member.expert === INTEGRATION_LEAD));
+
+// The integration team of a leader: { open: { pane, name, team } } when it is open,
+// { paused: true } when it is paused, or {}.
 export async function findIntegrationTeam(leader, key) {
   const live = await panes();
-  const head = live.find((pane) => pane.agent_lead === leader && pane.team_name === INTEGRATION_TEAM && pane.team_lead === "1");
-  if (head) return { open: { pane: head.pane, name: head.pane_name } };
-  const paused = loadArchive().some((team) => team.team === INTEGRATION_TEAM && team.paused && team.leader?.id === key && !live.some((pane) => pane.team_id === team.id));
+  const head = live.find((pane) => pane.agent_lead === leader && isIntegrationLead(pane));
+  if (head) return { open: { pane: head.pane, name: head.pane_name, team: head.team_name } };
+  const paused = loadArchive().some((team) => isIntegrationTeam(team) && team.paused && team.leader?.id === key && !live.some((pane) => pane.team_id === team.id));
   return paused ? { paused: true } : {};
 }
 
@@ -117,7 +123,8 @@ export async function itemsOf({ teamId, team, spec }) {
   if (kind === "repo") return [];
   const commit = await git(root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`).catch(() => "");
   if (!commit) return [];
-  const dirty = isDirectory(path) ? Boolean(await git(path, "status", "--porcelain").catch(() => "")) : false;
+  const status = isDirectory(path) ? await git(path, "status", "--porcelain").catch(() => undefined) : undefined;
+  const dirty = status === undefined ? undefined : Boolean(status);
   return [{ kind: "git", team, teamId, root, path, project: "", branch, commit, base: await baseOf(root), dirty }];
 }
 
@@ -126,16 +133,17 @@ export async function itemsOf({ teamId, team, spec }) {
 /** @returns {Promise<WorkItem[]>} */
 export async function pendingItems(root, kind) {
   const teams = new Map(); // id → { team, spec }
-  for (const pane of await panes())
-    if (pane.agent_lead && pane.team_name && pane.team_id && pane.team_worktree && !teams.has(pane.team_id)) teams.set(pane.team_id, { team: pane.team_name, spec: pane.team_worktree });
+  const live = (await panes()).filter((pane) => pane.agent_lead && pane.team_name && pane.team_id);
+  const integration = new Set(live.filter(isIntegrationLead).map((pane) => pane.team_id));
+  for (const pane of live) if (pane.team_worktree && !integration.has(pane.team_id) && !teams.has(pane.team_id)) teams.set(pane.team_id, { team: pane.team_name, spec: pane.team_worktree });
   for (const saved of loadArchive()) {
-    const spec = saved.paused && !teams.has(saved.id) && saved.members?.find(({ worktree }) => worktree)?.worktree;
+    const spec = saved.paused && !teams.has(saved.id) && !isIntegrationTeam(saved) && saved.members?.find(({ worktree }) => worktree)?.worktree;
     if (spec) teams.set(saved.id, { team: saved.team, spec });
   }
   const items = [];
   for (const [teamId, { team, spec }] of teams) {
     const tree = parseTree(spec);
-    if (team === INTEGRATION_TEAM || tree.root !== root || tree.kind !== kind) continue;
+    if (tree.root !== root || tree.kind !== kind) continue;
     for (const item of await itemsOf({ teamId, team, spec })) {
       const ahead = Number(await git(root, "rev-list", "--count", `${item.base}..${item.commit}`).catch(() => "0"));
       if (ahead > 0) items.push(item);
@@ -158,7 +166,7 @@ async function registration(item, report, pending, leaderName) {
     `分支：${item.branch}`,
     `提交：${item.commit}`,
     `合入目标：${item.base}（分叉点 ${short(fork) || "未知"}）`,
-    `未提交改动：${item.dirty ? `有（先退回给「${item.team}」提交）` : "无"}`,
+    `未提交改动：${item.dirty === undefined ? "未知" : item.dirty ? `有（先退回给「${item.team}」提交）` : "无"}`,
     `团队自报（组长给领导的回复，前 ${REPORT_CHARS} 字）：`,
     String(report ?? "").slice(0, REPORT_CHARS).trim() || "（无）",
     "现在等待集成的全部分支（含本条）：",
@@ -169,10 +177,10 @@ async function registration(item, report, pending, leaderName) {
 
 // The lead of a team replied to its leader. Register the branch with the integration team, or
 // remind the leader, once for each commit. Returns what was done: registered, reminded, paused,
-// single, repo-todo, or skipped.
+// single, repo-todo, failed (a notice was not taken; tried again next time), or skipped.
 export async function onTeamDone({ server, pane, report, tell }) {
-  const [teamId, team, spec, leader, lead] = (await show(pane, "#{@team_id}\t#{@team_name}\t#{@team_worktree}\t#{@agent_lead}\t#{@team_lead}")).split("\t");
-  if (!teamId || !spec || !leader || lead !== "1" || team === INTEGRATION_TEAM) return "skipped";
+  const [teamId, team, spec, leader, lead, called] = (await show(pane, "#{@team_id}\t#{@team_name}\t#{@team_worktree}\t#{@agent_lead}\t#{@team_lead}\t#{@agent_expert}")).split("\t");
+  if (!teamId || !spec || !leader || lead !== "1" || called === INTEGRATION_LEAD) return "skipped";
   const tree = parseTree(spec);
   if (tree.kind === "repo") return "repo-todo"; // TODO(§7 of docs/integration-design.md)
   const [own] = await itemsOf({ teamId, team, spec });
@@ -189,20 +197,22 @@ export async function onTeamDone({ server, pane, report, tell }) {
   const name = (await show(leader, "#{@agent_name}").catch(() => "")) || "领导";
   const found = await findIntegrationTeam(leader, await leaderKey(server, leader));
   const list = pending.map(line).join("\n");
+  // A notice that was not taken is not recorded, so that the next reply of the lead tries again.
+  const sent = async (...args) => (await tell(...args))?.status !== "failed";
   if (found.open) {
-    await tell(found.open.pane, `${INTEGRATION_TEAM}:${found.open.name}`, await registration(own, report, pending, name));
-    await tell(leader, name, `「${team}」的分支 ${own.branch} @ ${short(own.commit)} 已登记给${INTEGRATION_TEAM}团队；合并前等它的结论。`);
+    if (!(await sent(found.open.pane, `${found.open.team}:${found.open.name}`, await registration(own, report, pending, name)))) return "failed";
+    await tell(leader, name, `「${team}」的分支 ${own.branch} @ ${short(own.commit)} 已登记给「${found.open.team}」团队；合并前等它的结论。`);
     return record("registered");
   }
   const waiting = `同一仓库现在有 ${pending.length} 条分支等待合并：\n${list}\n`;
   if (found.paused) {
-    await tell(leader, name, `${waiting}「${INTEGRATION_TEAM}」团队暂停着，请用户在 AI中心恢复它，恢复后把上面的分支交给它。`);
+    if (!(await sent(leader, name, `${waiting}「${INTEGRATION_TEAM}」团队暂停着，请用户在 AI中心恢复它，恢复后把上面的分支交给它。`))) return "failed";
     return record("paused");
   }
-  await tell(
+  const reminded = await sent(
     leader,
     name,
     `${waiting}建议用 propose_team 提出「${INTEGRATION_TEAM}」团队（team="${INTEGRATION_TEAM}"，members=[{expert:"${INTEGRATION_CHECKER}"}]），由用户批准；或者你自己按 docs/agent-msg.md 的集成流程合并。`,
   );
-  return record("reminded");
+  return reminded ? record("reminded") : "failed";
 }

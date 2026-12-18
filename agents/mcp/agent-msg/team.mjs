@@ -149,7 +149,7 @@ function checkMembers(members, base) {
     if (member?.expert && !known) throw new Error(`there is no expert called ${oneLine(member.expert, 40)}; see: agent-msg experts`);
     const asked = member?.type === "gemini" ? "agy" : member?.type; // agy is the CLI for Gemini
     // The architect and the team lead may run as either type; other experts have their own.
-    const type = (BUILT_IN.includes(known?.name) && asked) || known?.type || asked;
+    const type = ((BUILT_IN.includes(known?.name) || known?.architect) && asked) || known?.type || asked;
     const [name, role] = [cleanName(member?.name || known?.name), oneLine(member?.role || known?.role, 300)];
     if (type === "agy") throw new Error("Gemini (agy) can lead a team, but cannot be a member; choose claude or codex");
     if (!MEMBER_TYPES.includes(type)) throw new Error(`type must be one of: ${MEMBER_TYPES.join(", ")}`);
