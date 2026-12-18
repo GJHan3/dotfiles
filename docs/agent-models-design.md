@@ -277,3 +277,37 @@
 6. 价格档位：只标相对档位，models.json 顶部注明“相对档位，非官方价格”。Claude：fable > opus > sonnet > haiku；Codex：astra > sol > luna，同名的版本号新的更贵（如 6.3-astra > 6.2-astra）。tier 按这个顺序给。
    - haiku：实现时先核实 `claude --model haiku` 是否被接受（例如在临时目录用一次最短的非交互调用看是否报模型错误，或查 `claude --help`/文档），不被接受就不列。
 - 实现仍等界面重设计和 repo隔离合进 main 后由领导另发任务。
+
+## 实现的模块和接口（领导 #1089：现在开始实现，sidebar.mjs 的改动集中在新模块，只留少数调用点）
+- `agents/mcp/agent-msg/models.json`（新，清单）：顶部 `"note": "相对档位，非官方价格"`；`claude`、`codex` 两组条目 `{ id, label, tier, recommend? }`；`efforts`；`errors`（模型错误字样的正则字符串数组）。
+- `agents/mcp/agent-msg/models.mjs`（新，全部逻辑，不依赖 sidebar）：
+  - `roleKey({ name, role, architect, lead })` → `"architect"|"developer"|"tester"|"reviewer"|"designer"|"lead"|"other"`（用 roles.mjs 的正则；roles.mjs 新增 `REVIEWERS`、`DESIGNERS`）。
+  - `DEFAULT_MODELS`：#1085 第 1 条，只有 tester。
+  - `modelFor({ key, type, expert, once, settings = readSettings() })` → `{ model, effort, source }`，source 为 `"once"|"expert"|"settings"|"default"`；空字符串表示 Default。
+  - `modelArgs(type, { model, effort })` → 参数数组（claude：`--model`、`--effort`；codex：`-m`、`-c model_reasoning_effort="…"`；其他类型 `[]`），只加支持的参数（见 `cliSupports`）。
+  - `catalog(type)` → `[{ id, label, tier, efforts, recommend }]`：codex 合并 `state/models-codex.json` 缓存；`refreshCodexCatalog()` 运行 `codex debug models`（20 秒超时，每天至多一次），失败就保持清单。
+  - `checkModel(type, { model, effort })` → `{ ok, note }`（中文 note）；强度不支持时给出替代强度。
+  - `cliSupports(type)` → `{ model, effort }`，按 `<cli> --version` 缓存 `--help` 的结果到 state。
+  - `modelProblem(screenText)` → 匹配到的错误行或 `""`。
+- `team.mjs`：
+  - propose 时为每个成员算出 `model`、`effort`、`modelSource` 存进提案（领导不能传）。
+  - 新动作 `model <提案号> <成员名> <model|""> <effort|"">`：只改这一次，标 `once`；sidebar 调它。
+  - `openAgent` 接收 `model`、`effort`，用 `modelArgs` 加参数（专家已有模型时不重复），设 pane 选项 `@agent_model`、`@agent_effort`。
+  - open、restore 的结果文字列出每人的“模型·强度”（Default 写 Default）。
+  - restore 用存档里的模型，`checkModel` 不通过时改用 `modelFor` 的当前设置并写明。
+  - 启动后 60 秒内进程退出或 `modelProblem` 命中 → 通知领导，写 `state/model-launches.jsonl`。
+- `experts.mjs`：expert.json 支持 `effort`；codex 专家写进 profile（`model_reasoning_effort`），claude 专家加 `--effort`。
+- `archive.mjs`：options 加 `@agent_model`、`@agent_effort`。
+- `sidebar-models.mjs`（新）：`modelsSection(width, state)` 返回 Settings 的 “🤖 Models” 小节的行和按钮；`memberModelCell(member, width)` 返回申请页、恢复页成员行的模型单元格和 `Model`/`›` 按钮；`onModelsClick(...)` 处理展开、选择、保存（写 team.json 的 `models`）。sidebar.mjs 只在设置页、申请页、恢复页各加一处调用（实现后在回复里列出行号）。
+- `mcp.mjs`：propose_team 的说明写明“模型由用户设置，领导不能指定”；结果里显示每人的模型。
+- `common.mjs` PROGRAM 和 agent-msg.sh PROGRAM_FILES 加 `models.mjs`、`sidebar-models.mjs`、`models.json`（若列表只收程序文件，json 照现有做法处理）。
+- 文档：docs/agent-msg.md（Models 设置、优先级、恢复、出错提示），agents/experts/README.md（expert.json 的 `effort`）。
+
+### 测试（测试成员，先在旧代码上失败）
+- roles.sh：`roleKey` 各角色，含 reviewer、designer。
+- 新 tests/models.sh（由 test.sh 调用）：`modelFor` 的优先级；`modelArgs` 两种类型和 Default 时为空；`checkModel` 对未知模型和强度给出 note；`modelProblem`；清单里 tier 顺序（fable > opus > sonnet；astra > sol > luna）；codex 清单缓存坏了时退回 models.json。
+- team.sh：假 claude/codex 把收到的参数写到文件：默认不加参数；测试成员默认带 `gpt-6.2-sol`/`low` 或 `sonnet`/`low`；Settings 改了按设置；`team model` 只改这一次；专家的模型优先；open 结果列出模型。
+- restore.sh：存档里的模型在恢复时用上；把存档模型改成未知名时改用当前设置并写明。
+- sidebar.sh：Models 小节在 36 和 26 列下的行（按钮文字和档位），点 Change 展开、选一项后 team.json 写入；NO_COLOR 下的 `[ ]`。
+- 模型出错：假 agent 打印 “model … not found” 后退出 → 领导收到通知。
+- 相关检查：bootstrap/tests/syntax.sh、roles.sh、models.sh、team.sh、restore.sh、sidebar.sh、git diff --check。
