@@ -54,8 +54,19 @@ for mode in color NO_COLOR; do
     t resize-pane -t "$button" -x "$width"
     sleep 1
     [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
-    wait_sidebar '技能提议'
-    # Wait for the redraw following a pane resize to settle.
+    # The cards are in 🌱 Pending, which the row on the main page opens; the proposal is below
+    # the expired skill, a card at a time.
+    t send-keys -t "$button" -l 1
+    wait_sidebar '🌱 2 pending'
+    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🌱 2 pending' <<<"$(t capture-pane -pt "$button")")"
+    t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+    wait_sidebar 'Skill exp' # cut at 26 columns
+    for ((i = 0; i < 8; i++)); do
+      [[ "$(t capture-pane -pt "$button")" != *'New skill'*'Accept'* ]] && break
+      t send-keys -t "$button" -l $'\e[B'
+      sleep 0.5
+    done
+    # Wait for the redraw following a pane resize or a move to settle.
     for attempt in 1 2 3 4; do
       view="$(t capture-pane -pt "$button")"
       if skills screen "$width" <<<"$view" 2>"$TEST_DIR/screen-error"; then break; fi
@@ -65,20 +76,21 @@ for mode in color NO_COLOR; do
     node "$PROGRAM_DIR/tests/screen.mjs" "$width" "$mode skills" 0 edges <<<"$view" || fail "$view"
     styled="$(t capture-pane -ept "$button")"
     if [[ $mode == color ]]; then
-      expect "danger in red" "$(grep -F '! git push' <<<"$styled")" '38;2;255;117;127'
+      expect "danger in red" "$(grep -F 'git push' <<<"$styled" | head -n 1)" '38;2;255;117;127'
     else
       [[ "$styled" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR"
       expect "short edit button" "$view" '[✎'
     fi
-    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🔧' <<<"$view")"
+    # The settings have one row for the rules and skills, which opens 🌱 Active.
+    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🔧' <<<"$(t capture-pane -pt "$button")")"
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
-    wait_sidebar '规则和技能'
+    wait_sidebar '🌱 Rules'
+    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click 'Open' <<<"$(t capture-pane -pt "$button")")"
+    t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+    wait_sidebar 'S1'
     view="$(t capture-pane -pt "$button")"
-    expect "skill in settings" "$view" 'check'
-    expect "skill state" "$view" 'expired'
-    node "$PROGRAM_DIR/tests/screen.mjs" "$width" "$mode skills settings" 0 edges <<<"$view" || fail "$view"
-    t send-keys -t "$button" -l $'\e[<0;2;1M\e[<0;2;1m'
-    wait_sidebar '技能提议'
+    expect "skill in Active" "$(grep -F 'S1' <<<"$view")" 'expired'
+    node "$PROGRAM_DIR/tests/screen.mjs" "$width" "$mode skills active" 0 edges <<<"$view" || fail "$view"
   done
 done
 echo "agent-msg skill tests passed"

@@ -77,17 +77,26 @@ for mode in color NO_COLOR; do
     t resize-pane -t "$button" -x "$width"
     sleep 1
     [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
-    check_view '复盘提议' '依据' '目标' '相同目标' '✓' '✎' '✗' '建议撤销' '耗时增加' 'Revoke' 'Keep'
+    # The main page has one row for what waits; it opens the cards in 🌱 Pending.
+    click '🌱 2 pending'
+    check_view 'New rule' 'refs' 'target' 'same target' '✓' '✎' '✗' 'Revoke?' '耗时增加' 'Revoke' 'Keep'
     if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[✎' '[✗'; fi
     if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
+    # The settings have one row for the rules, which opens 🌱 Active.
     click '🔧'
-    check_view '🔧 设置' '规则' 'trial' 'stuck'
+    check_view '🔧 Settings' '🌱 Rules'
+    click 'Open'
+    check_view 'R3' 'trial'
     click 'R3'
-    check_view '核对测试范围' '依据' 'Revoke'
-    click 'Revoke'
+    check_view '核对测试范围' 'from' '! Revoke'
+    click '! Revoke'
+    check_view '! Revoke?'
+    run_retro check R3 trial
+    click '! Revoke?'
     run_retro check R3 revoked
-    t send-keys -t "$button" -l $'\e[<0;2;1M\e[<0;2;1m'
-    wait_sidebar '复盘提议'
+    t send-keys -t "$button" -l 1
+    click '🌱 2 pending'
+    wait_sidebar 'New rule'
     if [[ $width == 36 ]]; then
       click '✎'
       wait_sidebar '核对投递时间'
@@ -100,9 +109,11 @@ for mode in color NO_COLOR; do
     else
       click '✗'
       run_retro check R1 rejected
-      click 'Revoke'
+      click '! Revoke'
+      click '! Revoke?'
       run_retro check R2 revoked
     fi
+    t send-keys -t "$button" -l 1
   done
 done
 echo "agent-msg retrospective tests passed"

@@ -73,15 +73,15 @@ propose_demo() {
     msg propose --from "$owner"
   sidebar="$(t list-panes -t "$owner" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  wait_for "组队申请 $1"
+  wait_for "New team $1"
   click Review right
   expect_repo_default
   wait_for 'boards/foo.xml @ main'
 }
 propose_demo 演示
-wait_for '镜像 none'
+wait_for 'mirror none'
 click '🪞'
-wait_for '🪞 选 repo 镜像'
+wait_for '🪞 Pick mirror'
 click '📁 mirror'
 click 'Use this' right
 wait_for "$demo_mirror"
@@ -137,7 +137,7 @@ wait_for "$demo_mirror"
 hold_sync 中止
 canceled="$(job_field path)"
 click Cancel right
-wait_for '🚫 已取消'
+wait_for '🚫 canceled'
 [[ "$(job_field status)" == canceled && -z "$(named 中止:架构)$(named 中止:开发)" ]] || fail "cancel failed"
 close_job ' canceled'
 rm "$TEST_DIR/hold"

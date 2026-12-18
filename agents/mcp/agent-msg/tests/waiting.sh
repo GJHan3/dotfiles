@@ -231,7 +231,7 @@ click() { # <text>: press and release on its first character
   tmux send-keys -t "$sidebar" -l $'\e[<0;'"${column};${row}m"
   sleep 0.5
 }
-# The waiting messages are a tab: 📜, ❓ and 🔁 in one row, the current one after ▌ (or [).
+# The waiting messages are a tab: 📜, ❓, 🔁 and 🌱 in one row, the current one after ▌ (or [).
 steady() { # the sidebar once two captures in a row are the same
   local before now i
   now="$(tmux capture-pane -p -t "$sidebar")"
@@ -252,7 +252,7 @@ for ((i = 0; i < 5; i++)); do
 done
 [[ "$(active_tab)" == ❓ ]] || fail "the tab of waiting messages did not open: $(tmux capture-pane -p -t "$sidebar")"
 wait_for "$sidebar" '! Clear'
-[[ "$(steady | grep -F '! Clear')" == *' 等待回复'* ]] || fail "the button is not on the tool row of the tab: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady | grep -F '! Clear')" == *' Waiting'* ]] || fail "the button is not on the tool row of the tab: $(tmux capture-pane -p -t "$sidebar")"
 click '! Clear'
 wait_for "$sidebar" '! Clear?'
 has "$(open_questions)" "$last" || fail "one click cleared the list"

@@ -67,7 +67,7 @@ for mode in color plain; do
     msg sidebar
   fi
   proposal 取消 %0
-  expect "no saved mirror" "$(view)" '镜像 none'
+  expect "no saved mirror" "$(view)" 'mirror none'
   expect "download warning" "$(view)" '🔔 没选镜像：会从服务器完整下载，更慢、更占空间'
   check_screen no-mirror '🔔 没选镜像' '255;199;119'
   # Open directly after resizing: no toggle and no mirror selection.
@@ -75,19 +75,19 @@ for mode in color plain; do
   wait_for '(0/3)'
   check_card syncing '📥 sync'
   click Cancel right
-  check_card canceled '🚫 已取消'
+  check_card canceled '🚫 canceled'
   close_job ' canceled'
   rm "$TEST_DIR/hold"
 
   proposal "关闭$mode" %0
-  click '📦 repo 工作区'
+  click '📦 repo workspace'
   wait_for '⚪ off'
   at_widths "$mode isolation disabled"
-  expect "still off after redraw" "$(view | grep -F '📦 repo 工作区')" '⚪ off'
+  expect "still off after redraw" "$(view | grep -F '📦 repo workspace')" '⚪ off'
   [[ "$(view)" != *'🪞'* && "$(view)" != *'没选镜像'* ]] || fail "mirror controls when off"
   cp "$TEST_DIR/calls" "$TEST_DIR/before-open"
   click '🚀 Open 2' right
-  [[ "$(cards)" != *syncing* && "$(cards)" != *opening* ]] || fail "sync card when off"
+  [[ "$(cards)" != *'📦 「'* ]] || fail "sync card when off: $(cards)" # the proposal itself may say opening…
   wait_team "关闭$mode"
   cmp "$TEST_DIR/before-open" "$TEST_DIR/calls" || fail "repo invoked when off"
   check_dir "关闭$mode:架构" "$leader"
@@ -106,18 +106,18 @@ for mode in color plain; do
   proposal "$team" %0
   touch "$TEST_DIR/opening"
   click '🚀 Open 2' right
-  check_card opening '⏳ 正在打开成员'
+  check_card opening '⏳ opening members…'
   rm "$TEST_DIR/opening"
   wait_team "$team"
   # Adding someone to an isolated team reuses the workspace and branch.
-  review "$team" "📦 repo 工作区 team/$team" 团队加人
-  check_screen existing '📦 repo 工作区' '79;214;190'
+  review "$team" "📦 repo workspace team/$team" 'Add members'
+  check_screen existing '📦 repo workspace' '79;214;190'
   click Refuse
   msg team --from "$sidebar" pause "$(named "$team:开发")"
 
   config="$leader/.repo/manifests.git/config"
   mv "$config" "$TEST_DIR/saved-config"
-  review "共享$mode" '❌ 读不出 repo 工作区' 组队申请
+  review "共享$mode" '❌ 读不出 repo 工作区' 'New team'
   check_screen unreadable '❌ 读不出' '255;117;127'
   click '🚀 Open 2' right
   wait_team "共享$mode"

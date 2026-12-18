@@ -115,14 +115,14 @@ proposal 失败组 %0
 expect "saved mirror on first draw" "$(view | grep -F '🪞')" "$mirror"
 wait_for "$mirror"
 click 'Clear' right
-wait_for '镜像 none'
+wait_for 'mirror none'
 # Choosing the starting directory explicitly is different from going back.
 click '🪞'
 wait_for "$mirror"
 click 'Use this' right
 wait_for 'Clear'
 click 'Clear' right
-wait_for '镜像 none'
+wait_for 'mirror none'
 mv "$remotes/extra.git" "$remotes/hidden.git"
 click '🚀 Open 2' right
 wait_for ' failed'
@@ -153,14 +153,14 @@ proposal 取消组 %0
 wait_for '[🟢 on]'
 wait_for '[Clear]' # the mirror chosen before
 click '🪞' right
-wait_for '镜像 none'
+wait_for 'mirror none'
 [[ "$(view | grep -F '🪞')" == *'[Pick]'* ]] || fail "no [Pick] for the mirror: $(view)"
 [[ "$(t capture-pane -e -p -t "$sidebar")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$sidebar" | head -n 5 | cat -v)"
 aligned "a proposal without colors"
 click '🪞' right # the Pick of the mirror; members have one, too
-wait_for '🪞 选 repo 镜像'
+wait_for '🪞 Pick mirror'
 click '🔙 Back'
-wait_for '镜像 none'
+wait_for 'mirror none'
 hold_sync 取消组
 wait_for '[Cancel]'
 aligned "a sync card without colors"
@@ -178,14 +178,14 @@ msg team --from "$sidebar" cancel "$second_id"
 msg team --from "$sidebar" cancel "$second_id"
 job="$first_job"
 for ((i=0; i<100; i++)); do
-  [[ "$(cards)" == *已取消* ]] || break
+  [[ "$(cards)" == *canceled* ]] || break
   sleep 0.1
 done
 worker="$(job_field pid)"
 child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
 click 'Cancel' right
-wait_for '🚫 已取消'
+wait_for '🚫 canceled'
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 for pid in "$worker" "$child"; do
   for ((i=0; i<50; i++)); do
@@ -196,7 +196,7 @@ for pid in "$worker" "$child"; do
 done
 rm "$TEST_DIR/hold"
 [[ -z "$(named 取消组:架构)$(named 取消组:开发)" ]] || fail "canceled team opened"
-close_job '已取消'
+close_job 'canceled'
 t set-environment -gu NO_COLOR
 
 # Old repo releases linked directly to a manifest. Only boards/foo.xml checks
@@ -210,7 +210,7 @@ sub="$(t new-window -P -F '#{pane_id}' -t work: -c "$leader/kernel/src" 'exec /b
 sleep 1
 proposal 全量 "$sub"
 if [[ "$(view)" == *Clear* ]]; then click 'Clear' right; fi
-wait_for '镜像 none'
+wait_for 'mirror none'
 click '🚀 Open 2' right
 wait_team 全量
 check_projects "$base/全量" 全量 none "kernel board/buildroot"

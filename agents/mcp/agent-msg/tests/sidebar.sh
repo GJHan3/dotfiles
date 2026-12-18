@@ -68,7 +68,7 @@ open_here() { # <window>: open with the switch, and keep the pane when its proce
   done
   fail "the sidebar shows nothing: $(why)"
 }
-NAMED="🤖 AI中心" ALONE="🤖 AI中心 · q hide"
+NAMED="🤖 AI Hub" ALONE="🤖 AI Hub · q hide"
 wait_name() { # <name> <what>: the label of the sidebar, within 10 seconds
   local i
   for ((i = 0; i < 50; i++)); do
@@ -109,6 +109,9 @@ detach() { # [descriptor]
 }
 
 tmux -f "$CONFIG" new-session -d -s one -x 120 -y 40 'exec sleep 100000'
+# The switch in the status line has the English name, and so does the pane.
+toggle="$(tmux show-options -gqv @sidebar_toggle)"
+[[ "$toggle" == *'🤖 AI Hub'* && "$toggle" != *'AI中心'* ]] || fail "the switch in the status line: $toggle"
 for hook in session-window-changed client-session-changed client-attached after-new-window; do
   [[ "$(tmux show-hooks -g "$hook")" == *agent-msg*sidebar-follow* ]] || fail "tmux/.tmux.conf has no $hook hook for the sidebar"
 done
@@ -223,8 +226,8 @@ place=$(tmux capture-pane -p -t "$sidebar" | MODULE="${PROGRAM_DIR}/markdown.mjs
 [[ -n "$place" ]] || fail "no Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
 ((${place%;*} <= 80)) || fail "Settings is at column ${place%;*} in a wide window"
 tmux send-keys -t "$sidebar" -l $'\e[<0;'"${place}M"$'\e[<0;'"${place}m"
-for ((i = 0; i < 50; i++)); do [[ "$(tmux capture-pane -p -t "$sidebar")" != *'🔧 设置'* ]] && sleep 0.2 || break; done
-[[ "$(tmux capture-pane -p -t "$sidebar")" == *'🔧 设置'* ]] || fail "a click on Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
+for ((i = 0; i < 50; i++)); do [[ "$(tmux capture-pane -p -t "$sidebar")" != *'🔧 Settings'* ]] && sleep 0.2 || break; done
+[[ "$(tmux capture-pane -p -t "$sidebar")" == *'🔧 Settings'* ]] || fail "a click on Settings in a wide window: $(tmux capture-pane -p -t "$sidebar")"
 tmux send-keys -t "$sidebar" -l $'\e[<0;3;1M\e[<0;3;1m' # Back
 tmux resize-window -t one: -x 120 -y 40
 expect_alive "a wide window" 1

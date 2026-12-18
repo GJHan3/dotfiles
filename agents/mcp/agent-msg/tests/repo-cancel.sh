@@ -39,7 +39,7 @@ JS
 }
 no_controls() {
   local page
-  page="$(view)"
+  page="$(cards)" # above the tabs: the tab bar says Resume
   [[ "$page" != *Pause* && "$page" != *Restore* && "$page" != *Resume* ]] || fail "premature team action: $page"
 }
 proposal 取消 %0
@@ -59,7 +59,7 @@ child="$(cat "$TEST_DIR/git.pid")"
 [[ "$(ps -p "$child" -o pgid= | tr -d ' ')" == "$worker" ]] || fail "git outside worker group"
 no_controls
 click 'Cancel' right
-wait_for '🚫 已取消'
+wait_for '🚫 canceled'
 wait_for 'Close'
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 asked="$(node -p 'require(process.argv[1]).open.proposal.id' "$job")"

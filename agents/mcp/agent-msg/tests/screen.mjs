@@ -35,7 +35,7 @@ for (const [index, end] of edges) if (end !== edge) fail(index, `right edge of a
 // colored version has a space, which is in that column or the one after it.
 const right = [];
 for (const [index, row] of rows.entries()) {
-  if (/🔒.*🔓|📢.*🔓|➕.*➕|📜.*❓.*🔁/u.test(row)) continue; // buttons side by side: the levels of access and of member prompts, Member and Lead, the tabs
+  if (/🔒.*🔓|📢.*🔓|➕.*➕|📜.*❓.*🔁|🔔.*🟢.*🔍/u.test(row)) continue; // buttons side by side: the levels of access and of member prompts, Member and Lead, the tabs and the sub-tabs of 🌱
   const inCard = /^│/.test(row);
   const inside = inCard ? row.trimEnd().replace(/\s*│$/, "") : row.trimEnd();
   if (/(\S  +|[·─] )\S/.test(inside.replace(/^[\s│├└╭╰]+/, "")) && !/[╮╯─]$/.test(inside)) right.push([index, size(inside), inCard, inside.endsWith("]")]);

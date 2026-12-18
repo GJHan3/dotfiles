@@ -163,8 +163,8 @@ at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
   for width in 36 26 60; do
     t resize-pane -t "$sidebar" -x "$width"
     aligned "$1 at $width columns"
-    if [[ "$width" == 36 && "$(view)" == *'📦 repo 工作区'*'🪞'* ]]; then
-      rows="$(view | awk '/📦 repo 工作区/ { start = NR } /🪞/ && start { print NR - start; exit }')"
+    if [[ "$width" == 36 && "$(view)" == *'📦 repo workspace'*'🪞'* ]]; then
+      rows="$(view | awk '/📦 repo workspace/ { start = NR } /🪞/ && start { print NR - start; exit }')"
       ((rows <= 4)) || fail "the repo workspace takes $rows rows with its note at 36 columns: $(view)"
     fi
   done
@@ -173,8 +173,8 @@ at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
 }
 # A new repo team starts isolated even when no mirror has been chosen.
 expect_repo_default() {
-  wait_for '📦 repo 工作区'
-  expect "default repo isolation" "$(view | grep -F '📦 repo 工作区')" '🟢 on'
+  wait_for '📦 repo workspace'
+  expect "default repo isolation" "$(view | grep -F '📦 repo workspace')" '🟢 on'
 }
 proposal() {
   local output
@@ -183,22 +183,22 @@ proposal() {
   expect "proposal" "$output" "Nothing is open yet"
   sidebar="$(t list-panes -t "$2" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  wait_for "组队申请 $1" # the companion proposal of the integration team may be listed already
+  wait_for "New team $1" # the companion proposal of the integration team may be listed already
   click 'Review' right
   expect_repo_default
-  [[ "$(view)" != *'git 独立工作区'* ]] || fail "git isolation in a repo workspace"
+  [[ "$(view)" != *'git worktree'* ]] || fail "git isolation in a repo workspace"
   wait_for '🪞'
   wait_for '.xml @ main' # default.xml, or boards/foo.xml at the end
   [[ "$(view)" != *file://* ]] || fail "the URL of the manifest is shown: $(view)"
 }
 select_mirror() {
   click '🪞'
-  wait_for '🪞 选 repo 镜像'
+  wait_for '🪞 Pick mirror'
   click 'Leader dir'
   click '🔼 ..'
   click "📁 $1"
   click 'Use this' right
-  wait_for '📦 repo 工作区'
+  wait_for '📦 repo workspace'
 }
 snapshot() {
   cat "$leader/.repo/manifest.xml"
