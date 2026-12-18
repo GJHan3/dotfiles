@@ -397,6 +397,7 @@ expect "its branch" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
 # A team in a work tree of its own does not get in the way, so the next one starts in the directory of
 # the leader. Once a team works there, isolating is suggested to the next.
 propose "$leader2" "$(team 第二组 "$(member 写手 claude 写文档)")" >/dev/null
+wait_for '组队申请 第二组'
 click '查看并决定'
 wait_for 'git 隔离'
 [[ "$(view)" != *'已隔离'* ]] || fail "isolated although the other team is in a work tree of its own"
@@ -406,6 +407,7 @@ sleep 1
 expect "the directory of the leader" "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" '仓库'
 [[ "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" != *worktrees* ]] || fail "not asked to isolate, but in a work tree"
 propose "$leader2" "$(team 第三组 "$(member 甲 claude 写文档)")" >/dev/null
+wait_for '组队申请 第三组'
 click '查看并决定'
 wait_for 'git 隔离'
 wait_for '已隔离'

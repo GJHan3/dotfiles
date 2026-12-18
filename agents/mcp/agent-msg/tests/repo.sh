@@ -163,6 +163,7 @@ proposal() {
   expect "proposal" "$output" "Nothing is open yet"
   sidebar="$(t list-panes -t "$2" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
+  wait_for "组队申请 $1"
   click '查看并决定' right
   wait_for 'repo 工作区隔离'
   [[ "$(view)" != *'git 隔离'* ]] || fail "git isolation in a repo workspace"
