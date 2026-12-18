@@ -348,6 +348,8 @@ clean() {
   safe_dir
   rm -rf -- "$DEMO_DIR"
   echo "已删除 $DEMO_DIR"
+  # Claude's trust of team workspaces that are gone, see claude-trust.mjs; only reads when none are.
+  node "$(dirname "$SELF")/team.mjs" claude-trust-sweep || echo "没能清理 Claude 对已删除团队工作区的信任记录" >&2
 }
 
 case "${1:-}" in

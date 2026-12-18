@@ -12,6 +12,7 @@ if [[ "$(tmux list-commands new-pane 2>/dev/null)" != *'-X x-position'* ]]; then
   exit 0
 fi
 TEST_DIR="$(mktemp -d /tmp/agent-team.XXXXXX)"
+export CLAUDE_CONFIG_DIR="$TEST_DIR/claude-config"
 unset TMUX TMUX_PANE
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 export AGENT_MSG_STATE_DIR="${TEST_DIR}/state" XDG_CONFIG_HOME="${TEST_DIR}/config" CODEX_HOME="${TEST_DIR}/codex" AGENT_MSG_SELF_CHECK=0
@@ -415,12 +416,27 @@ expect "proposal of a member" "$(propose "$reviewer" "$(team 登录 "$one")")" '
 expect "size of the team" "$(propose %0 "$(more 登录组 "$one" "$one" "$one")")" 'has 3 already'
 expect "a team lead for an open team" "$(propose %0 "{\"team\":\"登录组\",\"goal\":\"x\",\"lead\":true,\"members\":[${one}]}")" 'can only come with a new team'
 
+# Match the ID in the body, not the delivery number in the notification header.
+proposal_number() {
+  [[ "$1" =~ Proposal\ #([0-9]+) ]] || fail "not a proposal: $1"
+  echo "${BASH_REMATCH[1]}"
+}
+decision() { # <leader pane> <team> <proposal number> <outcome>
+  local i line
+  for ((i=0; i<75; i++)); do
+    line="$(t capture-pane -p -J -S - -t "$1" | grep -F "「$2」的组队申请（#$3）" || true)"
+    [[ "$line" == *"$4"* ]] && return 0
+    sleep 0.2
+  done
+  fail "no '$4' for 「$2」 (#$3): $(t capture-pane -p -J -S - -t "$1")"
+}
 # Refusing opens nothing, and the lead is told.
-propose %0 "$(team 支付 "$one")" >/dev/null
+refused="$(proposal_number "$(propose %0 "$(team 支付 "$one")")")"
+wait_for '组队申请 支付'
 click 'Review'
 click '🚫 Refuse'
-for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t %0)" != *用户没有批准组队* ]] || break; sleep 0.2; done
-expect "refusal" "$(t capture-pane -p -J -S - -t %0)" '用户没有批准组队'
+decision %0 支付 "$refused" '没有打开任何成员'
+[[ -z "$(named 支付:架构)$(named 支付:开发)" ]] || fail "a refused team was opened"
 [[ "$(t list-panes -t 登录组 -F x | grep -c x)" == 3 ]] || fail "a refused member was opened"
 
 # The role of an open member can be changed, too.
@@ -683,10 +699,16 @@ types() {
 }
 with_both="$(only claude codex)" with_claude="$(only claude)"
 ! env PATH="$with_claude" /bin/sh -c "command -v codex" >/dev/null || fail "codex is still in: $with_claude"
-expect "types by role" "$(PATH="$with_both" propose "$leader3" "$(team 类型组 "$(untyped 测试 检查研发的改动)" "$(untyped 研发 写代码)" "$(member 审查 claude 看改动)")")" 'Nothing is open yet'
+original="$(PATH="$with_both" propose "$leader3" "$(team 类型组 "$(untyped 测试 检查研发的改动)" "$(untyped 研发 写代码)" "$(member 审查 claude 看改动)")")"
+expect "types by role" "$original" 'Nothing is open yet'
+[[ "$original" != *替换* ]] || fail "the first proposal replaced another leader's: $original"
+previous="$(proposal_number "$original")"
 shown="$(types 类型组)"
 for want in 架构=claude 测试=codex 研发=claude 审查=claude; do expect "type by role" " $shown " " $want "; done
-expect "a team lead" "$(PATH="$with_both" propose "$leader3" "{\"team\":\"组长组\",\"goal\":\"x\",\"lead\":true,\"members\":[$(untyped 研发 写代码)]}")" 'Nothing is open yet'
+replacement="$(PATH="$with_both" propose "$leader3" "{\"team\":\"组长组\",\"goal\":\"x\",\"lead\":true,\"members\":[$(untyped 研发 写代码)]}")"
+expect "a team lead" "$replacement" 'Nothing is open yet'
+expect "replacement" "$replacement" '替换'
+expect "replaced proposal" "$replacement" "「类型组」申请（#$previous）"
 shown="$(types 组长组)"
 for want in 架构=claude 组长=codex 研发=claude; do expect "types with a team lead" " $shown " " $want "; done
 # agent-msg.sh adds these folders to PATH, so Codex cannot be hidden when it is installed there;
@@ -698,4 +720,25 @@ else
   shown="$(types 无codex组)"
   for want in 测试=claude 审查=codex; do expect "types without Codex" " $shown " " $want "; done
 fi
+# Fail just the second member's split, after the architect has opened. Only the
+# approval command uses this wrapper; the server and daemon still use real tmux.
+partial="$(proposal_number "$(propose "$leader3" "$(team 部分打开 "$one")")")"
+mkdir "$TEST_DIR/broken-split"
+cat >"$TEST_DIR/broken-split/tmux" <<'TMUX'
+#!/usr/bin/env bash
+if [[ "$1" == split-window ]]; then
+  echo "test split failed" >&2
+  exit 1
+fi
+exec "$REAL_TMUX" "$@"
+TMUX
+chmod +x "$TEST_DIR/broken-split/tmux"
+button="$(sidebar_pane)"
+real_tmux="$(command -v tmux)"
+result="$(printf '{"team":"部分打开","members":[{"name":"架构","expert":"架构","type":"claude","role":"设计","lead":true},%s]}' "$one" |
+  REAL_TMUX="$real_tmux" PATH="$TEST_DIR/broken-split:$PATH" msg team --from "$button" open "$partial")"
+expect "split failure" "$result" 'test split failed'
+decision "$leader3" 部分打开 "$partial" '没有全部打开'
+[[ -n "$(named 部分打开:架构)" && -z "$(named 部分打开:开发)" ]] || fail "expected only the architect"
+expect "partial list" "$(t capture-pane -p -J -S - -t "$leader3")" '已打开：架构'
 echo "agent-msg team tests passed"

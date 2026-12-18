@@ -273,7 +273,7 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 
 需要新的公共函数时告诉架构，由架构加进 fixture，成员不改它。每个测试文件自己就能单独运行，最后一行是 `agent-msg repo-xxx tests passed`。
 
-**一次只跑一套测试**：机器上还有别的团队在跑测试。全队都用同一把锁：`flock /tmp/agent-msg-repo隔离-tests.lock <测试>`。测试太慢或偶发失败时重跑一次，并把偶发记到 9.4。
+**偶发失败**：不用测试锁（用户决定；`flock` 在 macOS 上也没有）。同时跑多套测试时机器忙，可能出偶发失败：失败先在机器空闲时重跑 3 次确认，3 次都通过就记为偶发（记到 9.4），否则按 bug 处理。
 
 ### 9.2 分工（一个文件只有一个人改）
 
@@ -406,3 +406,71 @@ source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不
 - `status` 的数量：workspace 按 `repo list -p --all`，mirror 按 manifest 的项目名数镜像里的 `<名字>.git`，remotes 写“8 个仓库（7 个项目 + manifest）”。
 - 不人为放慢演示的同步（几秒就完成），所以用户多半来不及点 Cancel；取消由 `repo-cancel.sh` 验证，说明里照实写。
 - `clean` 列出演示目录下所有顶层条目及大小，不是演示建的标出来。
+
+## 11. 成员的信任框和拒绝通知（#614）
+
+领导在真实 AI中心里走演示时发现两件事。
+
+### 11.1 repo 团队成员停在信任框上
+
+现象：repo 团队的成员（Claude 和 Codex）在团队工作区里必然停在 “Accessing workspace … Yes, I trust this folder” / “Trust this folder?” 上，默认设置下要用户去点。
+
+先查清再改（研发）：
+- `openAgent()` 传的 `$3 = {"trustedWorkspaces":[dir]}` 目前只有 agy 用到（`--settings "$3"`），对 Claude 和 Codex 不起作用；`team.mjs` 顶部注释说 Claude 和 Codex 的信任框“kept on purpose”（fbd70ee）。git 团队不弹框，很可能是因为 Codex 按主仓库根信任、Claude 继承了已信任的上级目录，而 repo 团队工作区的每个项目都是一个新的 git 根。要用实际的 Claude 和 Codex 版本核实。
+- 找出只信任一个目录、不改全局信任范围的办法：Codex 优先用命令行 `-c` 覆盖（`projects."<路径>".trust_level="trusted"`，只对这次启动有效）；Claude 若没有命令行办法，只能在 `~/.claude.json` 的 `projects["<团队工作区根>"]` 记 `hasTrustDialogAccepted: true`，这要考虑和正在运行的 Claude 同时写这个文件的风险，先报告再做。
+
+定下的规则：
+- 只信任这个团队自己的 repo 工作区（`@team_worktree` 的第 2 段，即团队工作区根；成员 dir 都在它里面，Claude 按上级目录继承）。Codex 按项目的 git 根判断，所以对团队工作区里 manifest 的每个项目路径都要信任（`repo list -p --all` 的结果，在工作区根下拼成绝对路径）。不信任领导目录、镜像、`workspaces/` 上级目录。
+- 打开成员（`launch`）和恢复（`restore`）都走 `openAgent()`，在那里按 `parseTree(worktree).kind === KIND` 加上，所以两条路径一致。
+- 工作区不在了（恢复时回退到领导目录）就不加。
+- `prompts.mjs` 的 Low risk 代答：`classify()` 取 `@team_worktree` 第 2 段，对 repo 规格就是团队工作区根，规则一致；但 Codex 在项目里弹的框可能写着 “will apply to the repository root”，那会被判为 other。要核实：信任的是项目的 git 根且它在团队工作区里时，应算 trust-dir。不一致就改 `classify()`，并在 docs/agent-msg.md 写明。
+
+### 11.1.1 查证结果和定下的做法（#648）
+
+- `$3` 的 `trustedWorkspaces` 只有 agy 用；Claude 和 Codex 都把链接的 git worktree 算到主仓库，用户早已信任主仓库，所以 git 团队不弹框。repo 项目的 `.git` 是指向 `.repo/projects/…` 的符号链接，git 根就是项目目录，是新目录，所以弹框。Codex 不认上级目录的信任，Claude 认（家目录除外）。
+- **Codex**：用内联表 `-c 'projects={"<路径>"={trust_level="trusted"}}'`（点分带引号的写法实测无效），只对这次启动有效，不写 `config.toml`。只信任成员目录所在项目的 git 根（`git -C <dir> rev-parse --show-toplevel`，且必须在团队工作区里；不在项目里就用成员目录本身），不列全部项目：框只针对启动目录弹一次，几百个项目的参数会超过 tmux 命令长度上限。副作用：这次运行看不到用户 `config.toml` 里其他目录的信任，成员只在自己目录里工作，可以接受。专家成员（`CODEX_HOME` 不同）同样加。
+- **Claude**：交互模式没有命令行或 `--settings` 的办法，只能写 `~/.claude.json` 的 `projects["<团队工作区根>"].hasTrustDialogAccepted`。这个文件每个运行中的 Claude 都在写，我们拿不到它的锁，有极小概率覆盖用户刚写的内容。这是改用户真实配置、可能丢数据的事，交给领导和用户决定（#653）。用户选了写，见 11.1.3。
+- **classify()**：去掉“框里提到 repository root 就判 other”的一刀切。从框的全文取出所有绝对路径：`/` 出现在行首或空白、引号、括号、冒号、等号之后就算一条路径的开始，到空白、引号、右括号为止，再去掉末尾的 `.,;:`。提到 repository root 时，`repository root:` 后面必须取到一条路径（取不到就 other），并且这条根路径单独校验在团队工作区（`@team_worktree` 第 2 段）里；所有取到的路径都在团队工作区里才是 trust-dir，否则 other。原则：拿不准就 other。git 团队的根算到主仓库、在工作区外，照样是 other。
+- 打开和恢复都走 `openAgent()`，按 `parseTree(worktree).kind === KIND` 且团队工作区存在时加；恢复时工作区不在就不加。
+
+### 11.1.3 Claude 成员：写 `~/.claude.json`（用户选了 A，#658）
+
+新模块 `agents/mcp/agent-msg/claude-trust.mjs`（研发），只做这一件事：
+
+```js
+// root：团队工作区根（@team_worktree 第 2 段的真实路径），必须在 <state>/workspaces/ 下，否则拒绝。
+export function trustClaude(root): { ok: boolean, changed: boolean, note: string }
+export function untrustClaude(root): { ok: boolean, changed: boolean, note: string }
+// 删掉 <state>/workspaces/ 下已不存在的目录的记录。
+export function sweepClaudeTrust(): { removed: string[], notes: string[] }
+```
+
+- 文件：`${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json`（和 Claude 自己的规则一致，研发核实）。不存在就什么都不做（返回 ok=false，note 说明），不创建它。
+- **只动一个键**：`projects["<root>"].hasTrustDialogAccepted = true`。已经是 true：不写（changed=false）。条目存在但没有这个键：只往这个条目里插这一个键。没有条目：只往 `projects` 里插 `"<root>": {"hasTrustDialogAccepted": true}`。没有 `projects`：在顶层插。删除只删我们加的：条目里只有这一个键就删整个条目，否则只删这个键。
+- **逐字节不变**：不能 `JSON.stringify` 整个文件（会改格式）。用一个只认 JSON 结构的小扫描器找到插入/删除位置，做文本拼接；拼好后校验：新文本能解析、解析结果等于旧结果加（减）这一个键、新文本去掉这段拼接的字节等于旧文本。任一不满足就不写。
+- **写入步骤**：读文本 A 并解析（解析不了就不写）→ 把 A 复制到 `<state>/claude-json.bak`（权限 600，每次覆盖）→ 生成 B 并校验 → 写到同目录临时文件（权限和原文件一致）→ rename 之前再读一次，不等于 A 就放弃（别的进程刚写过）→ rename → 读回：等于 B 就成功；不等于 B 说明别的进程在我们之后写了，**不恢复备份**（恢复会覆盖它的改动），按它的内容里有没有这个键判断成败。只有读回的内容等于 B 却解析失败这种不可能情况才恢复备份。只试一次，不重试。
+- 已知的残余风险：读到 rename 之间（毫秒级）另一个 Claude 写入，会被我们覆盖；rename 前的再读把窗口缩到最小，但不能消除，因为拿不到 Claude 的锁。文档写明。
+- **什么时候写**：`build()` 里同步完成、打开成员之前；`restore()` 里团队工作区存在时；`launch()` 给已有 repo 团队加人时。只有成员里有 Claude 时才写。失败不影响打开成员（照旧弹框），给领导的通知里加一句“没能预先信任 Claude 成员的工作区：原因；成员会弹信任框”。
+- **什么时候删**：`forget()`（在 AI中心里删掉存档的团队）删这个团队的工作区根；`restore()` 发现工作区不在了时删；`sweepClaudeTrust()` 在 `open()`、`restore()`、`forget()` 开头各跑一次，并由 `repo-demo.sh clean` 调用（`node team.mjs claude-trust-sweep`）。暂停不删。
+- **实现时核实的**（claude 2.1.352）：配置目录是 `$CLAUDE_CONFIG_DIR`，否则 `~/.claude`；里面有非空的旧版 `.config.json` 时 Claude 用它，我们不改、只返回原因；否则改 `${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json`，不存在就不创建；是符号链接时改它指向的文件。`CLAUDE_CONFIG_DIR` 取的是 team.mjs 进程的环境：用户只在交互 shell 的 rc 里设它时，成员用的文件可能和我们写的不同，结果只是照旧弹框。
+- **手动撤销**：在 `~/.claude.json` 的 `projects` 里删掉键为 `…/agent-msg/workspaces/…` 的条目；或运行 `node ~/dotfiles/agents/mcp/agent-msg/team.mjs claude-trust-sweep`（只删已不存在的）。
+- **测试**（测试成员，`tests/repo-trust.sh`，一律 `HOME=临时目录`）：只多一个键、其余逐字节不变；已有键不动；条目存在但没有键；没有 projects；文件不存在；不在 workspaces 下的路径被拒绝；读到 rename 之间被另一进程改动时放弃且不丢它的改动；读回不等于我们写的时不恢复备份；`forget`、工作区被删后的 `restore`、sweep 都删记录；暂停恢复不重复写（文件 mtime 不变）。
+
+### 11.1.2 另外两个没有通知的出口
+
+- 领导的 pane 关掉后申请还留在侧边栏，批准会给不存在的领导开成员（git 团队这条路不查领导）。改：`open()` 开始时（settle 之前）检查领导的 pane 还在，不在就报错“领导已经不在了，点 Refuse 关掉这条申请”，**不 settle**：settle 了申请就从侧边栏消失、错误也看不到了（测试在 155f3a8 发现）。申请留着，每次点 Open 都得到同样的错误，用户点 Refuse 关掉。不改 daemon 的清理逻辑（其他团队也在改 daemon.mjs）。
+- 申请放 24 小时被删（daemon 的 `KEEP_QUESTIONS_MS`）时领导收不到通知：删除时给仍在的领导发“「团队」的组队申请（#N）放了 24 小时没有处理，已作废；需要就重新申请或问用户。”改动只在删除申请的那一处。
+
+### 11.2 拒绝组队的通知没写团队名
+
+`refuse()` 发的“用户没有批准组队，没有打开任何成员”不说是哪个团队、哪条申请。改成“用户拒绝了「<团队>」的组队申请（#<编号>），没有打开任何成员。…”。同时盘点所有让申请结束或部分失败的出口（`refuse`、批准后没有全部打开、申请被同一领导的新申请替换、领导离开时申请被清掉等），给领导的通知都要有团队名和申请编号；没有通知、又会让领导误会的出口一并报告。
+
+### 11.3 分工
+
+| 文件 | 负责 |
+|---|---|
+| `team.mjs`、`prompts.mjs`、`daemon.mjs`、`docs/agent-msg.md` | 研发 |
+| 新测试或在 `tests/repo*.sh`、`tests/team.sh` 里加断言（会先失败） | 测试 |
+| 本文、CI | 架构 |
+
+完成标准：§9、§10 的全部测试加新断言通过，`git diff --check` 无输出；测试成员在最终提交上跑。

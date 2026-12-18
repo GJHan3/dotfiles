@@ -144,7 +144,12 @@ function createDelivery({ state, waiting, save, record, runScript, finish }, rem
     }
     state.questions = state.questions.filter((question) => now - question.created < KEEP_QUESTIONS_MS);
     state.outbox = state.outbox.filter((item) => now - item.time < KEEP_QUESTIONS_MS);
-    state.proposals = state.proposals.filter((proposal) => now - proposal.time < KEEP_QUESTIONS_MS);
+    // A leader waits for the decision on its proposal: it learns that nobody will decide. A notice
+    // for a leader that is gone is dropped like any other, see dropGone.
+    const expired = state.proposals.filter((proposal) => now - proposal.time >= KEEP_QUESTIONS_MS);
+    state.proposals = state.proposals.filter((proposal) => !expired.includes(proposal));
+    for (const { tmux, lead, from, team, id } of expired)
+      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: "AI中心", to: from, route: `AI中心 → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
   };
   return { tick, remind, busy };
 }
@@ -280,10 +285,11 @@ async function runDaemon() {
       const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace, companion };
       // A companion proposal (the integration team) and one of the leader do not replace each other.
       const replaced = (other) => other.tmux === tmux && other.lead === lead && Boolean(other.companion) === Boolean(companion);
+      const old = state.proposals.filter(replaced);
       state.proposals = [...state.proposals.filter((other) => !replaced(other)), proposal];
       useServer(tmux);
       save();
-      return answer({ id: proposal.id });
+      return answer({ id: proposal.id, replaced: old.map(({ id, team }) => ({ id, team })) });
     }
     if (request.action === "settle") {
       const proposal = state.proposals.find(({ id, tmux }) => id === request.id && tmux === request.tmux);

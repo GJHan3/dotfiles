@@ -217,13 +217,25 @@ export async function classify(tmux, pane, found, choice) {
   const { text } = found;
   if ((/Folder access/.test(text) && /Trust this folder\?/.test(text)) || (/Accessing workspace/.test(text) && /trust this folder/i.test(text))) {
     if (!/^(Trust and continue|Yes, I trust this folder)\b/i.test(option)) return "other";
-    if (/apply to the repository root|will apply to/i.test(text)) return "other"; // it would trust more than the work tree
+    // Every absolute path in the box: "/" at the start of a line, or after a space, a quote, a
+    // bracket, a colon or "=", up to a space, a quote or a closing bracket. One cut by a line break
+    // is not in the work tree, so the answer is "other" then: when in doubt, "other".
+    // Claude often shows them from "~": that is the home folder, checked the same way.
+    const paths = [...text.matchAll(/(?:^|[\s"'“‘(（\[:：=])((?:\/|~(?=$|[\s"'”’)）\]/.,;:。，；：]))[^\s"'”’)）\]]*)/gm)].map((match) => {
+      const path = match[1].replace(/[.,;:。，；：]+$/, "");
+      return { at: match.index, path: path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path };
+    });
+    // Trust that applies to the repository root is fine when the root is in the work tree too, as a
+    // project of a repo workspace is: the first path after those words, checked on its own too.
+    const mention = /repository root|will apply to/i.exec(text);
+    const root = mention && paths.find(({ at }) => at >= mention.index)?.path;
+    if (mention && !root) return "other";
     const [dir, tree] = (await tmux("display-message", "-p", "-t", pane, "#{pane_current_path}\t#{@team_worktree}")).split("\t");
     const fields = (tree ?? "").split("‖"); // "<repository>‖<work tree>‖<branch>", see team.mjs
     const workTree = fields.length > 1 ? fields[1] : fields[0];
     if (!workTree || !inside(real(dir), real(workTree))) return "other";
-    const paths = text.split("\n").map((line) => line.trim()).filter((line) => line.startsWith("/"));
-    return paths.every((path) => inside(real(path), real(workTree))) ? "trust-dir" : "other";
+    if (root && !inside(real(root), real(workTree))) return "other";
+    return paths.every(({ path }) => inside(real(path), real(workTree))) ? "trust-dir" : "other";
   }
   if (/Hooks need review/.test(text) && /^Trust all and continue\b/.test(option)) {
     const home = await codexHomeOf(tmux, pane);
