@@ -790,7 +790,7 @@ function buildSettings(height, width) {
   return list.slice(scrolled, scrolled + height);
 }
 
-const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server);
+const proposals = () => (parse(read("queue.json"), {}).proposals ?? []).filter(({ tmux }) => tmux === server).sort((a, b) => Boolean(a.companion) - Boolean(b.companion)); // a companion proposal after the leader's own
 
 // The last entry of each message, which has its final status, oldest first. Scrolling draws
 // often, so the file is read again only after a change.
