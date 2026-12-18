@@ -37,7 +37,7 @@ Usage:
   agent-msg send <target> <message>  Reply if the target has an open question for you, else ask
   agent-msg log [count]              Show recent messages
   agent-msg status | stop            Show or stop the background daemon
-  agent-msg sidebar                  Open or close a pane that shows all of this
+  agent-msg sidebar                  Open or close a pane that shows all of this, in every window
   agent-msg mcp                      Run as an MCP server (started by the agents)
   agent-msg reset                    Clear the message limits (for the user)
   agent-msg propose                  Ask the user to open a team; reads JSON: goal, members (for agents)
@@ -398,7 +398,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs repo.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -797,20 +797,48 @@ same_server() {
   [[ "$(tmux display-message -p '#{pid}' 2>/dev/null)" == "${server%%,*}" ]]
 }
 
-# Open or close the sidebar of a window. It is on the right, so pane numbers stay the same.
-toggle_sidebar() {
-  local window=${1:-} pane node saved
-  [[ -n "$window" ]] || window=$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{window_id}') || exit 1
-  pane=$(tmux list-panes -t "$window" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }')
-  if [[ -z "$pane" ]]; then
-    node=$(command -v node) || die "node is required"
-    tmux set-option -w -t "$window" @agent_msg_layout "$(show "$window" '#{window_panes} #{window_layout}')"
-    pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs") ||
-      die "no room for the sidebar"
-    tmux set-option -p -t "$pane" @agent_msg_sidebar 1
-    tmux set-option -p -t "$pane" @pane_name "🤖 AI中心"
-    return
+# The sidebar pane of a window, if it has one.
+sidebar_pane() {
+  tmux list-panes -t "$1" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2; exit }'
+}
+
+# Open the sidebar of a window, unless it has one. It is on the right, so pane numbers stay
+# the same. A lock keeps two hooks from opening two at once; returns 1 quietly without room.
+open_sidebar() {
+  local window=$1 pane node layout lock now age status=0 extra
+  [[ -z "$(sidebar_pane "$window")" ]] || return 0
+  node=$(command -v node) || return 1
+  lock="${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/agent-msg}/sidebar-${window#@}.lock"
+  mkdir -p "${lock%/*}" 2>/dev/null
+  if ! mkdir "$lock" 2>/dev/null; then
+    now=$(date +%s)
+    age=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null) || age=$now
+    ((now - age > 10)) || return 0 # another one is opening it
+    rmdir "$lock" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || return 0
   fi
+  if [[ -z "$(sidebar_pane "$window")" ]]; then
+    layout=$(show "$window" '#{window_panes} #{window_layout}')
+    if pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs" 2>/dev/null); then
+      tmux set-option -p -t "$pane" @agent_msg_sidebar 1 \; set-option -p -t "$pane" @pane_name "🤖 AI中心"
+      # Should one have been opened anyway, keep the oldest.
+      for extra in $(tmux list-panes -t "$window" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print substr($2, 2) }' | sort -n | sed '1d'); do
+        tmux kill-pane -t "%$extra"
+      done
+      [[ "$(sidebar_pane "$window")" != "$pane" ]] || tmux set-option -w -t "$window" @agent_msg_layout "$layout"
+    else
+      status=1
+    fi
+  fi
+  rmdir "$lock" 2>/dev/null
+  return "$status"
+}
+
+# Close the sidebar of a window, if it has one.
+close_sidebar() {
+  local window=$1 pane saved
+  pane=$(sidebar_pane "$window")
+  [[ -n "$pane" ]] || return 0
   # tmux would give all the space to one neighbour, so put the old layout back, unless
   # panes were opened or closed meanwhile. One command, because this may run in that pane.
   saved=$(show "$window" '#{@agent_msg_layout}')
@@ -819,6 +847,37 @@ toggle_sidebar() {
   else
     tmux kill-pane -t "$pane"
   fi
+}
+
+# The global switch of the sidebar: while it is on, the window the user looks at has one
+# (see follow_sidebar). From a window with a sidebar it closes the sidebars of all windows;
+# from one without, it opens one, also when the switch is on but that sidebar was closed.
+toggle_sidebar() {
+  local window=${1:-} other
+  [[ -n "$window" ]] || window=$(tmux display-message -p ${TMUX_PANE:+-t "$TMUX_PANE"} '#{window_id}') || exit 1
+  if [[ -n "$(sidebar_pane "$window")" ]]; then
+    tmux set-option -gu @agent_msg_sidebar_on
+    # The window of this pane last, since closing its sidebar may end this command.
+    other=$(show "${TMUX_PANE:-$window}" '#{window_id}' 2>/dev/null) || other=$window
+    for window in $(tmux list-panes -a -F '#{@agent_msg_sidebar} #{window_id}' | awk '$1 == 1 { print $2 }' | sort -u); do
+      [[ "$window" == "$other" ]] || close_sidebar "$window"
+    done
+    close_sidebar "$other"
+    return 0
+  fi
+  tmux set-option -g @agent_msg_sidebar_on 1
+  open_sidebar "$window" || die "no room for the sidebar"
+}
+
+# Run by tmux hooks when the user may see another window: open its sidebar while the
+# switch is on. Quiet, since tmux would show any output.
+follow_sidebar() {
+  local window=$1
+  [[ -n "$window" && "$(tmux show-options -gqv @agent_msg_sidebar_on)" == 1 ]] || return 0
+  [[ "$(show "$window" '#{&&:#{window_active},#{session_attached}}')" == 1 ]] || return 0
+  [[ -z "$(show "$window" '#{@agent_msg_no_sidebar}')" ]] || return 0
+  open_sidebar "$window"
+  return 0
 }
 
 # Start the daemon again after a crash. It removes its pid file when it stops on purpose.
@@ -851,6 +910,7 @@ case ${1:-} in
   save-teams) AGENT_MSG_TMUX=$(tmux display-message -p '#{socket_path},#{pid},0') exec node "${PROGRAM_DIR}/team.mjs" save ;;
   mark-ssh) shift; mark_ssh "$@"; exit ;;
   sidebar) check_tmux; toggle_sidebar "${2:-}"; exit ;;
+  sidebar-follow) follow_sidebar "${2:-}" >/dev/null 2>&1; exit 0 ;;
   bridge) exec node "$DAEMON" bridge ;;
   watch) watch_daemon ;;
   install) install_there "$2"; exit ;;
@@ -938,7 +998,7 @@ case ${1:-} in
     [[ -z "$(show "$SELF" '#{@agent_lead}')" ]] || die "you are in a team, so only the leader that opened it can propose more agents; tell your team lead or leader what is missing"
     AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" propose "$SELF" "$(label "$SELF")" || exit 1
     window=$(show "$SELF" '#{window_id}')
-    tmux list-panes -t "$window" -F '#{@agent_msg_sidebar}' | grep -qx 1 || toggle_sidebar "$window"
+    tmux list-panes -t "$window" -F '#{@agent_msg_sidebar}' | grep -qx 1 || open_sidebar "$window"
     notice "$(label "$SELF") proposes a team: decide in the sidebar"
     ;;
   team)
@@ -946,7 +1006,7 @@ case ${1:-} in
     [[ "$(show "$SELF" '#{@agent_msg_sidebar}')" == 1 ]] || die "only the user can do this, in the sidebar"
     shift
     case ${1:-} in
-      open | refuse | types | pause | restore | forget) ;;
+      open | refuse | types | pause | restore | forget | cancel) ;;
       role) set -- role "${2:-}" "$(label "${2:-}")" ;;
       *) die "unknown action" ;;
     esac

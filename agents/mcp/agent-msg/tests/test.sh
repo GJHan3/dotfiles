@@ -595,4 +595,7 @@ pid="$(cat "${AGENT_MSG_STATE_DIR}/daemon.pid")"
 tmux kill-server
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
 ! kill -0 "$pid" 2>/dev/null || fail "the daemon outlived tmux"
+
+# Sizes, clients and the switch for all windows, in a tmux of its own with the hooks of tmux/.tmux.conf.
+"${PROGRAM_DIR}/tests/sidebar.sh" || fail "the sidebar tests"
 echo "agent-msg tests passed"

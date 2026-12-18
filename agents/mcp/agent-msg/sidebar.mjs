@@ -9,11 +9,14 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
+import { checkMirror, loadJobs } from "./repo.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 const own = process.env.TMUX_PANE;
 const REFRESH_MS = 1000;
+const QUIT_ROUNDS = 3; // rounds in a row that must say the sidebar is not needed
+const SIDEBAR_WIDTH = 36; // as in agent-msg.sh
 const MACHINES_MS = 10000; // how often to read the chosen machines, which rarely change
 // Every emoji of the sidebar; only these, because each of them is 2 columns wide everywhere
 // (Emoji_Presentation). Words say the rest, so that it reads without colors, too.
@@ -543,10 +546,10 @@ async function changeRole({ pane, role }, row) {
   if (changed) await withInput(["team", "role", pane], changed);
 }
 
-async function settle(id, action, { team, members, isolate } = { members: [] }) {
+async function settle(id, action, { team, members, isolate, mirror } = { members: [] }) {
   teamStatus = action === "open" ? "正在打开…" : "正在拒绝…";
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), mirror: isolate ? mirror ?? "" : "", members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
   teamStatus = problem;
   if (!problem) deciding = undefined;
   draw();
@@ -737,6 +740,93 @@ function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) 
   ];
 }
 
+// In a repo workspace the team can work in a repo workspace of its own, made with a mirror that
+// the user downloaded; see repo.mjs. draft.mirror is the chosen one, "" for none.
+function repoIsolation({ workspace, worktree, shared, there = [] }, draft, width) {
+  if (worktree) return wrap(`📦 repo 工作区 ${clean(worktree.split("‖")[2])}`, width - 2).map((text) => ({ parts: [["on", `  ${text}`]] }));
+  if (there.length) return [];
+  if (workspace.problem) {
+    draft.isolate = false;
+    return wrap(`读不出 repo 工作区：${clean(workspace.problem)}`, width - 2).map((text) => ({ parts: [["bad", `  ${text}`]] }));
+  }
+  const { url, branch, manifest } = workspace;
+  const saved = settings();
+  if (draft.mirror === undefined) {
+    const last = saved.repoMirrors?.[url] ?? saved.repoMirror ?? "";
+    draft.mirror = last && checkMirror(last, url).ok ? last : ""; // never a bad one without telling
+  }
+  // A mirror picked in the directory browser, see browse().
+  if (draft.picker && browsing?.member !== draft.picker) {
+    const { picked } = draft.picker;
+    if (picked !== undefined) {
+      draft.mirror = picked;
+      if (checkMirror(picked, url).ok) saveSettings({ repoMirrors: { ...saved.repoMirrors, [url]: picked }, repoMirror: picked });
+    }
+    delete draft.picker;
+  }
+  const toggle = () => (draft.isolate = !draft.isolate);
+  const pick = () => {
+    const from = draft.mirror || saved.repoMirror || dirname(workspace.root);
+    // browse() starts at dir, and sets it only when the user chooses one; going back sets nothing.
+    draft.picker = {
+      name: "repo 镜像",
+      picked: undefined,
+      get dir() {
+        return from;
+      },
+      set dir(value) {
+        this.picked = value;
+      },
+    };
+    browse(draft.picker);
+  };
+  const note = draft.isolate
+    ? `团队在独立的 repo 工作区里，按领导工作区的 manifest（${clean(url)} ${clean(branch)} ${clean(manifest)}）同步，每个项目开分支 team/${clean(draft.team)}；同步完才打开成员。`
+    : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
+  const rows = [
+    { parts: [["dim", "  📦 "], [draft.isolate ? "on" : "text", "repo 工作区隔离"]], right: [[draft.isolate ? "onButton" : "offButton", draft.isolate ? " ✓ 已隔离 " : " 隔离 "], ["text", " "]], act: toggle, rightAct: toggle },
+    ...wrap(note, width - 4).map((text) => ({ parts: [["dim", `    ${text}`]], act: toggle })),
+  ];
+  draft.badMirror = false;
+  if (!draft.isolate) return rows;
+  const { mirror } = draft;
+  const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
+  draft.badMirror = !ok;
+  const hint = mirror ? why : "没选镜像：从服务器完整下载，更慢、更占空间";
+  return [
+    ...rows,
+    { parts: [["dim", "    镜像 "], [mirror ? (ok ? "text" : "bad") : "dim", mirror ? clean(home(mirror)) : "未选择"]], right: [["offButton", mirror ? " 不用镜像 " : " 选择 "], ["text", " "]], act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
+    ...wrap(hint, width - 6).filter(Boolean).map((text) => ({ parts: [[ok ? "dim" : "bad", `      ${text}`]], act: pick })),
+  ];
+}
+
+// The repo workspaces that are being made for teams, see team.mjs: one card each.
+const syncStatus = new Map(); // job id -> what a click did, or why it failed
+async function syncAction(id) {
+  syncStatus.set(id, "正在处理…");
+  draw();
+  syncStatus.set(id, await withInput(["team", "cancel", id], ""));
+  draw();
+}
+function syncRows(width) {
+  const STEPS = { init: "初始化", sync: "同步", start: "开分支", open: "打开成员" };
+  return loadJobs(server).flatMap(({ id, team, status, step, progress, error, path, log }) => {
+    const done = status === "failed" || status === "canceled";
+    const said = syncStatus.get(id);
+    const rows = [
+      status === "syncing"
+        ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", `同步工作区 ${STEPS[step] ?? clean(step)} ${clean(progress ?? "")}`]], right: [["offButton", " 取消 "]], rightAct: () => syncAction(id) }
+        : status === "opening"
+          ? { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`], ["wait", "正在打开成员"]] }
+          : { parts: [["text", "📦 "], ["bold", `「${clean(team)}」`]], right: [["offButton", " 关闭 "]], rightAct: () => syncAction(id) },
+      ...(done ? wrap(status === "canceled" ? "已取消" : `同步失败：${clean(error)}`, width - 6).map((text) => ({ parts: [["bad", text]] })) : []),
+      ...(done ? wrap(`工作区 ${clean(home(path))}，日志 ${clean(home(log))}`, width - 6).map((text) => ({ parts: [["dim", text]] })) : []),
+      ...(said ? wrap(said, width - 6).map((text) => ({ parts: [[said.startsWith("正在") ? "wait" : "bad", text]] })) : []),
+    ];
+    return frame(rows, done ? "bad" : "wait", "card");
+  });
+}
+
 function buildTeam(proposal, height, width) {
   const { there = [], dir } = proposal; // there: names of those who are in the team already
   if (!drafts.has(proposal.id)) drafts.set(proposal.id, { team: proposal.team ?? basename(dir), members: proposal.members.map((member) => ({ dir, ...member, on: true, access: defaultAccess() })) });
@@ -773,7 +863,7 @@ function buildTeam(proposal, height, width) {
       })],
     },
     { parts: [["text", `  ${ICONS.dir} `], ["dim", shortPath(dir, width - 5)]] },
-    ...isolation(proposal, draft, width),
+    ...(proposal.workspace ? repoIsolation(proposal, draft, width) : isolation(proposal, draft, width)),
     ...wrapText(clean(proposal.goal), noteWidth(width) - 2).map((text) => ({ parts: [["text", `  ${text}`]] })),
     {},
     ...members.flatMap((member) => memberCard(member, width, member.architect ? undefined : () => members.splice(members.indexOf(member), 1))),
@@ -782,7 +872,7 @@ function buildTeam(proposal, height, width) {
   // What has to be corrected first; a click on the hint does that.
   const noRole = chosen.find(({ role }) => !role);
   const noDirectory = chosen.find(({ dir }) => !isDirectory(dir));
-  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : "";
+  const missing = noRole ? `${noRole.name} 还没有职责，点这里填写` : noDirectory ? `${noDirectory.name} 的目录不存在，点这里修改` : draft.badMirror ? "镜像不对，点镜像行重选或点‘不用镜像’" : "";
   const correct = noRole ? (row) => changeText(noRole, "role", row) : noDirectory && (() => browse(noDirectory));
   const status = teamStatus || missing || `点名字选择或取消，点 ${ICONS.remove} 删除。每个成员都会消耗额度`;
   const ready = chosen.length && !missing;
@@ -1003,6 +1093,7 @@ function build(height, width) {
     { base: "card", pane: entry.target, parts: [["wait", "▎"], ["dim", preview(entry.body ?? history.get(entry.id)?.body)]], right: [["dim", " "]] },
   ];
 
+  out.push(...syncRows(width));
   for (const { id, from, goal, team, there, members } of proposals()) {
     const rows = [
       { parts: [["text", `${ICONS.proposal} `], ["wait", there?.length ? "团队加人 " : "组队申请 "], ["bold", clean(team ?? withoutSession(clean(from)))]], right: [["wait", ` ${members.length} 人`]] },
@@ -1132,31 +1223,77 @@ async function reloadAfterUpdate() {
   if (settled && version !== startedWith) await run("tmux", ["respawn-pane", "-k", "-t", own]);
 }
 
+// Whether the pane no longer runs this program: it was closed, or respawned after an update.
+// tmux starts the program directly, or through strace and the like.
+const notOurs = (panePid) => panePid !== String(process.pid) && panePid !== String(process.ppid);
+const paneGone = async () => {
+  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{pane_id}\t#{pane_pid}"]);
+  const [pane, panePid] = (info ?? "").trimEnd().split("\t");
+  return pane !== own || notOurs(panePid);
+};
+
+// A tmux command can fail once, such as when tmux is slow, so only give up after
+// QUIT_ROUNDS rounds in a row. Returns whether to quit.
+let failedRounds = 0;
+async function shouldQuit(info) {
+  if (info !== null && notOurs(info.trimEnd().split("\t")[6])) return true;
+  failedRounds = info === null ? failedRounds + 1 : 0;
+  if (failedRounds >= QUIT_ROUNDS) return paneGone();
+  return false;
+}
+
+// Left alone in its window, the sidebar stays, and its label says how to close it. The names
+// are those of open_sidebar in agent-msg.sh. tmux is only asked when this changes.
+let wasAlone = false;
+async function markAlone(alone) {
+  if (alone === wasAlone) return;
+  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? "🤖 AI中心 · q 收起" : "🤖 AI中心"]);
+  if (done !== null) wasAlone = alone; // else the next round tries again
+}
+
+// A window narrower than the sidebar squeezes it to a column or so. When the window grows
+// again, tmux leaves it that narrow or shares out the new width, so set the width again.
+let squeezed = false;
+async function restoreWidth(paneWidth, windowWidth) {
+  const width = Number(paneWidth);
+  if (width < 12) squeezed = true;
+  if (!squeezed || Number(windowWidth) < 56) return;
+  squeezed = false;
+  if (width !== SIDEBAR_WIDTH) await run("tmux", ["resize-pane", "-t", own, "-x", String(SIDEBAR_WIDTH)]);
+}
+
 async function refresh() {
-  await reloadAfterUpdate();
-  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}"]);
-  if (info === null) quit();
-  let panes;
-  [panes, server, ownWindow, session] = info.trimEnd().split("\t");
-  if (panes === "1") quit(); // the panes next to it are gone
-  // Nobody sees a window in the background, so leave the agents alone meanwhile.
-  const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
-  if (visible?.trim() !== "0" || !shown) {
-    const list = await run(script, ["list", "--all"]);
-    if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
-      machinesTime = Date.now();
-      await loadMachines();
+  try {
+    await reloadAfterUpdate();
+    const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}\t#{pane_width}\t#{window_width}\t#{pane_pid}"]);
+    if (await shouldQuit(info)) quit();
+    if (info === null) return; // try again next round
+    let panes, paneWidth, windowWidth;
+    [panes, server, ownWindow, session, paneWidth, windowWidth] = info.trimEnd().split("\t");
+    await markAlone(panes === "1");
+    await restoreWidth(paneWidth, windowWidth);
+    // Nobody sees a window in the background, so leave the agents alone meanwhile.
+    const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
+    if (visible?.trim() !== "0" || !shown) {
+      const list = await run(script, ["list", "--all"]);
+      if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
+        machinesTime = Date.now();
+        await loadMachines();
+      }
+      const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
+      remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
+      if (list !== null) agents = parseAgents(list);
+      await loadVisits();
+      await loadOpenTeams();
+      await loadCounts();
+      agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
+      draw();
     }
-    const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
-    remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
-    if (list !== null) agents = parseAgents(list);
-    await loadVisits();
-    await loadOpenTeams();
-    await loadCounts();
-    agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
-    draw();
+  } catch {
+    // skip this round; the next one tries again
+  } finally {
+    setTimeout(refresh, REFRESH_MS);
   }
-  setTimeout(refresh, REFRESH_MS);
 }
 
 function quit() {
@@ -1212,9 +1349,25 @@ process.stdin.on("data", (data) => {
   }
   if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);
 });
+// Drawing at an odd size must not end the sidebar; the next resize or round draws again.
+function safeDraw() {
+  try {
+    draw();
+  } catch {
+    shown = "";
+  }
+}
 process.stdout.on("resize", () => {
   shown = "";
-  draw();
+  safeDraw();
 });
-for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, quit);
+// Writing fails once the pane is gone; otherwise the next draw writes again.
+process.stdout.on("error", async () => {
+  if (await paneGone()) quit();
+});
+process.on("SIGTERM", quit);
+// tmux also sends a hangup when a client leaves, so check that the pane is really gone.
+process.on("SIGHUP", async () => {
+  if (await paneGone()) quit();
+});
 refresh();

@@ -192,8 +192,8 @@ async function runDaemon() {
     if (request.action === "collect") return answer(remote.takeAnswers(request));
     // A proposal for a team waits for the user, see team.mjs. Each agent has at most one.
     if (request.action === "propose") {
-      const { tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree } = request;
-      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree };
+      const { tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace } = request;
+      const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace };
       state.proposals = [...state.proposals.filter((other) => other.tmux !== tmux || other.lead !== lead), proposal];
       useServer(tmux);
       save();
