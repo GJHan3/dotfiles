@@ -945,7 +945,7 @@ function promptRows(width) {
   const level = saved in PROMPT_LEVELS ? saved : "notify";
   const answers = read("prompt-answers.jsonl").split("\n").filter(Boolean).slice(-3).map((line) => parse(line, {})).reverse();
   const [style, , , note] = PROMPT_LEVELS[level];
-  // The last answers of the leaders, newest first: ✅ or ❌, and the lines after it under the text.
+  // The last answers of the leaders, newest first: ICONS.checked or ICONS.error, and the lines after it under the text.
   const answer = ({ time = "", by, team, member, choice, option = "", result }) => {
     const ok = result === "ok";
     const text = `${ok ? ICONS.checked : ICONS.error} ${String(time).slice(11, 16)} ${clean(by)} 代答 ${clean(team)}:${clean(member)} → ${clean(choice)}. ${clean(option)}${ok ? "" : " failed"}`;
