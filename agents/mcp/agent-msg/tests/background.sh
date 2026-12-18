@@ -5,7 +5,7 @@ source "$(dirname "$0")/team-fixture.bash"
 start_sidebar_team 后台
 claude="$(member 测试)"
 codex="$(member 开发)"
-state() { msg list --all | awk -v pane="$1" '$1 == pane { print $3 }'; }
+state() { msg list --all | LC_ALL=C awk -v pane="$1" '$1 == pane { print $3 }'; }
 show() { # pane, scene, expected state
   local i
   t send-keys -t "$1" "show-bg $2" Enter

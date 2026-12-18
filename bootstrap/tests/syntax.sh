@@ -57,6 +57,23 @@ if [[ -n "$escaped" ]]; then
   failed=1
 fi
 
+# awk compares strings with strcoll on macOS: in en_US.UTF-8 many Chinese names sort equal, so
+# '$2 == name' matches all of them. In the scripts of agents/, a line that compares a -v variable
+# with == or != must run awk with LC_ALL=C, which compares bytes.
+collated="$(perl -ne '
+  if (!/^\s*#/ && /\bawk\b/ && !/LC_ALL=C/) {
+    my @names = /-v\s*([A-Za-z_][A-Za-z0-9_]*)=/g;
+    for my $name (@names) {
+      if (/(?:==|!=)\s*\Q$name\E\b/ || /\b\Q$name\E\s*(?:==|!=)/) { print "$ARGV:$.: $_"; last }
+    }
+  }
+  close ARGV if eof' $(printf '%s\n' ${shell_files[@]+"${shell_files[@]}"} ${bash_files[@]+"${bash_files[@]}"} | grep '^agents/' || true))"
+if [[ -n "$collated" ]]; then
+  printf '%s\n' "$collated" >&2
+  echo "awk compares a -v variable with == or != without LC_ALL=C: on macOS it compares by collation, and Chinese names can be equal" >&2
+  failed=1
+fi
+
 if command -v shellcheck >/dev/null; then
   shellcheck -S error "${shell_files[@]}" || failed=1
   warnings="$(shellcheck -S warning -f gcc "${shell_files[@]}" || true)"

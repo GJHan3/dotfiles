@@ -51,7 +51,7 @@ msg() { TMUX="$server" "$PROGRAM_DIR/agent-msg.sh" "$@"; }
 decide() { msg team --from "$button" "$@"; }
 pane() {
   local found
-  found="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | awk -v name="$1" '$2 == name {print $1}')"
+  found="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | LC_ALL=C awk -v name="$1" '$2 == name {print $1}')"
   [[ "$found" =~ ^%[0-9]+$ ]] || fail "missing or ambiguous pane $1"
   echo "$found"
 }
