@@ -4,11 +4,12 @@
 // Everything else in the file stays byte for byte: the change is spliced into the text, found by
 // a small scanner of the JSON structure. Claude writes the file too, and its lock is not ours:
 // the text is read again just before the rename, but a write in those milliseconds is lost.
-// See docs/repo-isolation-design.md 11.1.3.
+// See docs/repo-isolation-design.md 11.1.3 and 14.3.
 import { chmodSync, copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { file } from "./common.mjs";
+import { recordedWorkspaces } from "./repo.mjs";
 
 const KEY = "hasTrustDialogAccepted";
 
@@ -39,6 +40,10 @@ const real = (path) => {
   }
 };
 const below = (path, dir) => path.startsWith(`${dir}/`);
+// A team workspace that agent-msg made: under the old default folder, or in the list that
+// workspacePath keeps. Not anything in the folder the user chose for them: other keys there are not ours.
+const ours = (path, listed = recordedWorkspaces()) => below(path, workspaces()) || listed.some((dir) => path === dir || below(path, dir));
+const NOT_OURS = "不是 agent-msg 建的团队工作区";
 
 // The scanner: where each member of the object that starts at "start" is.
 const SPACE = /[ \t\n\r]/;
@@ -220,18 +225,18 @@ function edit(changes) {
 
 const check = (root) => {
   const path = real(root);
-  return below(path, workspaces()) ? path : "";
+  return ours(path) ? path : "";
 };
 
 export function trustClaude(root) {
   const path = check(root);
-  if (!path) return { ok: false, changed: false, note: `${root} 不在 ${workspaces()} 下` };
+  if (!path) return { ok: false, changed: false, note: `${root} ${NOT_OURS}` };
   return edit([[path, true]]);
 }
 
 export function untrustClaude(root) {
   const path = check(root);
-  if (!path) return { ok: false, changed: false, note: `${root} 不在 ${workspaces()} 下` };
+  if (!path) return { ok: false, changed: false, note: `${root} ${NOT_OURS}` };
   return edit([[path, false]]);
 }
 
@@ -245,8 +250,8 @@ export function sweepClaudeTrust() {
   } catch (error) {
     return { removed: [], notes: [`读不了 ${path}：${error.message}`] };
   }
-  const base = workspaces();
-  const gone = Object.keys(projects).filter((key) => below(key, base) && projects[key]?.[KEY] === true && !existsSync(key));
+  const listed = recordedWorkspaces();
+  const gone = Object.keys(projects).filter((key) => ours(key, listed) && projects[key]?.[KEY] === true && !existsSync(key));
   if (!gone.length) return { removed: [], notes: [] };
   const { ok, note } = edit(gone.map((key) => [key, false]));
   return { removed: ok ? gone : [], notes: note ? [note] : [] };
