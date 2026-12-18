@@ -14,6 +14,8 @@ const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agen
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 const own = process.env.TMUX_PANE;
 const REFRESH_MS = 1000;
+const QUIT_ROUNDS = 3; // rounds in a row that must say the sidebar is not needed
+const SIDEBAR_WIDTH = 36; // as in agent-msg.sh
 const MACHINES_MS = 10000; // how often to read the chosen machines, which rarely change
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing.
 const states = { ready: ["good", "●", "dim", "idle"], working: ["question", "◐", "question", "work"], busy: ["wait", "○", "wait", "wait"] };
@@ -951,31 +953,70 @@ async function reloadAfterUpdate() {
   if (settled && version !== startedWith) await run("tmux", ["respawn-pane", "-k", "-t", own]);
 }
 
+// Whether the pane no longer runs this program: it was closed, or respawned after an update.
+// tmux starts the program directly, or through strace and the like.
+const notOurs = (panePid) => panePid !== String(process.pid) && panePid !== String(process.ppid);
+const paneGone = async () => {
+  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{pane_id}\t#{pane_pid}"]);
+  const [pane, panePid] = (info ?? "").trimEnd().split("\t");
+  return pane !== own || notOurs(panePid);
+};
+
+// A tmux command can fail once, such as when tmux is slow, so only give up after
+// QUIT_ROUNDS rounds in a row. Returns whether to quit.
+let failedRounds = 0;
+let aloneRounds = 0;
+async function shouldQuit(info) {
+  const fields = info?.trimEnd().split("\t") ?? [];
+  if (info !== null && notOurs(fields[6])) return true;
+  failedRounds = info === null ? failedRounds + 1 : 0;
+  aloneRounds = fields[0] === "1" ? aloneRounds + 1 : 0; // the panes next to it are gone
+  if (failedRounds >= QUIT_ROUNDS) return paneGone();
+  return aloneRounds >= QUIT_ROUNDS;
+}
+
+// A window narrower than the sidebar squeezes it to a column or so. When the window grows
+// again, tmux leaves it that narrow or shares out the new width, so set the width again.
+let squeezed = false;
+async function restoreWidth(paneWidth, windowWidth) {
+  const width = Number(paneWidth);
+  if (width < 12) squeezed = true;
+  if (!squeezed || Number(windowWidth) < 56) return;
+  squeezed = false;
+  if (width !== SIDEBAR_WIDTH) await run("tmux", ["resize-pane", "-t", own, "-x", String(SIDEBAR_WIDTH)]);
+}
+
 async function refresh() {
-  await reloadAfterUpdate();
-  const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}"]);
-  if (info === null) quit();
-  let panes;
-  [panes, server, ownWindow, session] = info.trimEnd().split("\t");
-  if (panes === "1") quit(); // the panes next to it are gone
-  // Nobody sees a window in the background, so leave the agents alone meanwhile.
-  const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
-  if (visible?.trim() !== "0" || !shown) {
-    const list = await run(script, ["list", "--all"]);
-    if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
-      machinesTime = Date.now();
-      await loadMachines();
+  try {
+    await reloadAfterUpdate();
+    const info = await run("tmux", ["display-message", "-p", "-t", own, "#{window_panes}\t#{socket_path},#{pid},0\t#{window_index}\t#{session_name}\t#{pane_width}\t#{window_width}\t#{pane_pid}"]);
+    if (await shouldQuit(info)) quit();
+    if (info === null) return; // try again next round
+    let paneWidth, windowWidth;
+    [, server, ownWindow, session, paneWidth, windowWidth] = info.trimEnd().split("\t");
+    await restoreWidth(paneWidth, windowWidth);
+    // Nobody sees a window in the background, so leave the agents alone meanwhile.
+    const visible = await run("tmux", ["display-message", "-p", "-t", own, "#{&&:#{window_active},#{session_attached}}"]);
+    if (visible?.trim() !== "0" || !shown) {
+      const list = await run(script, ["list", "--all"]);
+      if (!working.size && Date.now() - machinesTime > MACHINES_MS) {
+        machinesTime = Date.now();
+        await loadMachines();
+      }
+      const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
+      remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
+      if (list !== null) agents = parseAgents(list);
+      await loadVisits();
+      await loadOpenTeams();
+      await loadCounts();
+      agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
+      draw();
     }
-    const allowed = machines.filter(({ on }) => on).map(({ name }) => name);
-    remote = allowed.length ? parse((await daemon(["hosts", ...allowed])) ?? "", {}) : {};
-    if (list !== null) agents = parseAgents(list);
-    await loadVisits();
-    await loadOpenTeams();
-    await loadCounts();
-    agents.sort((a, b) => (b.session === session) - (a.session === session)); // this session first
-    draw();
+  } catch {
+    // skip this round; the next one tries again
+  } finally {
+    setTimeout(refresh, REFRESH_MS);
   }
-  setTimeout(refresh, REFRESH_MS);
 }
 
 function quit() {
@@ -1031,9 +1072,25 @@ process.stdin.on("data", (data) => {
   }
   if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);
 });
+// Drawing at an odd size must not end the sidebar; the next resize or round draws again.
+function safeDraw() {
+  try {
+    draw();
+  } catch {
+    shown = "";
+  }
+}
 process.stdout.on("resize", () => {
   shown = "";
-  draw();
+  safeDraw();
 });
-for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, quit);
+// Writing fails once the pane is gone; otherwise the next draw writes again.
+process.stdout.on("error", async () => {
+  if (await paneGone()) quit();
+});
+process.on("SIGTERM", quit);
+// tmux also sends a hangup when a client leaves, so check that the pane is really gone.
+process.on("SIGHUP", async () => {
+  if (await paneGone()) quit();
+});
 refresh();
