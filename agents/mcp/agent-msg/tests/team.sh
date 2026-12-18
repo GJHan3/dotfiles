@@ -130,6 +130,23 @@ aligned() { # aligned <what> [edges]: with "edges", what is at the right side of
     fail "$1 is misaligned: ${problems}"$'\n'"$(t capture-pane -p -t "$pane")"
 }
 # Click on a text in the first row of the sidebar that has another one, too.
+# Messages, waiting and teams to resume are tabs: 📜, ❓ and 🔁 in one row, the current one after
+# ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
+active_tab() { steady "$(sidebar_pane)" | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
+open_tab() { # <📜|❓|🔁>: a click on it, unless it is the current tab already
+  local pane place at i j
+  for ((i = 0; i < 5; i++)); do
+    [[ "$(active_tab)" != "$1" ]] || return 0
+    pane="$(sidebar_pane)"
+    place="$(steady "$pane" | node "${PROGRAM_DIR}/tests/tabs.mjs" place "$1")" || fail "no tabs: $(view)"
+    at="$(t display-message -p -t "$pane" '#{pane_left} #{pane_top}')"
+    place="$((${at% *} + ${place%;*}));$((${at#* } + ${place#*;}))"
+    screen send-keys -t screen -l $'\e[<0;'"${place}M"
+    screen send-keys -t screen -l $'\e[<0;'"${place}m"
+    for ((j = 0; j < 25; j++)); do [[ "$(active_tab)" != "$1" ]] || return 0; sleep 0.2; done
+  done
+  fail "the tab $1 did not open: $(view)"
+}
 click_in_row() { # <text of the row> <text to click>
   local pane="" place="" i
   wait_for "$2"
@@ -570,9 +587,10 @@ msg sidebar work:0 >/dev/null # with colors again
 paused_to_resume() { # 资料 is closed, and only among the teams to resume
   for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
   [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || fail "the team was not paused"
-  wait_for '可恢复的团队'
   for _ in $(seq 75); do [[ "$(shown)" == *':资料'* ]] || break; sleep 0.2; done
   [[ "$(shown)" != *':资料'* ]] || fail "a paused team stays in the tree: $(shown)"
+  open_tab 🔁
+  wait_for '👥 资料'
 }
 wait_for ':资料'
 click_in_row '资料' 'Pause'
@@ -608,6 +626,8 @@ expect "kept after one click" "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" '资�
 click '! Delete?'
 for _ in $(seq 50); do [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" == *'"资料"'* ]] || break; sleep 0.2; done
 [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *'"资料"'* ]] || fail "the team was not deleted"
+wait_for '没有可恢复的团队'
+aligned "an empty tab of teams to resume"
 # Gemini can lead a team.
 gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
 sleep 1

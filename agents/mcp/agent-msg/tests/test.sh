@@ -195,20 +195,39 @@ aligned() { # aligned <what>
     fail "$1 is misaligned: ${problems}"$'\n'"$(tmux capture-pane -p -t "$sidebar")"
 }
 row_with() { tmux capture-pane -p -t "$sidebar" | grep -F -- "$1" | head -n 1; }
-# "最近消息" is folded until it is clicked: no messages, and ▸ on its line.
-folded() {
-  local i
+# What the sidebar shows once two captures in a row are the same: a click on a screen that is
+# still being drawn can land on another row.
+steady() {
+  local before now i
+  now="$(tmux capture-pane -p -t "$sidebar")"
   for ((i = 0; i < 50; i++)); do
-    ! tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '▸' || break
-    sleep 0.2
+    before="$now"
+    sleep 0.3
+    now="$(tmux capture-pane -p -t "$sidebar")"
+    [[ "$now" != "$before" ]] || break
   done
-  tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '▸' || fail "the messages are not folded: $(tmux capture-pane -p -t "$sidebar")"
-  [[ "$(tmux capture-pane -p -t "$sidebar")" != *'#5 💬 回复'* ]] || fail "folded messages are shown"
+  printf '%s\n' "$now"
 }
-unfold() {
-  click '最近消息'
-  wait_for "$sidebar" '▾'
+# Messages, waiting and teams to resume are tabs: 📜, ❓ and 🔁 in one row, the current one after
+# ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
+active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
+open_tab() { # <📜|❓|🔁>: a click on it, unless it is the current tab already
+  local place i j
+  for ((i = 0; i < 5; i++)); do
+    [[ "$(active_tab)" != "$1" ]] || return 0
+    place="$(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" place "$1")" || fail "no tabs: $(tmux capture-pane -p -t "$sidebar")"
+    mouse 0 "${place#*;}" "${place%;*}"
+    for ((j = 0; j < 25; j++)); do [[ "$(active_tab)" != "$1" ]] || return 0; sleep 0.2; done
+  done
+  fail "the tab $1 did not open: $(tmux capture-pane -p -t "$sidebar")"
 }
+key_tab() { # <keys> <📜|❓|🔁>: keys that choose a tab
+  local i
+  tmux send-keys -t "$sidebar" -l "$1"
+  for ((i = 0; i < 25; i++)); do [[ "$(active_tab)" != "$2" ]] || return 0; sleep 0.2; done
+  fail "the keys $(printf '%q' "$1") did not open the tab $2: $(tmux capture-pane -p -t "$sidebar")"
+}
+bar() { steady | sed -n "$(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" bar)p"; }
 open_sidebar
 wait_for "$sidebar" '🟢 codex'
 wait_for "$sidebar" '💼 two'
@@ -228,29 +247,52 @@ aligned "the tree at 60 columns"
 tmux resize-pane -t "$sidebar" -x 36
 aligned "the tree at 36 columns again"
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'·'*idle* ]] || fail "dots in a narrow sidebar"
-folded
-unfold
-wait_for "$sidebar" '✅ #5 💬 回复'
-# An update of the program restarts the sidebar in its pane, with the messages folded again.
+# The first time, the tab of the messages is open. The other tabs hide them; the keys choose tabs too.
+wait_for "$sidebar" '✅ #7 📢 通知'
+[[ "$(active_tab)" == 📜 ]] || fail "the first tab is not the messages: $(tmux capture-pane -p -t "$sidebar")"
+open_tab ❓
+[[ "$(steady)" != *'#7 📢 通知'* ]] || fail "messages in another tab: $(tmux capture-pane -p -t "$sidebar")"
+open_tab 🔁
+wait_for "$sidebar" '没有可恢复的团队'
+for width in 26 60 36; do
+  tmux resize-pane -t "$sidebar" -x "$width"
+  aligned "the tabs at $width columns"
+done
+key_tab 1 📜
+wait_for "$sidebar" '✅ #7 📢 通知'
+key_tab 2 ❓
+key_tab $'\t' 🔁
+key_tab $'\t' 📜
+key_tab $'\e[Z' 🔁
+key_tab 1 📜
+key_tab 3 🔁
+key_tab 2 ❓
+# An update of the program restarts the sidebar in its pane, on the tab it had.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
 touch "${PROGRAM_DIR}/markdown.mjs"
 for _ in $(seq 50); do [[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid}')" == "$old_pid" ]] || break; sleep 0.2; done
 [[ "$(tmux display-message -p -t "$sidebar" '#{pane_pid} #{@agent_msg_sidebar}')" != "$old_pid "* ]] || fail "the sidebar did not reload"
-wait_for "$sidebar" '最近消息'
-folded
-# The wheel does not page folded messages; unfolded, it shows older ones, and a click shows one in full.
+wait_for "$sidebar" '📜'
+[[ "$(active_tab)" == ❓ ]] || fail "the tab was not kept after a restart: $(tmux capture-pane -p -t "$sidebar")"
+# The wheel pages the current tab only; on the messages, it shows older ones, and a click shows one in full.
 tmux resize-window -t one: -y 24 # room for a few messages only
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
-sleep 0.5
-unfold
-wait_for "$sidebar" '✅ #5 💬 回复'
-[[ "$(tmux capture-pane -p -t "$sidebar")" != *'^ 5 new'* ]] || fail "the wheel paged folded messages"
-[[ "$(tmux capture-pane -p -t "$sidebar")" != *'#1 ❓ 提问'* ]] || fail "the list is not longer than the pane"
+open_tab 📜
+wait_for "$sidebar" '✅ #7 📢 通知'
+! steady | grep -qE '\^ [0-9]+ new' || fail "the wheel paged the messages in another tab"
+[[ "$(steady)" != *'#1 ❓ 提问'* ]] || fail "the list is not longer than the pane"
+wait_for "$sidebar" 'v 还有'
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 wait_for "$sidebar" '#1 ❓ 提问'
-wait_for "$sidebar" '^ 5 new'
+wait_for "$sidebar" ' new'
+newer="$(steady | grep -oE '\^ [0-9]+ new' | head -n 1)"
+[[ -n "$newer" ]] || fail "no count of newer messages: $(tmux capture-pane -p -t "$sidebar")"
 click '#1 ❓ 提问'
 wait_for "$sidebar" '🔙 Back'
+# The keys of the tabs do nothing outside the main page.
+tmux send-keys -t "$sidebar" -l 2
+sleep 1
+[[ "$(steady)" == *'🔙 Back'* ]] || fail "a key of the tabs left the message: $(tmux capture-pane -p -t "$sidebar")"
 wait_for "$sidebar" '✅ sent'
 wait_for "$sidebar" '第二行'
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'**'* ]] || fail "Markdown is shown as it is"
@@ -258,9 +300,10 @@ click '📎 Copy' at
 wait_for "$sidebar" '✅ Copied'
 expect "copy" "$(tmux show-buffer)" $'第一行 "引号" $HOME\n**第二行**'
 mouse 0
-wait_for "$sidebar" '^ 5 new'
-click '^ 5 new' at
-wait_for "$sidebar" '✅ #5 💬 回复'
+wait_for "$sidebar" "$newer"
+[[ "$(active_tab)" == 📜 ]] || fail "the tab changed while a message was open: $(tmux capture-pane -p -t "$sidebar")"
+click "$newer" at
+wait_for "$sidebar" '✅ #7 📢 通知'
 tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
 msg sidebar one:
@@ -284,7 +327,12 @@ open_sidebar
 wait_for "$sidebar" '🔔 codex'
 [[ "$(row_with '🔔 codex')" == *wait ]] || fail "an agent that waits for the user does not say so: $(row_with '🔔 codex')"
 aligned "the tree with an agent that waits"
-wait_for "$sidebar" '排队中 1'
+# A queued message is in the tab of waiting messages, and counted on it.
+[[ "$(bar)" =~ ❓(\ 等待\ )?[1-9] ]] || fail "the queued message is not counted on its tab: $(bar)"
+open_tab ❓
+wait_for "$sidebar" ' 等待回复'
+wait_for "$sidebar" '排队中' # its card shows the start of the message
+aligned "the tab of waiting messages"
 msg sidebar one:
 expect "reply while the other is blocked" "$(msg send --from %0 claude 不受影响)" 'sent to one:claude'
 # Waiting is not typing: a crash now must not lose the message.
@@ -317,11 +365,10 @@ expect "unanswered question" "$(msg status)" '3 question(s) waiting'
 grep -q '"reminded"' "${AGENT_MSG_STATE_DIR}/queue.json" || fail "the user was not told about an unanswered question"
 msg stop >/dev/null
 export AGENT_MSG_EXPIRE=120
-# A message that did not arrive is shown on the line of the folded messages.
+# A message that did not arrive is counted on the tab of the messages, whichever tab is open.
 open_sidebar
-wait_for "$sidebar" '最近消息'
-folded
-tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '❌ ' || fail "no ❌ for an expired message: $(tmux capture-pane -p -t "$sidebar")"
+wait_for "$sidebar" '📜'
+[[ "$(bar)" == *'📜'*'❌'*'❓'* ]] || fail "no ❌ for an expired message: $(tmux capture-pane -p -t "$sidebar")"
 msg sidebar one:
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
@@ -524,7 +571,7 @@ wait_card nas '🟢 on'
 click ' nas '
 wait_card nas '⚪ off'
 click '🔙 Back'
-wait_for "$sidebar" '等待回复'
+wait_for "$sidebar" '📜'
 msg sidebar one:
 tmux set-environment -gu NO_COLOR
 cmp "${PROGRAM_DIR}/mcp.mjs" "${remote}/.local/share/agent-msg/mcp.mjs" || fail "an outdated copy was not updated"

@@ -230,9 +230,28 @@ click() { # <text>: press and release on its first character
   tmux send-keys -t "$sidebar" -l $'\e[<0;'"${column};${row}m"
   sleep 0.5
 }
-wait_for "$sidebar" '等待回复'
+# The waiting messages are a tab: 📜, ❓ and 🔁 in one row, the current one after ▌ (or [).
+steady() { # the sidebar once two captures in a row are the same
+  local before now i
+  now="$(tmux capture-pane -p -t "$sidebar")"
+  for ((i = 0; i < 50; i++)); do
+    before="$now"
+    sleep 0.3
+    now="$(tmux capture-pane -p -t "$sidebar")"
+    [[ "$now" != "$before" ]] || break
+  done
+  printf '%s\n' "$now"
+}
+active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
+for ((i = 0; i < 5; i++)); do
+  [[ "$(active_tab)" != ❓ ]] || break
+  place="$(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" place ❓)" || fail "no tabs: $(tmux capture-pane -p -t "$sidebar")"
+  tmux send-keys -t "$sidebar" -l $'\e[<0;'"${place}M"$'\e[<0;'"${place}m"
+  for ((j = 0; j < 25; j++)); do [[ "$(active_tab)" != ❓ ]] || break 2; sleep 0.2; done
+done
+[[ "$(active_tab)" == ❓ ]] || fail "the tab of waiting messages did not open: $(tmux capture-pane -p -t "$sidebar")"
 wait_for "$sidebar" '! Clear'
-[[ "$(tmux capture-pane -p -t "$sidebar" | grep -F '等待回复')" == *'! Clear'* ]] || fail "the button is not on the line of the waiting questions: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady | grep -F '! Clear')" == *' 等待回复'* ]] || fail "the button is not on the tool row of the tab: $(tmux capture-pane -p -t "$sidebar")"
 click '! Clear'
 wait_for "$sidebar" '! Clear?'
 has "$(open_questions)" "$last" || fail "one click cleared the list"
