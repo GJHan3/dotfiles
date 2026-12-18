@@ -12,6 +12,7 @@ import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wra
 import { readSettings, settingsFile } from "./common.mjs";
 import { checkMirror, loadJobs } from "./repo.mjs";
 import { retroCards, ruleRows } from "./retro-view.mjs";
+import { reviewingNow } from "./reviewing.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
@@ -36,13 +37,14 @@ const ICONS = {
   lead: "⭐", arch: "📐", owner: "👑",
   history: "📜", proposal: "📨", idleTeam: "💤", checked: "✅", unchecked: "⬜", limit: "💬",
   repo: "📦", mirror: "🪞", sync: "📥", center: "🤖", planning: "📥", background: "🌀",
-  prompts: "🙋", lowRisk: "🤝", retro: "📝", browsing: "📖",
+  prompts: "🙋", lowRisk: "🤝", retro: "📝", browsing: "📖", reviewing: "🛂",
 };
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
 // its prompt while commands run in the background, such as tests; it takes messages.
 // "browsing" shows a read-only view over its input box, such as the transcript of Codex: it takes
-// no messages until the user leaves it.
-const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"], browsing: ["bad", ICONS.browsing, "bad", "browse"] };
+// no messages until the user leaves it. "reviewing:5m" waits that long for the review of a command
+// in Codex, see reviewing.mjs.
+const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"], browsing: ["bad", ICONS.browsing, "bad", "browse"], reviewing: ["wait", ICONS.reviewing, "wait", "reviewing"] };
 // Why a pane cannot take messages, see "undeliverable" in daemon.mjs.
 const BLOCKED_WORDS = { browsing: "浏览界面", asks: "确认框" };
 
@@ -1016,6 +1018,26 @@ function leaveRows(width) {
   ];
 }
 
+// After how many minutes of Codex waiting for the review of a command its leader is told, see
+// reviewing.mjs; 0 is off, and the sidebar still shows the state.
+const REVIEW_MINUTES = [[2, "2m"], [5, "5m"], [10, "10m"], [15, "15m"], [0, "off"]];
+const reviewButton = (value, label, chosen) => {
+  const part = button(chosen ? "primary" : "secondary", label, { act: () => saveSettings({ reviewNotify: value }) });
+  if (plain && !chosen) part[1] = ` ${label} `; // as in choices()
+  return part;
+};
+function reviewRows(width) {
+  const saved = settings().reviewNotify;
+  const minutes = typeof saved === "number" ? saved : 5;
+  const note = minutes ? "Tells the lead when Codex waits this long for a review" : "Only shows the state, tells nobody";
+  return [
+    {},
+    { parts: [["text", `  ${ICONS.reviewing} `], ["bold", "Review alert"]] },
+    { parts: [["text", "  "], ...REVIEW_MINUTES.flatMap(([value, label], index) => [...(index && !plain ? [giving(["text", " "], 1)] : []), reviewButton(value, label, value === minutes)])] },
+    ...wrapText(note, noteWidth(width) - 2).map((line) => ({ parts: [[minutes ? "dim" : "wait", `  ${line}`]] })),
+  ];
+}
+
 function buildSettings(height, width) {
   const { minutes, teamMessages, messages } = limits();
   const most = (count) => (count ? `${count} 条` : "不限制");
@@ -1044,6 +1066,7 @@ function buildSettings(height, width) {
     { parts: [[style, `  ${text}`]] },
     ...promptRows(width),
     ...leaveRows(width),
+    ...reviewRows(width),
     ...ruleRows(width),
   ];
   const last = Math.max(list.length - height, 0);
@@ -1180,6 +1203,7 @@ function build(height, width) {
   const here = (entry) => entry.tmux === server;
   const jobs = (state.jobs ?? []).filter(here);
   const blocked = new Map(Object.values(state.undeliverable ?? {}).filter(here).map((entry) => [entry.pane, entry])); // panes that cannot take messages
+  const reviews = reviewingNow(server); // the leader was told of those with "notified"
   const questions = (state.questions ?? []).filter((question) => here(question) && question.delivered && !question.answered && !question.superseded);
   // Who asks whom; a session that both share is shown once, and this session not at all.
   // With another machine, only its name is shown; the full names are in the message itself.
@@ -1218,7 +1242,9 @@ function build(height, width) {
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
           const { pane, state, background, kind, name, host, role, leader } = agent;
-          const [, mark, quiet, text] = states[state] ?? ["dim", ICONS.unknown, "dim", "?"]; // another machine may have a newer version
+          const [, mark, usual, text] = states[state] ?? ["dim", ICONS.unknown, "dim", "?"]; // another machine may have a newer version
+          const late = local && state === "reviewing" && Boolean(reviews.get(pane)?.notified); // waited past "reviewNotify"
+          const quiet = late ? "bad" : usual;
           const branch = index === agents.length - 1 ? "└ " : "├ ";
           const below = `${indent}${index === agents.length - 1 ? "  " : "│ "}   `; // under the name
           const changing = local ? (row) => changeRole(agent, row) : undefined;
@@ -1235,7 +1261,7 @@ function build(height, width) {
           // In a wide pane the role is cut before anything else, and some dots stay.
           const room = width - widthOf(parts) - widthOf(right) - 8;
           if (wide && roleText && room > 4) parts.push([roleStyle, `  ${cut(roleText, room)}`, ...(changing ? [changing] : [])]);
-          out.push({ base: state === "busy" || stopped ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [...parts, ["text", " "]], ...dots, right });
+          out.push({ base: state === "busy" || stopped || late ? "alert" : undefined, pane: local ? pane : door?.pane, parts: [...parts, ["text", " "]], ...dots, right });
           if (!(wide && parts.length > 5) && roleText) out.push({ act: changing, parts: [["rule", below], [roleStyle, roleText]] });
         });
       const windows = [...new Set(members.map((agent) => agent.window))];

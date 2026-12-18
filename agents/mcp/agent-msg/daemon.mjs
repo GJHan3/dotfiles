@@ -18,6 +18,7 @@ import { createStore, isOpen } from "./store.mjs";
 import { followServers } from "./size.mjs";
 import { dropGone } from "./waiting.mjs";
 import { watchPrompts } from "./prompts.mjs";
+import { watchReviewing } from "./reviewing.mjs";
 import { createRounds } from "./retro.mjs";
 import { checkRound } from "./rules.mjs";
 import { checkSkillsRound } from "./skills.mjs";
@@ -53,9 +54,9 @@ const viewOf = ({ agent }) => VIEWS[agent] ?? "只读的记录界面";
 const keyName = ({ key }) => KEY_NAMES[key] ?? key;
 // What the pane does, after "它", for the notices; and in English for the history.
 const whyText = (blocked) =>
-  ({ browsing: `停在 ${viewOf(blocked)}`, asks: "停在确认框或菜单上", typed: "的输入框里有没发出的文字", ssh: "所在的 ssh 面板不在 agent 的输入框里" })[blocked.reason] ?? "一直没有空的输入框（可能一直在忙）";
+  ({ browsing: `停在 ${viewOf(blocked)}`, reviewing: "卡在 Codex 的权限审核里", asks: "停在确认框或菜单上", typed: "的输入框里有没发出的文字", ssh: "所在的 ssh 面板不在 agent 的输入框里" })[blocked.reason] ?? "一直没有空的输入框（可能一直在忙）";
 const whyDetail = (blocked, minutes) =>
-  ({ browsing: `the agent stayed in a read-only view for ${minutes} min`, asks: `the agent asked the user something for ${minutes} min`, typed: `the input box of the agent had text in it for ${minutes} min`, ssh: `the ssh pane was not at the input box of an agent for ${minutes} min` })[blocked.reason] ?? "the agent never had an empty input box";
+  ({ browsing: `the agent stayed in a read-only view for ${minutes} min`, reviewing: `the agent was reviewing an approval request for ${minutes} min`, asks: `the agent asked the user something for ${minutes} min`, typed: `the input box of the agent had text in it for ${minutes} min`, ssh: `the ssh pane was not at the input box of an agent for ${minutes} min` })[blocked.reason] ?? "the agent never had an empty input box";
 // Whether the daemon may leave a read-only view for the user, see the settings of the sidebar.
 const leaveBrowse = () => readSettings().leaveBrowse !== false;
 
@@ -378,6 +379,7 @@ async function runDaemon() {
     await checkSkillsRound(round, membersOf(round.team).find(({ dir }) => dir)?.dir);
   };
   watchPrompts(store, submit); // confirmation boxes that members wait at
+  watchReviewing(store, submit); // Codex waiting for the review of a command, see reviewing.mjs
   let socketInode;
 
   const stop = () => {
