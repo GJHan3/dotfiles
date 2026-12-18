@@ -214,12 +214,71 @@ screen_working() {
   [[ "$ABOVE" == *$'\n'[•◦]' Working ('*'esc to interrupt)'* ]]
 }
 
+# Waiting for an approval request to be reviewed: in auto mode Codex has a model review a command
+# before it runs it, and that can take half an hour. Meanwhile it takes no messages, and only Esc
+# in its pane ends it early; agent-msg never presses it. See "任务 #1093" in docs/delivery-design.md.
+# One in a line: a pattern that the status line matches as a whole, without its bullet ("• " or
+# "◦ ", which blink); then what it is. A narrow pane cuts the line with "…" and does not wrap it:
+# "(12s • esc…" at 40 columns, and no time at all at 30 (tests/screens/codex-review-*).
+# The same words alone, or with other words in parentheses, are in the conversation, not the status.
+REVIEW_LINES='Reviewing approval request ([0-9]*	Codex has a model review a command that it wants to run; the time must follow
+Reviewing approval request …	the same, cut before the time
+Reviewing approval request…	the same, cut right after the words'
+# After read_screen: returns 0 when the last line of ABOVE that starts with a bullet, the status line
+# of Codex, is such a line. Sets REVIEW_SECS to the time that it shows in seconds, or to nothing when
+# it shows none, and REVIEW_CMD to the command on the line "└ ..." right below it, without the shell
+# that runs it, in 80 characters at most; a cut one keeps its "…".
+screen_reviewing() {
+  local found status command pattern _ word secs=0 n
+  REVIEW_SECS='' REVIEW_CMD=''
+  found=$(printf '%s\n' "${ABOVE#$'\n'}" | awk '
+    /^(•|◦) / { status = $0; command = ""; next_line = 1; next }
+    next_line { next_line = 0; line = $0; sub(/^[ \t]+/, "", line); if (index(line, "└ ") == 1) command = substr(line, index(line, " ") + 1) }
+    END { if (status != "") printf "%s\t%s\n", status, command }')
+  [[ -n "$found" ]] || return 1
+  status=${found%%$'\t'*} command=${found#*$'\t'}
+  case "$status" in '• '*) status=${status#• } ;; '◦ '*) status=${status#◦ } ;; *) return 1 ;; esac
+  status=${status%"${status##*[![:space:]]}"}
+  while IFS=$'\t' read -r pattern _; do
+    # shellcheck disable=SC2053 # a pattern
+    [[ -n "$pattern" && "$status" == $pattern ]] && break
+    pattern=''
+  done <<<"$REVIEW_LINES"
+  [[ -n "$pattern" ]] || return 1
+  # The time: "45s", "27m 06s", "1h 02m 03s" right after the parenthesis; without it, no review.
+  if [[ "$status" == *'('* ]]; then
+    for word in ${status#*(}; do
+      [[ "$word" =~ ^([0-9]+)([hms])$ ]] || break
+      n=$((10#${BASH_REMATCH[1]}))
+      case ${BASH_REMATCH[2]} in h) secs=$((secs + n * 3600)) ;; m) secs=$((secs + n * 60)) ;; s) secs=$((secs + n)) ;; esac
+      REVIEW_SECS=$secs
+    done
+    [[ -n "$REVIEW_SECS" ]] || return 1
+  fi
+  # The command without "<shell> -lc " and the quote that opens it; the closing one may be cut.
+  if [[ "$command" =~ ^[^[:space:]]*sh\ -l?c\ (.*)$ ]]; then
+    command=${BASH_REMATCH[1]}
+    case "$command" in
+      \'*) command=${command#\'}; command=${command%\'} ;;
+      \"*) command=${command#\"}; command=${command%\"} ;;
+    esac
+  fi
+  command=${command%"${command##*[![:space:]]}"}
+  ((${#command} <= 80)) || command="${command:0:80}…"
+  REVIEW_CMD=$command
+  return 0
+}
+# A number of seconds in short: 45s, 5m, 1h2m.
+short_time() {
+  if (($1 < 60)); then echo "${1}s"; elif (($1 < 3600)); then echo "$(($1 / 60))m"; else echo "$(($1 / 3600))h$(($1 % 3600 / 60))m"; fi
+}
+
 screen_state() {
   read_screen "$1"
   judge_screen
 }
 # A read-only view over the input box, such as the transcript of Codex, comes before working: it
-# takes no messages, and only the user can leave it.
+# takes no messages, and only the user can leave it. Reviewing comes between them.
 judge_screen() {
   STATE=busy
   if screen_ready; then
@@ -227,6 +286,7 @@ judge_screen() {
     ! screen_background || STATE=bg
   fi
   ! screen_working || STATE=working
+  ! screen_reviewing || STATE=reviewing
   ! screen_browsing || STATE=browsing
 }
 
@@ -268,6 +328,8 @@ not_ready_reason() {
   rest=${rest//$'\xc2\xa0'/ }
   if screen_browsing; then
     echo "browsing $(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)") ${LEAVE_KEY}"
+  elif screen_reviewing; then
+    echo reviewing
   elif screen_asks; then
     echo asks
   elif [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" -gt 2 && "$rest" == *[![:space:]]* ]]; then # an empty box may show a suggestion
@@ -519,7 +581,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -864,8 +926,9 @@ check_ready() {
   # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
   same_server || die "tmux was restarted"
   [[ -n "$(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "the agent in $1 is gone"
-  # The daemon reads why from the line "not-ready <reason>": browsing, asks, typed, busy or ssh.
-  if ! is_ready "$1"; then
+  # The daemon reads why from the line "not-ready <reason>": browsing, reviewing, asks, typed, busy
+  # or ssh. Codex keeps an empty input box while an approval request is reviewed.
+  if ! read_screen "$1" || screen_reviewing || ! screen_ready; then
     echo "not-ready $(not_ready_reason "$1")"
     exit "$NOT_READY"
   fi
@@ -1129,6 +1192,14 @@ case ${1:-} in
       [[ -z "$(agent_kind "$kind")" ]] || echo "$pane"
     done <<<"$panes"
     exit ;;
+  reviewing) # for the daemon: each agent pane of this tmux server that waits for a review, see screen_reviewing
+    same_server || exit 1
+    panes=$(tmux list-panes -a -F "#{pane_id}"$'\t'"${KIND_FORMAT}") || exit 1
+    while IFS=$'\t' read -r pane kind; do
+      [[ -n "$(agent_kind "$kind")" ]] && read_screen "$pane" && screen_reviewing || continue
+      screen_browsing || printf '%s\t%s\t%s\n' "$pane" "${REVIEW_SECS:--}" "$REVIEW_CMD"
+    done <<<"$panes"
+    exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
@@ -1201,7 +1272,9 @@ case ${1:-} in
       host=$(ssh_host "$pane")
       [[ -z "$host" ]] || note="  (on $host through ssh)"
       [[ "$STATE" != bg ]] || STATE="bg:$BG" # one word, with the number of commands
+      [[ "$STATE" != reviewing || -z "$REVIEW_SECS" ]] || STATE="reviewing:$(short_time "$REVIEW_SECS")" # without a time in a narrow pane
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
+      [[ "$STATE" != reviewing* || -z "$REVIEW_CMD" ]] || printf '        reviewing: %s\n' "$REVIEW_CMD"
       role=$(show "$pane" '#{@agent_role}')
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
       team=$(show "$pane" '#{?#{@team_name},#{@team_name}#{?#{@team_lead}, (lead),},}')

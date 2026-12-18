@@ -41,7 +41,7 @@ export const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r
 // Returns a function that tells whether this program was updated, such as by a git pull. It says so
 // only once the files have stayed the same since the last call, because they are replaced one after
 // the other; "missing" means that they are gone.
-const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs", "prompts.mjs", "experts.mjs", "waiting.mjs", "retro.mjs", "rules.mjs", "roles.mjs", "ops.mjs", "skills.mjs"];
+const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs", "prompts.mjs", "reviewing.mjs", "experts.mjs", "waiting.mjs", "retro.mjs", "rules.mjs", "roles.mjs", "ops.mjs", "skills.mjs"];
 export function watchProgram() {
   const version = () => {
     try {
@@ -64,7 +64,7 @@ export function start() {
   chmodSync(stateDir, 0o700);
   // The daemon outlives the agent that starts it, so do not hand it that agent's environment.
   // XDG_CONFIG_HOME: it reads the settings that the sidebar saves (team.json), such as leaveBrowse.
-  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY", "AGENT_MSG_BLOCK_NOTIFY", "AGENT_MSG_BROWSE_PRESS", "AGENT_MSG_USER_IDLE"];
+  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY", "AGENT_MSG_BLOCK_NOTIFY", "AGENT_MSG_BROWSE_PRESS", "AGENT_MSG_USER_IDLE", "AGENT_MSG_REVIEW_NOTIFY", "AGENT_MSG_REVIEW_TICK"];
   const env = Object.fromEntries(keep.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
   spawn(process.execPath, [join(directory, "daemon.mjs"), "run"], { cwd: "/", env, detached: true, stdio: "ignore" }).unref();
 }

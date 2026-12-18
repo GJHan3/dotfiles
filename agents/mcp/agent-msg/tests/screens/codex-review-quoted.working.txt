@@ -1,0 +1,23 @@
+2|18|1|0|cx|⠏ Create review-demo.txt in this temporary dire... | work
+WARNING: proceeding, even though we could not create PATH aliases: Cannot create
+ Codex helper binaries because CODEX_HOME resolves to "/tmp/review950.sample/cod
+ex" under the system temporary directory "/tmp". Set CODEX_HOME to an existing w
+ritable directory outside the system temporary directory.
+
+  >_ OpenAI Codex (v0.177.4)
+     /tmp/review950.sample/work
+
+  Tip: Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+• Reviewing approval request (27m 06s • esc to interrupt)
+
+
+◦ Working (1s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  gpt-5.4 default · /tmp/review950.sample/work · Create review-demo.txt in this…
+  ← for agents · ? for shortcuts                       ⚠ 1 warning · f2 to view
