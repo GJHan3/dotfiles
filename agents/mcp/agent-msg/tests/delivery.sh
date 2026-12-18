@@ -98,4 +98,23 @@ sleep 3.3
 tmux send-keys -t "$pane" -l user-edit
 wait "$sender"
 [[ "$(cat "$dir/pause")" == $'paste\nenter' ]] || fail "submitted user edit during retry"
+
+# Even an exact match for the end of the message can just be Claude's idle suggestion.
+hint=现在请写出这三个场景的单元测试代码
+pane="$(tmux new-window -dPt delivery: -F '#{pane_id}' "$(agent hint "FAKE_SUGGESTION=$hint")")"
+wait_for "$hint" tmux capture-pane -pt "$pane"
+export TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')"
+msg ready "$pane" || fail "suggestion was taken for user text"
+text="[agent-msg notice] suggestion test: $hint"
+msg deliver %0 "$pane" <<<"$text" || fail "suggestion blocked delivery"
+wait_for "^got .*suggestion test: $hint" cat "$dir/hint"
+wait_for "^❯.*$hint" tmux capture-pane -pt "$pane"
+msg ready "$pane" || fail "not ready after submit"
+msg submit-left "$pane" <<<"$text"
+[[ "$(grep -c '^enter' "$dir/hint")" == 1 ]] || fail "pressed Enter on an idle suggestion"
+tmux send-keys -t "$pane" -l "$hint"
+wait_for "^  $pane .*busy" msg list --from %0
+result=0
+msg ready "$pane" || result=$?
+[[ "$result" == 75 ]] || fail "typed suggestion was taken for idle text"
 echo "agent-msg delivery tests passed"
