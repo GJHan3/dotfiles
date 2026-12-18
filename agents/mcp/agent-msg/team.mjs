@@ -638,14 +638,15 @@ async function openWorkspace(id, input, waiting, team, members) {
   Object.assign(proposal, { team });
   job.open.proposal = proposal;
   try {
+    // The worker owns the job file from its start: write the settled proposal before it runs.
+    writeJob(job);
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "build", job.id], { detached: true, stdio: "ignore", env: process.env });
     child.unref();
     // The worker has not started when spawn fails; then this process writes the job.
-    const pid = await new Promise((resolve, reject) => {
-      child.once("spawn", () => resolve(child.pid));
+    await new Promise((resolve, reject) => {
+      child.once("spawn", resolve);
       child.once("error", reject);
     });
-    writeJob({ ...(loadJob(job.id) ?? job), open: job.open, pid }); // it leads its process group
   } catch (error) {
     const problem = `同步进程没能启动：${oneLine(error.message, 280)}`;
     writeJob({ ...job, status: "failed", error: problem });
@@ -662,7 +663,9 @@ async function openWorkspace(id, input, waiting, team, members) {
 async function build(id) {
   const job = loadJob(id);
   if (!job || job.status !== "syncing") throw new Error("there is no such job");
-  job.pid = process.pid; // the same as open wrote; this process writes the job from now on
+  job.pid = process.pid; // it leads its process group, so a cancel stops repo and git too
+  // The only writer from here on; until this write a cancel sees pid 0 and waits 5 seconds.
+  writeJob(job);
   let stopping = false;
   process.on("SIGTERM", () => {
     if (stopping) return;
