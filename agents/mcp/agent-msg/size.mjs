@@ -29,13 +29,14 @@ export async function fitTeamWindow(tmux, pane) {
 }
 
 // Let fixed windows follow their clients again once their session has one. Unsetting
-// window-size is enough: tmux resizes the window to the client at once. Not resize-window -A,
-// which would set "manual" once more.
+// window-size resizes only the window that a client shows, so resize-window -A first sizes
+// the others to the clients too; it sets "manual" once more, which is unset after it.
 export async function followClients(tmux) {
   const windows = await tmux("list-windows", "-a", "-F", "#{window_id} #{session_attached} #{@agent_msg_fixed_size}");
   for (const line of windows.split("\n")) {
     const [window, attached, fixed] = line.split(" ");
     if (fixed !== "1" || !(Number(attached) > 0)) continue;
+    await tmux("resize-window", "-A", "-t", window);
     await tmux("set-option", "-wu", "-t", window, "window-size");
     await tmux("set-option", "-wu", "-t", window, "@agent_msg_fixed_size");
   }
