@@ -717,7 +717,7 @@ for want in 架构=claude 测试=codex 研发=claude 审查=claude; do expect "t
 replacement="$(PATH="$with_both" propose "$leader3" "{\"team\":\"组长组\",\"goal\":\"x\",\"lead\":true,\"members\":[$(untyped 研发 写代码)]}")"
 expect "a team lead" "$replacement" 'Nothing is open yet'
 expect "replacement" "$replacement" '替换'
-expect "replaced proposal" "$replacement" "「类型组」申请（#$previous）"
+expect "replaced proposal" "$replacement" "「类型组」申请（#${previous}）"
 shown="$(types 组长组)"
 for want in 架构=claude 组长=codex 研发=claude; do expect "types with a team lead" " $shown " " $want "; done
 # agent-msg.sh adds these folders to PATH, so Codex cannot be hidden when it is installed there;

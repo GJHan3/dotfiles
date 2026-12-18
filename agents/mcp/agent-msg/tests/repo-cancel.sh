@@ -63,7 +63,7 @@ wait_for '🚫 已取消'
 wait_for 'Close'
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 asked="$(node -p 'require(process.argv[1]).open.proposal.id' "$job")"
-notice "取消了「取消」（组队申请 #$asked）的 repo 工作区同步"
+notice "取消了「取消」（组队申请 #${asked}）的 repo 工作区同步"
 for ((i=0; i<50; i++)); do
   remaining="$(ps -Aww -o pid=,pgid=,args= | awk -v group="$worker" -v tree="$tree" '
     $2 == group || (index($0, tree) && $3 !~ /awk$/ && /repo|git/)')"
@@ -83,7 +83,7 @@ tree="$(job_field path)"
 id="$(job_field id)"
 worker="$(job_field pid)"
 asked="$(node -p 'require(process.argv[1]).open.proposal.id' "$job")"
-notice "用户批准了「保留」的组队申请（#$asked）。正在后台"
+notice "用户批准了「保留」的组队申请（#${asked}）。正在后台"
 no_controls
 msg sidebar
 [[ -z "$(t list-panes -t %0 -F '#{@agent_msg_sidebar}')" ]] || fail "sidebar did not close"
@@ -94,7 +94,7 @@ no_controls
 [[ "$(job_field pid)" == "$worker" ]] && kill -0 "$worker" || fail "sync restarted"
 rm "$TEST_DIR/hold"
 wait_team 保留
-notice "用户批准了「保留」的组队申请（#$asked），正在启动"
+notice "用户批准了「保留」的组队申请（#${asked}），正在启动"
 check_dir 保留:开发 "$tree/kernel/src"
 check_projects "$tree" 保留 none
 cp "$TEST_DIR/calls" "$TEST_DIR/before"

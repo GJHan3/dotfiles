@@ -7,6 +7,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 failed=0
 checked=0
 shell_files=()
+bash_files=() # *.bash without a #! line, for the check of names below
 check() {
   local file=$1
   shift
@@ -26,11 +27,25 @@ while IFS= read -r file; do
         '#!'*zsh*) check "$file" zsh -n ;;
         '#!'*bash*) check "$file" /bin/bash -n; shell_files+=("$file") ;;
         '#!'*sh*) check "$file" sh -n; shell_files+=("$file") ;;
-        *) [[ "$file" != *.sh ]] || { echo "no #! line: $file" >&2; failed=1; } ;;
+        *)
+          [[ "$file" != *.sh ]] || { echo "no #! line: $file" >&2; failed=1; }
+          [[ "$file" != *.bash ]] || bash_files+=("$file")
+          ;;
       esac
       ;;
   esac
 done < <(git ls-files --cached --others --exclude-standard)
+
+# The bash 3.2 of macOS takes the bytes of a non-ASCII character right after $name, such as the
+# first byte (0xEF) of "）", as part of the name: "#$asked）" reads the variable "asked\xEF", which
+# set -u stops at as unbound. Write ${name} there. Comment lines are skipped.
+glued="$(perl -ne 'print "$ARGV:$.: $_" if !/^\s*#/ && /(?<!\\)\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/; close ARGV if eof' \
+  ${shell_files[@]+"${shell_files[@]}"} ${bash_files[@]+"${bash_files[@]}"})"
+if [[ -n "$glued" ]]; then
+  printf '%s\n' "$glued" >&2
+  echo "a non-ASCII character right after \$name: write \${name}, or bash 3.2 reads it as part of the name" >&2
+  failed=1
+fi
 
 if command -v shellcheck >/dev/null; then
   shellcheck -S error "${shell_files[@]}" || failed=1

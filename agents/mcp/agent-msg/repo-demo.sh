@@ -20,7 +20,7 @@ unset REPO_URL REPO_REV GIT_DIR GIT_WORK_TREE
 
 usage() {
   echo "用法：$(basename "$0") setup | status | clean [--yes]" >&2
-  echo "  演示目录：\$REPO_DEMO_DIR，默认 ~/repo-demo（现在是 $DEMO_DIR）" >&2
+  echo "  演示目录：\$REPO_DEMO_DIR，默认 ~/repo-demo（现在是 ${DEMO_DIR}）" >&2
   exit 2
 }
 
@@ -29,7 +29,7 @@ is_complete() { [[ -f "$MARKER" ]] && grep -q '^complete' "$MARKER" && [[ -f "$D
 # Refuse to remove anything but a marked demo directory.
 safe_dir() {
   [[ -n "$DEMO_DIR" && "$DEMO_DIR" == /* && "$DEMO_DIR" != / && "$DEMO_DIR" != "${HOME%/}" && -f "$MARKER" ]] || {
-    echo "拒绝删除 $DEMO_DIR：不是 repo-demo.sh 建的目录" >&2
+    echo "拒绝删除 ${DEMO_DIR}：不是 repo-demo.sh 建的目录" >&2
     exit 1
   }
 }
@@ -162,7 +162,7 @@ init_sync() {
   if ! (cd "$dir" && "$launcher" init -q --repo-url="$GIT_REPO" --repo-rev="$revision" --no-repo-verify \
     -u "file://$DEMO_DIR/remotes/manifest.git" -b main -m boards/foo.xml "$@" </dev/null >>"$log" 2>&1 &&
     "$launcher" sync -q -j4 --no-clone-bundle </dev/null >>"$log" 2>&1); then
-    echo "repo 失败（$dir），日志的最后几行：" >&2
+    echo "repo 失败（${dir}），日志的最后几行：" >&2
     tail -n 20 "$log" >&2
     echo "再运行 setup 会重建。" >&2
     exit 1
@@ -217,7 +217,7 @@ setup() {
   echo "complete $(date '+%Y-%m-%d %H:%M:%S')" >>"$MARKER"
 
   echo
-  echo "建好了：$DEMO_DIR，用时 $((SECONDS - start)) 秒，占用 $(size "$DEMO_DIR")"
+  echo "建好了：${DEMO_DIR}，用时 $((SECONDS - start)) 秒，占用 $(size "$DEMO_DIR")"
   echo
   echo "下一步："
   echo "  1. 在自己的 tmux 里新开一个窗口：cd $DEMO_DIR/workspace/kernel-demo"
@@ -238,7 +238,7 @@ status() {
     echo "$DEMO_DIR 不是 repo-demo.sh 建的"
     return 0
   fi
-  if is_complete; then echo "演示环境：$DEMO_DIR（已经建好，$(size "$DEMO_DIR")）"; else echo "演示环境：$DEMO_DIR（没有建完，再运行 setup 会重建）"; fi
+  if is_complete; then echo "演示环境：${DEMO_DIR}（已经建好，$(size "$DEMO_DIR")）"; else echo "演示环境：${DEMO_DIR}（没有建完，再运行 setup 会重建）"; fi
   for part in remotes mirror workspace; do
     path="$DEMO_DIR/$part"
     if [[ ! -d "$path" ]]; then
@@ -323,7 +323,7 @@ clean() {
     done < <(teams)
     echo
   fi
-  echo "要删除的演示目录：$DEMO_DIR（$(size "$DEMO_DIR")）"
+  echo "要删除的演示目录：${DEMO_DIR}（$(size "$DEMO_DIR")）"
   # Everything at the top, so whatever the user put in there is seen before it goes.
   local entry name note
   for entry in "$DEMO_DIR"/* "$DEMO_DIR"/.[!.]* "$DEMO_DIR"/..?*; do
@@ -340,7 +340,7 @@ clean() {
       echo "不是在终端里运行：加 --yes 才删" >&2
       exit 1
     fi
-    read -r -p "删除 $DEMO_DIR？[y/N] " answer || answer=""
+    read -r -p "删除 ${DEMO_DIR}？[y/N] " answer || answer=""
     case "$answer" in
     y | Y | yes | YES) ;;
     *)
