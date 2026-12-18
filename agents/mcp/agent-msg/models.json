@@ -1,0 +1,27 @@
+{
+  "note": "相对档位，非官方价格：tier 1 最便宜，4 最贵。Codex 的清单另从 codex debug models 取，这里只补它没有的档位。",
+  "claude": [
+    { "id": "fable", "label": "Fable", "tier": 4 },
+    { "id": "opus", "label": "Opus", "tier": 3, "recommend": ["architect", "developer"] },
+    { "id": "sonnet", "label": "Sonnet", "tier": 2 },
+    { "id": "haiku", "label": "Haiku", "tier": 1 }
+  ],
+  "codex": [
+    { "id": "gpt-6.3-astra", "label": "gpt-6.3-astra", "tier": 4 },
+    { "id": "gpt-6.2-astra", "label": "gpt-6.2-astra", "tier": 3 },
+    { "id": "gpt-6.2-sol", "label": "gpt-6.2-sol", "tier": 2 },
+    { "id": "gpt-6-luna", "label": "gpt-6-luna", "tier": 1 }
+  ],
+  "efforts": {
+    "claude": ["low", "medium", "high", "xhigh", "max"],
+    "codex": ["low", "medium", "high", "xhigh", "max"]
+  },
+  "errors": [
+    "model\\b.*\\b(not found|not available|does not exist|not supported|is not supported|unavailable)",
+    "invalid model",
+    "unknown model",
+    "you don't have access",
+    "you do not have access",
+    "model_not_found"
+  ]
+}

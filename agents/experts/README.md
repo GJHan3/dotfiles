@@ -71,7 +71,8 @@
 | `type` | `claude` 或 `codex`，两者能加载的内容不同，见下表。省略时是 `claude`。按团队的规则，架构、开发、研发类专家用 `claude`，测试、审查、界面审美、组长等其他角色用 `codex`（另一种类型检查更容易发现问题），所以自带专家里架构是 `claude`，组长、界面审美、代码审查是 `codex`。专家的类型没装、另一种装了时，组队时改用另一种。Gemini（agy）不能当团队成员，所以没有 Gemini 专家 |
 | `description` | 一句话介绍，领导组队时靠它挑人 |
 | `role` | 默认职责，组队时可以改 |
-| `model` | 模型，例如 `opus`、`sonnet` |
+| `model` | 模型，例如 `opus`、`sonnet`；只在成员的类型和专家相同时生效，优先于设置页 `🤖 Models` 里按角色的默认，申请页上的 `Model` 再优先于它 |
+| `effort` | 思考强度：`low`、`medium`、`high`、`xhigh` 或 `max`；Claude 加 `--effort`，Codex 写进专家配置档的 `model_reasoning_effort`。和 `model` 一样只在类型相同时生效 |
 | `access` | 默认权限：`ask`、`auto` 或 `full`，组队时可以改 |
 | `architect` | `true` 表示它担任团队的架构，代替内置的 `架构`，例如 `集成负责人`。一般不用写 |
 
@@ -83,6 +84,7 @@
 | 技能 | 直接加载 | 直接加载，你原有的技能也在 |
 | `mcp.json` | 加载 | 加载 |
 | 模型 | 支持 | 支持 |
+| 强度（`effort`） | 支持 | 支持 |
 
 Codex 专家有一个自己的 Codex 目录，放在 `~/.local/state/agent-msg/codex/` 下：里面除了技能，都是指向 `~/.codex` 的软链接，所以登录、设置和对话记录都和你平时的 Codex 共用，在专家里确认的设置也会存进你的主配置。专长说明和 MCP 写在这个目录的配置档里，每次打开专家时重写；`${变量名}` 写的密钥由 Codex 从环境变量传给 MCP，不会写进配置档。
 

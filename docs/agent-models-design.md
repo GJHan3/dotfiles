@@ -311,3 +311,17 @@
 - sidebar.sh：Models 小节在 36 和 26 列下的行（按钮文字和档位），点 Change 展开、选一项后 team.json 写入；NO_COLOR 下的 `[ ]`。
 - 模型出错：假 agent 打印 “model … not found” 后退出 → 领导收到通知。
 - 相关检查：bootstrap/tests/syntax.sh、roles.sh、models.sh、team.sh、restore.sh、sidebar.sh、git diff --check。
+
+### 接口确认（测试 #1152 的提问）
+- `team model <提案号> <成员名> <model> <effort>`：只能由侧边栏面板发起（agent 发起报 only the user）。
+- 提案里每个成员有 `model`、`effort`（和 `modelSource`）字段。
+- pane 选项 `@agent_model`：Default 的成员**写字符串 "Default"**，不留空。原因：恢复时要区分“当时就是 Default”（恢复仍用 Default）和“旧存档没有记录”（按当前设置）。`@agent_effort` 同理，Default 写 "Default"。
+- 恢复时改用当前设置的说明：写在 restore 的输出里，并随恢复结果发给领导；测试检查二者之一即可。
+
+### 实现与设计的差异（研发 #1162，已接受）
+- 申请页模型单元格放在卡片已有行的右侧（卡片行数和 36 列可见性限制），不在“类型之后”。
+- 临时修改两条路：`team model` 写 state/model-once.json，open 请求里的 modelOnce 优先。
+- 恢复改用当前设置的说明只发给领导，不写 restore 的 stdout（侧边栏把 stdout 当领导面板号）。
+- 未做（后续）：出错后侧边栏成员行标红和 “Reopen with Default”；Settings 的 Default 行不显示 codex 自身默认。出错时通知领导并写 state/model-launches.jsonl 已做。
+- 启动后检查对所有 claude/codex 成员都做，进程退出也通知（写明“可能是模型或强度不能用”）。
+- haiku：本机 claude 内置文档把 haiku 列为别名，列入清单（tier 1），未做真实调用。

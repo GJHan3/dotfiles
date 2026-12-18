@@ -74,4 +74,26 @@ for expert in 架构 组长; do
     grep -Fq "$phrase" "${PROGRAM_DIR}/../../experts/${expert}/instructions.md" || fail "${expert} instructions lack: ${phrase}"
   done
 done
+# #1079: the role a member's model is chosen by (models.mjs roleKey, with the patterns of roles.mjs).
+# expect_key <label> <member as JavaScript> <key>: like expect_value, the member is a plain argument.
+expect_key() {
+  expect "$1" "$(MODULE="${PROGRAM_DIR}/models.mjs" MEMBER="$2" node --input-type=module -e '
+    const { roleKey } = await import(process.env.MODULE);
+    console.log(roleKey(new Function(`return (${process.env.MEMBER});`)()));' 2>&1)" "$3"
+}
+expect_key "the architect" "{ name: '架构', role: '设计', architect: true }" architect
+expect_key "the architect by its pane, whatever its name" "{ name: '小王', role: '设计接口', architect: true }" architect
+expect_key "the team lead" "{ name: '组长', role: '协调', lead: true }" lead
+expect_key "a team lead by its name" "{ name: '组长', role: '派活' }" lead
+for name in 研发 开发 前端开发; do expect_key "a developer: $name" "{ name: '$name', role: '写代码' }" developer; done
+for name in 测试 验证测试; do expect_key "a tester: $name" "{ name: '$name', role: '跑测试' }" tester; done
+for name in 审查 代码审查 reviewer; do expect_key "a reviewer: $name" "{ name: '$name', role: '看改动' }" reviewer; done
+for name in 界面审美 设计师 UI; do expect_key "a designer: $name" "{ name: '$name', role: '看界面' }" designer; done
+expect_key "the name first" "{ name: '测试', role: '检查研发的改动' }" tester
+expect_key "a neutral name: the role decides" "{ name: '小王', role: '负责测试' }" tester
+expect_key "a neutral name that reviews" "{ name: '小王', role: '审查改动' }" reviewer
+expect_key "nothing that says a role" "{ name: '小王', role: '写文档' }" other
+expect_key "nothing at all" "{}" other
+expect "reviewers in roles.mjs" "$(roles "REVIEWERS.test('代码审查') && !REVIEWERS.test('研发')")" true
+expect "designers in roles.mjs" "$(roles "DESIGNERS.test('界面审美') && !DESIGNERS.test('测试')")" true
 echo "agent-msg roles tests passed"

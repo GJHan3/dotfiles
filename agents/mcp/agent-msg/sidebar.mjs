@@ -14,6 +14,7 @@ import { freeSpace, loadJobs } from "./repo.mjs";
 import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, repoRows } from "./repo-view.mjs";
 import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
 import { reviewingNow } from "./reviewing.mjs";
+import { memberModelCell, modelPayload, modelsSection } from "./sidebar-models.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
 const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
@@ -517,7 +518,10 @@ function closedTeamRows(team, width) {
   const busy = reviveBusy;
   const rows = [
     { parts: [["text", `${ICONS.team} `], ["bold", clean(name)]], right: [giving(["dim", ` ${team.paused ? "paused " : ""}${new Date(saved).toLocaleString("sv-SE").slice(5, 16)}`], 1)] },
-    ...members.map(({ name, lead, architect, type, conversation }) => ({ parts: [[type, clean(name)], titles({ lead, architect }, width)], right: [["dim", conversation ? "" : " new"]] })),
+    ...members.flatMap((member) => {
+      const { cell, rows: below } = memberModelCell(member, width, `restore:${id}`);
+      return [{ parts: [[member.type, clean(member.name)], titles(member, width)], right: [["dim", member.conversation ? "" : " new"], ...cell] }, ...below];
+    }),
     ...wrapText(revived || "接着原来的对话打开，每人消耗一点额度。没做完的任务要重新派", noteWidth(width) - 4).map((text) => ({ parts: [[revived && !busy ? "bad" : "dim", text]] })),
     ...(busy ? [] : [{ parts: [button("danger", forgetting ? "! Delete?" : "! Delete")], act: () => forgetTeam(team), right: [button("primary", "Resume", { icon: ICONS.resume })], rightAct: () => revive(team) }]),
   ];
@@ -614,7 +618,7 @@ async function changeRole({ pane, role }, row) {
 async function settle(id, action, { team, members, isolate, mirror } = { members: [] }) {
   [teamStatus, teamBusy] = [action === "open" ? "opening…" : "refusing…", true];
   draw();
-  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), mirror: isolate ? mirror ?? "" : "", members: members.filter(({ on }) => on).map(({ name, type, role, dir, access, expert }) => ({ name, type, role, dir, access: accessFor(type, access), expert })) }));
+  const problem = await withInput(["team", action, String(id)], JSON.stringify({ team, isolate: Boolean(isolate), mirror: isolate ? mirror ?? "" : "", members: members.filter(({ on }) => on).map((member) => ({ name: member.name, type: member.type, role: member.role, dir: member.dir, access: accessFor(member.type, member.access), expert: member.expert, ...modelPayload(member, String(id)) })) }));
   [teamStatus, teamBusy] = [problem, false];
   if (!problem) deciding = undefined;
   draw();
@@ -782,6 +786,7 @@ function memberCard(member, width, remove) {
   giving(typeButton, 7, plain ? `[${typeLabels[type] ?? type}]` : ` ${typeLabels[type] ?? type} `);
   const title = titles({ lead, architect }, width);
   if (!title.step) giving(title, 8);
+  const model = memberModelCell(member, inside, String(deciding)); // on a row with room, see sidebar-models.mjs
   const rows = [
     {
       parts: [["text", `${on ? ICONS.checked : ICONS.unchecked} `], named([on ? "bold" : "dim", name]), title, ["text", " "], ["text", ICONS.edit, change("name")]],
@@ -792,12 +797,13 @@ function memberCard(member, width, remove) {
     ...roleLines.map((text) => ({ parts: [[role && on ? "text" : "dim", text]], act: change("role") })),
     { parts: [["text", `${ICONS.dir} `], [isDirectory(dir) ? "dim" : "bad", shortPath(dir, inside - 3)]], act: () => browse(member) },
     ...(!builtIn && (expertList.length || member.expert)
-      ? [{ parts: [["text", `${ICONS.expert} `], [member.expert ? "wait" : "dim", member.expert ? clean(member.expert) : "none"]], right: [button("secondary", member.expert ? "Change" : "Pick")], act: pick, rightAct: pick }]
-      : []),
+      ? [{ parts: [["text", `${ICONS.expert} `], named([member.expert ? "wait" : "dim", member.expert ? clean(member.expert) : "none"])], right: [...model.cell, ["text", " "], button("secondary", member.expert ? "Change" : "Pick", { act: pick })], act: pick, rightAct: pick }]
+      : builtIn ? [] : [{ parts: [["text", `${ICONS.auto} `]], right: model.cell }]),
+    ...model.rows,
     { parts: choices(access, (level) => Object.assign(member, { access: level, accessChosen: true })) },
     ...wrapText(text, inside).map((line) => ({ parts: [[style, line]] })),
   ];
-  if (builtIn) rows.splice(1, 0, ...wrapText(architect ? "团队自带，不能删除" : "删除后由架构兼任组长", inside).map((line) => ({ parts: [["dim", line]] })));
+  if (builtIn) rows.splice(1, 0, ...wrapText(architect ? "团队自带，不能删除" : "删除后由架构兼任组长", inside).map((line, at) => ({ parts: [["dim", line]], ...(at ? {} : { right: model.cell }) })));
   const [first, ...rest] = frame(rows, on ? "on" : "rule", on ? "onCard" : undefined);
   return [{ ...first, right: [...(remove ? [[on ? "on" : "rule", ` ${ICONS.remove} `]] : []), ...first.right], rightAct: remove }, ...rest];
 }
@@ -1049,6 +1055,7 @@ function buildSettings(height, width) {
     { parts: [["text", `  ${ICONS.team} `], ["bold", "Default access"]] },
     { parts: [["text", "  "], ...choices(defaultAccess(), setDefaultAccess)] },
     ...wrapText(text, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
+    ...modelsSection(width),
     ...promptRows(width),
     ...leaveRows(width),
     ...reviewRows(width),

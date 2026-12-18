@@ -193,6 +193,15 @@ if (process.env.FAKE_REVIEW) {
   });
 }
 
+// A model whose name has "missing" (--model or -m) is not there: like a real agent, it prints an
+// error and quits, and the pane is back at the shell.
+const args = process.argv.slice(2);
+const model = args.find((_, at) => ["--model", "-m"].includes(args[at - 1]));
+if (model?.includes("missing")) {
+  process.stdout.write(`Error: model "${model}" not found\r\n`);
+  process.exit(1);
+}
+
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdout.write("\x1b[?2004h" + inputPrompt());
