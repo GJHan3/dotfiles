@@ -5,7 +5,10 @@ collect_apt_manifest_row() {
   [[ "$kind" == apt ]] || return 0
   tool_selected "$name" || return 0
   platform_matches "$platform" || return 0
-  should_install_apt_package "$package" && APT_PACKAGES+=("$package")
+  # Not "a && b" as the last command: an installed package would return 1 and end bootstrap.
+  if should_install_apt_package "$package"; then
+    APT_PACKAGES+=("$package")
+  fi
 }
 
 run_ubuntu_release_installers() {
@@ -35,7 +38,10 @@ install_packages_ubuntu() {
   local -a APT_PACKAGES=()
 
   if tool_selected lazygit && [[ -f /etc/apt/sources.list.d/lazygit-team-ubuntu-release-jammy.list ]]; then
-    run_sudo rm -f /etc/apt/sources.list.d/lazygit-team-ubuntu-release-jammy.list
+    if ! run_sudo rm -f /etc/apt/sources.list.d/lazygit-team-ubuntu-release-jammy.list; then
+      print_warning "Old LazyGit PPA left" "Remove it by hand: sudo rm /etc/apt/sources.list.d/lazygit-team-ubuntu-release-jammy.list"
+      record_install_failure lazygit "could not remove the old LazyGit PPA"
+    fi
   fi
   ensure_nodesource_ubuntu
   if tool_selected node && should_install_apt_package nodejs; then
@@ -70,13 +76,19 @@ install_packages_ubuntu() {
   fi
   if tool_selected tailscale && need_cmd systemctl && need_cmd tailscale; then
     if ! systemctl is-enabled --quiet tailscaled 2>/dev/null || ! systemctl is-active --quiet tailscaled 2>/dev/null; then
-      run_sudo systemctl enable --now tailscaled 2>/dev/null || true
+      if ! run_sudo systemctl enable --now tailscaled 2>/dev/null; then
+        print_warning "tailscaled not running" "Start it by hand: sudo systemctl enable --now tailscaled"
+        record_install_failure tailscale "could not enable the tailscaled service"
+      fi
     fi
   fi
   refresh_command_paths
   if tool_selected fd && ! need_cmd fd && [[ -x /usr/bin/fdfind ]]; then
-    mkdir -p "${HOME}/.local/bin" || return 1
-    ln -sfn /usr/bin/fdfind "${HOME}/.local/bin/fd" || return 1
+    if ! { mkdir -p "${HOME}/.local/bin" && ln -sfn /usr/bin/fdfind "${HOME}/.local/bin/fd"; }; then
+      print_warning "fd not linked" "Link it by hand: ln -s /usr/bin/fdfind ~/.local/bin/fd"
+      record_install_failure fd "could not link fdfind as fd"
+    fi
   fi
   run_ubuntu_release_installers
+  return 0
 }

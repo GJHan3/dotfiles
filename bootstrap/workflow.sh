@@ -74,7 +74,7 @@ install_meslo_fonts() {
 }
 
 ensure_codex_xauthority_bridge() {
-  mkdir -p "${HOME}/.codex-home"
+  mkdir -p "${HOME}/.codex-home" || return 1
   ln -sfn "${HOME}/.Xauthority" "${HOME}/.codex-home/.Xauthority"
 }
 
@@ -83,11 +83,32 @@ default_shell_is_zsh() {
   [[ "${SHELL##*/}" == zsh && -x "$SHELL" ]]
 }
 
+# Without zsh the default shell stays as it is, and the zsh dotfiles do nothing until it is
+# installed. WARN after an installation, INFO after --link.
+warn_missing_zsh() {
+  local level=${1:-WARN}
+  if [[ "$level" == WARN ]]; then
+    print_warning "Default shell unchanged" "zsh is not installed, so the default shell was not changed."
+  else
+    print_status_header INFO "zsh is not installed"
+    printf '  The dotfiles are linked, but the zsh configuration does nothing until zsh is installed.\n'
+  fi
+  if [[ "$CURRENT_OS" == macos ]]; then
+    print_command_hint "Install:" "brew install zsh"
+  else
+    print_command_hint "Install:" "sudo apt-get install zsh"
+  fi
+  print_command_hint "Or:" "./bootstrap.sh --only zsh"
+}
+
 set_default_shell_to_zsh() {
   local zsh_path
+  if ! zsh_path="$(command -v zsh 2>/dev/null)" || [[ -z "$zsh_path" ]]; then
+    warn_missing_zsh WARN
+    return 0
+  fi
   [[ $INTERACTIVE -eq 1 ]] || return 0
   ! default_shell_is_zsh || return 0
-  zsh_path="$(command -v zsh)" || return 0
   if run_sudo chsh -s "$zsh_path" "$USER"; then
     print_status_header INFO "Default shell is now ${zsh_path}"
     print_command_hint "Change it back:" "chsh -s ${SHELL}"
@@ -110,13 +131,33 @@ ask_user_first() {
   print_status_header INFO "No more questions: the installation runs on its own from here."
 }
 
+# Whether git really runs. On a new Mac, /usr/bin/git only opens a window that offers to
+# install the command line tools.
+git_usable() {
+  if [[ "$CURRENT_OS" == macos ]]; then
+    xcode-select -p >/dev/null 2>&1 || return 1
+  fi
+  command_runs git --version
+}
+
 git_identity() {
-  # On a new Mac, git only opens a window that offers to install it.
-  [[ "$CURRENT_OS" != macos ]] || xcode-select -p >/dev/null 2>&1 || return 0
+  git_usable || return 0
   git config --global "$1" 2>/dev/null || true
 }
 
+print_git_identity_hint() {
+  [[ -z "${1:-}" ]] || print_command_hint "Run:" "git config --global user.name \"${1}\""
+  [[ -z "${2:-}" ]] || print_command_hint "Run:" "git config --global user.email \"${2}\""
+  [[ -n "${1:-}${2:-}" ]] || print_command_hint "Run:" "git config --global user.name \"<name>\" && git config --global user.email \"<email>\""
+}
+
 ask_git_identity() {
+  if ! git_usable; then
+    print_status_header INFO "Git identity skipped"
+    printf '  git is not available yet, so bootstrap does not ask for your name and email. Once git works, set them:\n'
+    print_git_identity_hint
+    return 0
+  fi
   if [[ -z "$(git_identity user.name)" ]]; then
     printf 'Git user.name (Enter to skip): '
     read -r GIT_NAME_ANSWER || true
@@ -128,8 +169,22 @@ ask_git_identity() {
 }
 
 configure_git_identity() {
-  [[ -z "$GIT_NAME_ANSWER" ]] || git config --global user.name "$GIT_NAME_ANSWER"
-  [[ -z "$GIT_EMAIL_ANSWER" ]] || git config --global user.email "$GIT_EMAIL_ANSWER"
+  local failed=0
+  [[ -n "$GIT_NAME_ANSWER$GIT_EMAIL_ANSWER" ]] || return 0
+  if ! git_usable; then
+    record_install_failure "Git identity" "git is not available"
+    print_warning "Git identity not set" "git is not available. Once it works, set the identity yourself:"
+    print_git_identity_hint "$GIT_NAME_ANSWER" "$GIT_EMAIL_ANSWER"
+    return 0
+  fi
+  if [[ -n "$GIT_NAME_ANSWER" ]] && ! git config --global user.name "$GIT_NAME_ANSWER"; then failed=1; fi
+  if [[ -n "$GIT_EMAIL_ANSWER" ]] && ! git config --global user.email "$GIT_EMAIL_ANSWER"; then failed=1; fi
+  if (( failed == 1 )); then
+    record_install_failure "Git identity" "git config --global failed"
+    print_warning "Git identity not set" "git config --global failed; check that ~/.gitconfig is writable, then run:"
+    print_git_identity_hint "$GIT_NAME_ANSWER" "$GIT_EMAIL_ANSWER"
+  fi
+  return 0
 }
 
 # Each tool should have one install source. Report other copies on PATH instead
@@ -221,7 +276,9 @@ print_post_install_notes() {
     printf '  If ping works but SSH hangs, verify sshd and port 22 on the target.\n'
     printf "  Read Tailscale's subnet-router guide before exposing a whole LAN.\n"
   else
-    print_missing_command_warning Tailscale tailscale "Private network access is unavailable until it is installed." "https://tailscale.com/download"
+    print_status_header INFO "Tailscale is optional"
+    printf '  Not installed by default.\n'
+    print_command_hint "Install:" "./bootstrap.sh --only tailscale"
   fi
   print_status_header INFO Font
   printf '  If Powerlevel10k icons look wrong, set the terminal font to MesloLGS NF.\n'

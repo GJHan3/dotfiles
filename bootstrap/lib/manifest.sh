@@ -20,6 +20,16 @@ manifest_has_tool() {
   return 1
 }
 
+# Tools that are installed only when asked for, with --only or --with (bootstrap/optional.tsv).
+tool_optional() {
+  local wanted=$1 name reason
+  while IFS='|' read -r name reason; do
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    [[ "$name" == "$wanted" ]] && return 0
+  done < "$OPTIONAL_MANIFEST"
+  return 1
+}
+
 validate_manifests() {
   local line_number=0 name kind package command health platform label fallback
   local tool dependencies dependency
@@ -58,6 +68,22 @@ validate_manifests() {
     return 1
   fi
 
+  if ! awk -F'|' '
+    !/^#/ && NF {
+      if (NF != 2) {
+        printf "Invalid optional manifest row %d: expected 2 fields, found %d.\n", NR, NF > "/dev/stderr"
+        invalid = 1
+      }
+      if (seen[$1]++) {
+        printf "Duplicate optional tool on row %d: %s.\n", NR, $1 > "/dev/stderr"
+        invalid = 1
+      }
+    }
+    END { exit invalid }
+  ' "$OPTIONAL_MANIFEST"; then
+    return 1
+  fi
+
   while IFS='|' read -r name kind package command health platform label fallback; do
     line_number=$((line_number + 1))
     [[ -z "$name" || "$name" == \#* ]] && continue
@@ -89,12 +115,22 @@ validate_manifests() {
       fi
     done
   done < "$DEPENDENCY_MANIFEST"
+
+  line_number=0
+  while IFS='|' read -r tool dependencies; do
+    line_number=$((line_number + 1))
+    [[ -z "$tool" || "$tool" == \#* ]] && continue
+    if ! manifest_has_tool "$tool"; then
+      echo "Unknown optional tool '${tool}' on optional row ${line_number}." >&2
+      return 1
+    fi
+  done < "$OPTIONAL_MANIFEST"
 }
 
 validate_tool_filters() {
   local values item
   local -a items=()
-  for values in "$ONLY_TOOLS" "$SKIP_TOOLS"; do
+  for values in "$ONLY_TOOLS" "$SKIP_TOOLS" "$WITH_TOOLS"; do
     [[ -z "$values" ]] && continue
     IFS=, read -r -a items <<<"$values"
     for item in "${items[@]}"; do
@@ -107,10 +143,38 @@ validate_tool_filters() {
   done
 }
 
+# Adds what the chosen tools need. With --only, --with joins the list (--only a --with b manages
+# just a and b). Without --only, the default tools are chosen already, so only optional tools that
+# --with needs are added to it. --skip always wins.
 expand_tool_dependencies() {
-  local tool dependencies dependency changed
-  local -a dependency_items=()
-  [[ -n "$ONLY_TOOLS" ]] || return 0
+  local tool dependencies dependency changed item
+  local -a dependency_items=() with_items=()
+  if [[ -n "$ONLY_TOOLS" && -n "$WITH_TOOLS" ]]; then
+    IFS=, read -r -a with_items <<<"$WITH_TOOLS"
+    for item in "${with_items[@]}"; do
+      csv_contains "$ONLY_TOOLS" "$item" || ONLY_TOOLS="${ONLY_TOOLS},${item}"
+    done
+  fi
+  if [[ -z "$ONLY_TOOLS" ]]; then
+    [[ -n "$WITH_TOOLS" ]] || return 0
+    changed=1
+    while (( changed == 1 )); do
+      changed=0
+      while IFS='|' read -r tool dependencies; do
+        [[ -z "$tool" || "$tool" == \#* ]] && continue
+        csv_contains "$WITH_TOOLS" "$tool" || continue
+        IFS=, read -r -a dependency_items <<<"$dependencies"
+        for dependency in "${dependency_items[@]}"; do
+          tool_optional "$dependency" || continue
+          if ! csv_contains "$SKIP_TOOLS" "$dependency" && ! csv_contains "$WITH_TOOLS" "$dependency"; then
+            WITH_TOOLS="${dependency},${WITH_TOOLS}"
+            changed=1
+          fi
+        done
+      done < "$DEPENDENCY_MANIFEST"
+    done
+    return 0
+  fi
   changed=1
   while (( changed == 1 )); do
     changed=0
@@ -128,12 +192,21 @@ expand_tool_dependencies() {
   done
 }
 
+# The one place that decides whether a tool is installed: --skip, then --only, then optional
+# tools unless --with names them.
 tool_selected() {
   local name=$1
   if [[ -n "$SKIP_TOOLS" ]] && csv_contains "$SKIP_TOOLS" "$name"; then
     return 1
   fi
-  [[ -z "$ONLY_TOOLS" ]] || csv_contains "$ONLY_TOOLS" "$name"
+  if [[ -n "$ONLY_TOOLS" ]]; then
+    csv_contains "$ONLY_TOOLS" "$name"
+    return
+  fi
+  if tool_optional "$name" && ! csv_contains "$WITH_TOOLS" "$name"; then
+    return 1
+  fi
+  return 0
 }
 
 platform_matches() {
@@ -149,11 +222,13 @@ for_each_manifest_tool() {
 }
 
 list_manifest_tools() {
-  local name kind package command health platform label fallback
-  printf '%-20s %-8s %-10s %-36s %s\n' NAME KIND PLATFORM PACKAGE LABEL
+  local name kind package command health platform label fallback default
+  printf '%-20s %-8s %-10s %-8s %-36s %s\n' NAME KIND PLATFORM DEFAULT PACKAGE LABEL
   while IFS='|' read -r name kind package command health platform label fallback; do
     [[ -z "$name" || "$name" == \#* ]] && continue
-    printf '%-20s %-8s %-10s %-36s %s\n' "$name" "$kind" "$platform" "$package" "$label"
+    default=yes
+    if tool_optional "$name"; then default=no; fi
+    printf '%-20s %-8s %-10s %-8s %-36s %s\n' "$name" "$kind" "$platform" "$default" "$package" "$label"
   done < "$TOOLS_MANIFEST"
 }
 
@@ -168,5 +243,25 @@ print_install_plan() {
   print_status_header INFO "Dry-run installation plan for ${CURRENT_OS}"
   printf '  %-20s %-8s %-34s %s\n' NAME KIND PACKAGE LABEL
   for_each_manifest_tool print_plan_row
+  print_optional_left_out
   printf '\n  No commands were executed.\n'
+}
+
+# Optional tools for this platform that this plan leaves out, and how to add them.
+print_optional_left_out() {
+  local name reason tool kind package command health platform label fallback left=""
+  while IFS='|' read -r name reason; do
+    [[ -z "$name" || "$name" == \#* ]] && continue
+    tool_selected "$name" && continue
+    csv_contains "$left" "$name" && continue
+    while IFS='|' read -r tool kind package command health platform label fallback; do
+      [[ "$tool" == "$name" ]] || continue
+      if platform_matches "$platform"; then
+        left="${left:+${left},}${name}"
+        break
+      fi
+    done < "$TOOLS_MANIFEST"
+  done < "$OPTIONAL_MANIFEST"
+  [[ -n "$left" ]] || return 0
+  printf '\n  Not installed by default: %s (add with --with %s)\n' "${left//,/, }" "$left"
 }

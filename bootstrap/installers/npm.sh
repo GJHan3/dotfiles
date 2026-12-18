@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 
+# Without npm there is nothing to set up here; each npm CLI that is selected then reports its own
+# failure (install_npm_global_package). A failure here is reported and bootstrap goes on.
 ensure_npm_user_prefix() {
   need_cmd npm || return 0
 
-  mkdir -p "${HOME}/.npm-global" || return 1
-  npm config set prefix "${HOME}/.npm-global" --location=user 2>/dev/null || true
+  if ! mkdir -p "${HOME}/.npm-global"; then
+    (( NPM_PREFIX_FAILED == 1 )) && return 0 # reported once
+    NPM_PREFIX_FAILED=1
+    record_install_failure "npm prefix" "could not create ${HOME}/.npm-global"
+    print_warning "npm prefix not set" "Check that ${HOME} is writable (ls -ld ${HOME}); npm CLIs cannot be installed under ~/.npm-global until then."
+    return 0
+  fi
+  if ! npm config get prefix 2>/dev/null | grep -qxF "${HOME}/.npm-global" &&
+    ! npm config set prefix "${HOME}/.npm-global" --location=user 2>/dev/null; then
+    # This run still uses it (NPM_CONFIG_PREFIX), but npm i -g in a new shell would not.
+    print_warning "npm prefix not saved" "Save it by hand: npm config set prefix ~/.npm-global --location=user"
+  fi
   export NPM_CONFIG_PREFIX="${HOME}/.npm-global"
 
   prepend_path_if_dir "${HOME}/.npm-global/bin"
@@ -64,7 +76,8 @@ install_npm_global_package() {
   local package=$1 label=$2 command=$3 health=${4:-} registry installed_cmd
   local -a health_args=()
 
-  ensure_npm_user_prefix || return 1
+  ensure_npm_user_prefix
+  [[ -d "${HOME}/.npm-global" ]] || return 1 # reported by ensure_npm_user_prefix
   refresh_command_paths || return 1
   if ! need_cmd npm; then
     echo "Skipping ${label} install: npm is not available." >&2

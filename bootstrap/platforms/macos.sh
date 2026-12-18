@@ -95,8 +95,10 @@ install_packages_macos() {
     BREW_BIN=/opt/homebrew/bin/brew
   elif [[ -x /usr/local/bin/brew ]]; then
     BREW_BIN=/usr/local/bin/brew
-  else
-    BREW_BIN="$(command -v brew)"
+  elif ! BREW_BIN="$(command -v brew)"; then
+    print_warning "Homebrew not found" "It was installed, but brew is not on PATH; open a new terminal and run bootstrap again."
+    record_install_failure homebrew "brew not found after installation"
+    return 0
   fi
 
   if [[ $UPDATE_ONLY -eq 1 ]]; then
@@ -117,4 +119,5 @@ install_packages_macos() {
   run_optional_step im-select install_im_select_macos "$BREW_BIN"
   run_optional_step SSHFS install_sshfs_macos "$BREW_BIN"
   run_optional_step Tailscale install_tailscale_macos
+  return 0
 }
