@@ -407,3 +407,23 @@ B. 不再静默跳过：
 
 ## 完成标准（本任务也按新规则，只跑相关项）
 syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试文件、integration.sh、roles.sh（专家文件改了）、`git diff --check`。不跑全套。
+
+# 设计：修 CI 的 ShellCheck 和 Ubuntu 20.04 容器 job（任务 #914）
+
+## 1. ShellCheck
+- 本机用测试专用的临时 ShellCheck：从 koalaman/shellcheck 官方 GitHub Release 动态取最新版的 linux.x86_64 静态包，解到 scratch 目录，只通过 PATH 前置使用；不 sudo、不进 ~/.local/bin。
+- 修掉 `shellcheck -S error` 报的全部问题；不改 syntax.sh 的判定。确需 `# shellcheck disable=SCxxxx` 时只加在那一行上并写原因。
+- 文件边界：agents/mcp/agent-msg/tests/sidebar.sh 和 sidebar.mjs 属于界面重设计团队，若报错在那里，只记录，不改，回复里列出交给领导转。
+
+## 2. focal 容器 job
+- actions/setup-node 装的 Node（来自 actions/node-versions 的构建）在 glibc 2.31 上退出 127；bootstrap 自己的兜底（nodejs.org 官方 tar，必要时 unofficial-builds glibc-217）在 20.04 容器里已验证能跑（#828）。
+- 改法：去掉 setup-node，改为在容器里运行 `./bootstrap.sh --only node`（走 requirements.tsv 的 install_node_official_tarball，版本动态解析），再 `echo "$HOME/.local/bin" >> "$GITHUB_PATH"` 并 `node --version`。这样 CI 同时验证了 20.04 上的 Node 兜底安装。注释写清为什么不用 setup-node。
+- 若 `--only node` 在容器 root 下有问题（HOME、sudo），优先修 bootstrap 让它在 root 下也能工作，而不是在 CI 里绕开；无法修时再考虑直接 source 调用 install_node_official_tarball，并回复说明。
+- 验证：本机 docker ubuntu:20.04 按 ci.yml 的步骤（root、DEBIAN_FRONTEND/TZ、先装前提再复制仓库）跑一遍：安装前提 → `./bootstrap.sh --only node` → syntax.sh → smoke.sh → `./bootstrap.sh --dry-run`；用完删容器。可以给 bootstrap/tests/ubuntu-focal.sh 加一个 `--ci` 模式复现这几步（测试成员的文件，由测试成员加）。
+
+## 分工
+- 研发：ShellCheck 报的源文件（除 sidebar.sh/sidebar.mjs）、.github/workflows/ci.yml、bootstrap/ 下实现（若需修 root 下的问题）。
+- 测试：bootstrap/tests/ 下的测试脚本（syntax.sh 的判定不改；ubuntu-focal.sh 加 --ci）。
+
+## 完成标准（相关测试）
+带临时 ShellCheck 的 syntax.sh 通过（报告 warning 数）；smoke.sh；ubuntu-focal.sh --ci（容器内按 CI 步骤）通过；git diff --check。
