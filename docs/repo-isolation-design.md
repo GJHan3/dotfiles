@@ -942,3 +942,15 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 分工：repo.mjs、team.mjs → 研发；tests/fake-agent.mjs 和验证 → 测试。断言一律不放宽。
 
 实现：19e95be、b56c45d（研发）、4a4cd3b（测试）。与上面的不同：open 在 spawn **之前**再写一次任务文件，存下 settle 返回的申请（原来靠 spawn 之后那次写）；这时工作进程还没起来，仍然只有一个写者。测试在本机 pty 里复现了结束标记被切开后回车全部失效，修好后十种切法和逐字节输入都和整块输入一致；CI 没记录当次的实际切分位置。
+
+## 17. CI 修复：macOS 上投递越来越慢（#1290）
+
+§16 第 2 条的推断（粘贴结束标记被切开或被丢）被诊断 run 50391468866（分支 diag/repo隔离-macos-paste）否定：假组长每次都完整收到 `\e[200~…\e[201~`，从没处于“粘贴中”；但从粘贴到回车的间隔一条比一条长（0.5、0.9、1.4、3.6、7.4、13.5、17、29 秒），「解析」那条通知粘贴进去后回车始终没来。history 里也没有 stuck，只是 deliver 一直没跑完。
+
+根因（产品问题）：agent-msg.sh `box_text()` 用 `rest=${ABOVE//[!$'\n']/}` 数光标上面有几行。这个替换对多字节文本是平方级的：本机 bash 5.1、C.UTF-8 下，屏幕上 10/40/89 行中文分别要 24/314/1675 毫秒（macOS 的 runner 更慢）。deliver 粘贴后每 0.2 秒 `read_screen && holds` 一次（最多 20 次），按回车后 `submitted` 又每 0.2 秒查一次（最多 15 次），每次都走 box_text，屏幕被中文填满后一条消息就要几十秒。真实用户的面板满是中文时同样会慢，不只是测试问题。
+
+修法：parse_screen 已经读到光标行号 y，把它存成 `CURSOR_Y`，box_text 用 `cursor=$((CURSOR_Y + 2))`，不再对整屏做替换（ABOVE 每行前面一个换行，换行数正好是 y）。其余逻辑不变。
+
+验证：新增测试 tests/box-speed.sh：私有 tmux 里一个 300×120 的面板写满中文、光标在最后的输入框，`agent-msg.sh` 的 read_screen+holds 跑 10 次总共少于 2 秒；旧代码应明显超过（先在旧代码上看到失败）。ci.yml 把它加进 main 组。
+
+分工：agent-msg.sh → 研发（agent-msg.sh 也被投递修复队改过，本次只动 parse_screen 和 box_text 两处）；tests/box-speed.sh → 测试；ci.yml → 架构。
