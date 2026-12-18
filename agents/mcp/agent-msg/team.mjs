@@ -219,8 +219,8 @@ async function propose(leader, from) {
   const top = root || repo;
   const shared = Boolean(top) && (await panes()).some((other) => other.agent_lead && other.team_name && other.team_name !== team && other.dir && inside(other.dir, top));
   const worktree = there.length ? await show(there[0].pane, "#{@team_worktree}").catch(() => "") : "";
-  const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted, repo, dirty, shared, worktree, workspace });
-  console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.`);
+  const { id, replaced = [] } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: oneLine(goal, 500), team, there: there.map(({ name }) => name), members: wanted, repo, dirty, shared, worktree, workspace });
+  console.log(`Proposal #${id} is shown to the user in the agent-msg sidebar. Nothing is open yet: the user can change it, approve it, or refuse it. Tell the user to look there and end your turn. You get a message with the decision.` + replaced.map((old) => `\n这条申请替换了你之前的「${old.team}」申请（#${old.id}），那条已作废。`).join(""));
 }
 
 // What a team in a repo workspace has to know: where it works, what it must not do, and how to

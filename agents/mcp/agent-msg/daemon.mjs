@@ -280,10 +280,11 @@ async function runDaemon() {
       const proposal = { id: state.next++, time: Date.now(), tmux, lead, from, dir, goal, team, there, members, repo, dirty, shared, worktree, workspace, companion };
       // A companion proposal (the integration team) and one of the leader do not replace each other.
       const replaced = (other) => other.tmux === tmux && other.lead === lead && Boolean(other.companion) === Boolean(companion);
+      const old = state.proposals.filter(replaced);
       state.proposals = [...state.proposals.filter((other) => !replaced(other)), proposal];
       useServer(tmux);
       save();
-      return answer({ id: proposal.id });
+      return answer({ id: proposal.id, replaced: old.map(({ id, team }) => ({ id, team })) });
     }
     if (request.action === "settle") {
       const proposal = state.proposals.find(({ id, tmux }) => id === request.id && tmux === request.tmux);
