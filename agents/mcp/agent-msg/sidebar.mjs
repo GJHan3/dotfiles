@@ -1386,7 +1386,9 @@ function draw() {
   const built = picking ? buildExperts(height, width) : browsing ? buildBrowser(proposal.dir, height, width) : proposal ? buildTeam(proposal, height, width) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, width);
   rows = built.map((row) => compact(row, width));
   const floor = color.floor ? `\x1b[${color.floor}m` : ""; // also behind the last column and below the rows
-  const screen = `\x1b[H${rows.map((row) => `${line(row, width)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
+  // After a resize (shown is empty), clear first: tmux may keep half of a wide character from
+  // the old width, which would then hide a character that is written over it.
+  const screen = `${shown ? "" : "\x1b[2J"}\x1b[H${rows.map((row) => `${line(row, width)}${floor}\x1b[K\x1b[0m`).join("\r\n")}${floor}\x1b[J\x1b[0m`;
   if (screen !== shown) process.stdout.write(screen);
   shown = screen;
 }
