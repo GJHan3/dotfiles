@@ -47,6 +47,16 @@ if [[ -n "$glued" ]]; then
   failed=1
 fi
 
+# In "${name/pattern/replacement}", bash 3.2 keeps the backslash of "\/" in the replacement, so
+# "${a/x/b\/c}" gives "b\/c" there and "b/c" elsewhere. Put such a replacement in a variable.
+escaped="$(perl -ne 'print "$ARGV:$.: $_" if !/^\s*#/ && /\$\{[A-Za-z_][A-Za-z0-9_]*\/\/?(?:\\.|[^\/}])*\/(?:\\.|[^}])*?\\\//; close ARGV if eof' \
+  ${shell_files[@]+"${shell_files[@]}"} ${bash_files[@]+"${bash_files[@]}"})"
+if [[ -n "$escaped" ]]; then
+  printf '%s\n' "$escaped" >&2
+  echo 'an escaped "\/" in the replacement of ${name/.../...}: put the replacement in a variable, or bash 3.2 keeps the backslash' >&2
+  failed=1
+fi
+
 if command -v shellcheck >/dev/null; then
   shellcheck -S error "${shell_files[@]}" || failed=1
   warnings="$(shellcheck -S warning -f gcc "${shell_files[@]}" || true)"

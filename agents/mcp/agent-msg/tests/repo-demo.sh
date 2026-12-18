@@ -107,7 +107,8 @@ check_members() {
     done
   done
   for project in kernel-demo buildroot-demo app lib docs boards/foo tools; do
-    path="$tree/${project/boards\//board\/}"
+    to=board/ # in a variable: bash 3.2 would keep the backslash of "\/" here
+    path="$tree/${project/boards\//$to}"
     [[ "$(git -C "$path" branch --show-current)" == team/演示 ]] || fail "wrong branch in $project"
     grep -Fxq "$demo_mirror/$project.git/objects" "$path/.git/objects/info/alternates" || fail "wrong alternate in $project"
   done
