@@ -488,3 +488,16 @@ team.sh 的失败（§11 之后的复核）暴露出一个真问题：`tmux/.tmu
 - 文档：docs/agent-msg.md 写明新机器 `git pull` 后要跑 `./bootstrap.sh --link`。
 
 分工：`tmux/.tmux.conf` 和 docs/agent-msg.md 由研发改（这次交给 repo隔离 团队）；测试文件由测试成员写；CI 由架构加。
+
+## 13. repo 工作区隔离默认开启（#799）
+
+用户要求：领导在 repo 工作区里申请团队时，申请页的 `📦 repo 工作区` 默认 `🟢 on`。
+
+定下的做法：
+- **什么时候默认 on**：申请里有 `workspace`、没有 `workspace.problem`、领导不在团队自己的 repo 工作区里（`worktree` 为空）、也不是给已有团队加人（`there` 为空）时。领导在申请里明确写了 `isolate: false` 时尊重它。其余情况不变：读不出工作区时显示原因、不能开；已在团队工作区里显示那一行；加人时不显示开关。用户仍可以点成 off，off 时团队和领导共用目录。
+- **只改 repo**：git 隔离的默认值（`proposal.isolate ?? proposal.shared`）不变。实现只在 `repoIsolation()` 里：用 `draft.repoDefault` 记住“已经按 repo 的默认值设过一次”，第一次画这条申请时把 `draft.isolate` 设成 true；之后完全听用户的点击。不动 `buildTeam()` 里那一行（其他团队也在改 sidebar.mjs）。
+- **镜像**：默认 on 时，上次用过、对这个 manifest 地址仍然有效的镜像照旧自动带上（已有逻辑，`repoMirrors[url]`）。没有可用镜像时开关仍是 on，镜像行下面的提示从 dim 改成 wait 色，并加图标 `ICONS.wait`（🔔），NO_COLOR 下靠图标区分：`🔔 没选镜像：会从服务器完整下载，更慢、更占空间`。不替用户选目录，不阻止 Open。
+- **为什么没有镜像也默认 on**：隔离保护的是领导的工作区。共用时成员的提交、切分支和构建输出会直接落在领导的 repo 工作区里，事后很难分开。没有镜像只是慢和占空间，提示写在 Open 上方，用户看得到，可以点 off 或选镜像，代价是可见、可撤回的。反过来，没有镜像时默认 off，用户很容易没注意就让团队在自己的工作区里改，损失不可见、不好撤回。
+- **不受影响**：已经打开的团队、可恢复的团队（不经过申请页）。
+- **测试**（测试成员，加在 `tests/repo-screens.sh`，或新文件 `tests/repo-default.sh`，由测试成员定）：repo 工作区申请页默认 on；有可用镜像时默认带上；没有镜像时 on，镜像提示行是 wait 色且有 🔔；点 off 后 Open，团队和领导共用目录、没有同步卡片；有 `workspace.problem` 时仍不能开；git 工作区申请默认值不变。26/36/60 列和 NO_COLOR 下对齐。修之前会失败。
+- **文档**：docs/agent-msg.md 的 repo 一节写默认 on 和没镜像的提示；“怎么试”第 3 步去掉手动打开开关的说法。
