@@ -113,6 +113,8 @@ expect "send answers an open question" "$(msg send --from %2 one:claude ok)" 'Re
 shown="$(printf '# 标题\n- **粗体** ✅\n![图](a.png)\n' | node "${PROGRAM_DIR}/markdown.mjs" | sed $'s/\e\\[[0-9;]*m//g')"
 expect "Markdown" "$shown" '• 粗体 ✅'
 expect "Markdown image" "$shown" '[图片] 图 (a.png)'
+# The icons of the sidebar, wrapText and NO_COLOR, which need no tmux.
+node "${PROGRAM_DIR}/tests/markdown.mjs" || fail "the tests of markdown.mjs and the icons"
 for text in '✅' '⚠️' '👨‍👩‍👧' '中'; do
   expect "width of $text" "$(MODULE="${PROGRAM_DIR}/markdown.mjs" CHAR="$text" node --input-type=module -e 'const { widthOf } = await import(process.env.MODULE); console.log(widthOf([["text", process.env.CHAR]]))')" 2
 done
@@ -167,14 +169,23 @@ mouse() { # mouse <button> [row] [column]: press and release
 }
 click() { # click <text> [column]: on the row that shows it; "at" is where the text starts
   local row column="${2:-5}"
-  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1)"
-  [[ -n "$row" ]] || fail "no '$1' in the sidebar"
+  row="$(tmux capture-pane -p -t "$sidebar" | grep -nF -- "$1" | head -1 | cut -d: -f1 || true)"
+  [[ -n "$row" ]] || fail "no '$1' in the sidebar: $(tmux capture-pane -p -t "$sidebar")"
   [[ "$column" != at ]] || column="$(tmux capture-pane -p -t "$sidebar" | sed -n "${row}p" | TEXT="$1" node -e '
     const line = require("fs").readFileSync(0, "utf8");
     const before = line.slice(0, line.indexOf(process.env.TEXT));
     console.log([...before].reduce((sum, char) => sum + (/[\u2e80-\uffef]|\p{Emoji_Presentation}/u.test(char) ? 2 : 1), 0) + 2);')"
   mouse 0 "$row" "$column"
 }
+# Every row fits the sidebar, the edges of cards are in one column, and so is what stands at the
+# right side of rows.
+aligned() { # aligned <what>
+  local problems
+  sleep 1 # it draws again after a change of its size
+  problems="$(tmux capture-pane -p -t "$sidebar" | node "${PROGRAM_DIR}/tests/screen.mjs" "$(tmux display-message -p -t "$sidebar" '#{pane_width}')" "$1")" ||
+    fail "$1 is misaligned: ${problems}"$'\n'"$(tmux capture-pane -p -t "$sidebar")"
+}
+row_with() { tmux capture-pane -p -t "$sidebar" | grep -F -- "$1" | head -n 1; }
 # "最近消息" is folded until it is clicked: no messages, and ▸ on its line.
 folded() {
   local i
@@ -183,22 +194,34 @@ folded() {
     sleep 0.2
   done
   tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '▸' || fail "the messages are not folded: $(tmux capture-pane -p -t "$sidebar")"
-  [[ "$(tmux capture-pane -p -t "$sidebar")" != *'#5 回复'* ]] || fail "folded messages are shown"
+  [[ "$(tmux capture-pane -p -t "$sidebar")" != *'#5 💬 回复'* ]] || fail "folded messages are shown"
 }
 unfold() {
   click '最近消息'
   wait_for "$sidebar" '▾'
 }
 open_sidebar
-wait_for "$sidebar" '● codex'
-wait_for "$sidebar" '📁 two'
-wait_for "$sidebar" '└ 🪟 0:主窗口'
+wait_for "$sidebar" '🟢 codex'
+wait_for "$sidebar" '💼 two'
+wait_for "$sidebar" '└ 📍 0:主窗口'
 wait_for "$sidebar" '└ 🪟 1:副窗口'
 tmux kill-pane -t "$extra"
-wait_for "$sidebar" '└ ● 审查 50% #S'
+wait_for "$sidebar" '└ 🟢 审查 50% #S'
+aligned "the tree at 36 columns"
+[[ "$(row_with '📍 0:主窗口')" == *here* ]] || fail "the window here does not say so: $(row_with '📍 0:主窗口')"
+[[ "$(row_with '🟢 codex')" == *idle* ]] || fail "an idle agent does not say so: $(row_with '🟢 codex')"
+# A wide sidebar fills the rows of windows and agents with dots.
+tmux resize-pane -t "$sidebar" -x 60
+wait_for "$sidebar" '·'
+aligned "the tree at 60 columns"
+[[ "$(row_with '🟢 codex')" == *'·'*idle ]] || fail "no dots in a wide row: $(row_with '🟢 codex')"
+[[ "$(row_with '📍 0:主窗口')" == *'·'*here ]] || fail "no dots in a wide row: $(row_with '📍 0:主窗口')"
+tmux resize-pane -t "$sidebar" -x 36
+aligned "the tree at 36 columns again"
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'·'*idle* ]] || fail "dots in a narrow sidebar"
 folded
 unfold
-wait_for "$sidebar" '✓ #5 回复'
+wait_for "$sidebar" '✅ #5 💬 回复'
 # An update of the program restarts the sidebar in its pane, with the messages folded again.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
 touch "${PROGRAM_DIR}/markdown.mjs"
@@ -211,24 +234,24 @@ tmux resize-window -t one: -y 24 # room for a few messages only
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 sleep 0.5
 unfold
-wait_for "$sidebar" '✓ #5 回复'
-[[ "$(tmux capture-pane -p -t "$sidebar")" != *'条更新的'* ]] || fail "the wheel paged folded messages"
-[[ "$(tmux capture-pane -p -t "$sidebar")" != *'#1 提问'* ]] || fail "the list is not longer than the pane"
+wait_for "$sidebar" '✅ #5 💬 回复'
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'^ 5 new'* ]] || fail "the wheel paged folded messages"
+[[ "$(tmux capture-pane -p -t "$sidebar")" != *'#1 ❓ 提问'* ]] || fail "the list is not longer than the pane"
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
-wait_for "$sidebar" '#1 提问'
-wait_for "$sidebar" '条更新的'
-click '#1 提问'
-wait_for "$sidebar" '← 返回'
-wait_for "$sidebar" '✓ sent'
+wait_for "$sidebar" '#1 ❓ 提问'
+wait_for "$sidebar" '^ 5 new'
+click '#1 ❓ 提问'
+wait_for "$sidebar" '🔙 Back'
+wait_for "$sidebar" '✅ sent'
 wait_for "$sidebar" '第二行'
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'**'* ]] || fail "Markdown is shown as it is"
-mouse 0 1 30
-wait_for "$sidebar" '已复制'
+click '📎 Copy' at
+wait_for "$sidebar" '✅ Copied'
 expect "copy" "$(tmux show-buffer)" $'第一行 "引号" $HOME\n**第二行**'
 mouse 0
-wait_for "$sidebar" '条更新的'
-click '条更新的' at
-wait_for "$sidebar" '✓ #5 回复'
+wait_for "$sidebar" '^ 5 new'
+click '^ 5 new' at
+wait_for "$sidebar" '✅ #5 💬 回复'
 tmux resize-window -t one: -A
 expect "sidebar focus" "$layout" "$(tmux display-message -p -t one: '#{pane_id}') "
 msg sidebar one:
@@ -239,7 +262,7 @@ tmux send-keys -t %0 work Enter
 wait_for %0 'esc to interrupt'
 expect "working" "$(msg list --from %1)" '%0    codex   working codex'
 open_sidebar
-wait_for "$sidebar" '◐ codex'
+wait_for "$sidebar" '⏳ codex'
 expect "message to a working agent" "$(msg tell --from %1 codex 工作中)" 'No reply is expected'
 wait_for %0 '<<GOT [agent-msg 通知'
 expect "working is over" "$(msg list --from %1)" '%0    codex   ready   codex'
@@ -249,7 +272,9 @@ tmux send-keys -t %0 dialog Enter
 wait_for %0 'Run this?'
 expect "queue" "$(msg send --from %1 codex 排队中)" 'queued: one:codex'
 open_sidebar
-wait_for "$sidebar" '○ codex'
+wait_for "$sidebar" '🔔 codex'
+[[ "$(row_with '🔔 codex')" == *wait ]] || fail "an agent that waits for the user does not say so: $(row_with '🔔 codex')"
+aligned "the tree with an agent that waits"
 wait_for "$sidebar" '排队中 1'
 msg sidebar one:
 expect "reply while the other is blocked" "$(msg send --from %0 claude 不受影响)" 'sent to one:claude'
@@ -287,7 +312,7 @@ export AGENT_MSG_EXPIRE=120
 open_sidebar
 wait_for "$sidebar" '最近消息'
 folded
-tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '✗ ' || fail "no ✗ for an expired message: $(tmux capture-pane -p -t "$sidebar")"
+tmux capture-pane -p -t "$sidebar" | grep -F '最近消息' | grep -qF '❌ ' || fail "no ❌ for an expired message: $(tmux capture-pane -p -t "$sidebar")"
 msg sidebar one:
 
 expect "agents cannot reset" "$(TMUX="$(tmux display-message -p '#{socket_path},#{pid},0')" TMUX_PANE=%0 msg reset)" 'only the user'
@@ -391,8 +416,8 @@ wait_for "$sidebar" '💻 gpu'
 sleep 4
 msg sidebar one: # nobody looks at this window, so only opening it refreshes the list
 open_sidebar
-wait_for "$sidebar" '📁 blog'
-wait_for "$sidebar" '● reviewer'
+wait_for "$sidebar" '💼 blog'
+wait_for "$sidebar" '🟢 reviewer'
 # Agents opened through ssh in a pane here: one without tmux is listed with the local agents,
 # and a tmux session there leads to the pane.
 mkdir "${TEST_DIR}/pane"
@@ -439,8 +464,8 @@ open_sidebar
 sleep 2 # opening it only asks for the list
 msg sidebar one:
 open_sidebar
-wait_for "$sidebar" '● ssh 44 · gpu'
-wait_for "$sidebar" '↗ 窗口 0 面板'
+wait_for "$sidebar" '🟢 ssh 44 · gpu'
+wait_for "$sidebar" '-> 0.'
 tmux kill-pane -t "$ssh_pane"
 # The program there is updated while the connection is open: the next call uses the new one.
 bridges() { pgrep -f "${remote}/.local/share/agent-msg/daemon.mjs bridge" || true; }
@@ -463,24 +488,36 @@ wait_card() {
   fail "the card of $1 does not say $2: $(tmux capture-pane -p -t "$sidebar")"
 }
 # Choosing another machine by mouse asks first, and shows why it failed.
-click '选择机器'
-wait_card gpu '已启用'
+# Without colors, buttons and switches are in brackets, and work the same.
+msg sidebar one:
+tmux set-environment -g NO_COLOR 1
+open_sidebar
+wait_for "$sidebar" '➕ Machine'
+click '➕ Machine'
+wait_card gpu '🟢 on'
+wait_card gpu '[🟢 on]'
+wait_card nas '[⚪ off]'
+[[ "$(tmux capture-pane -e -p -t "$sidebar")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(tmux capture-pane -e -p -t "$sidebar" | head -n 5 | cat -v)"
+aligned "the machines at 36 columns"
 click ' nas '
-wait_for "$sidebar" '确定连接'
+wait_for "$sidebar" 'Connect'
 [[ "$(choices)" == *'off nas'* ]] || fail "a machine was chosen without a confirmation"
+wait_for "$sidebar" '[Connect]'
+aligned "a machine to connect"
 touch "${TEST_DIR}/down"
-click '确定连接' 28
+click 'Connect' at
 wait_for "$sidebar" 'connection refused'
 rm "${TEST_DIR}/down"
 click ' nas '
-wait_for "$sidebar" '确定连接'
-click '确定连接' 28
-wait_card nas '已启用'
+wait_for "$sidebar" 'Connect'
+click 'Connect' at
+wait_card nas '🟢 on'
 click ' nas '
-wait_card nas '未启用'
-click '返回'
+wait_card nas '⚪ off'
+click '🔙 Back'
 wait_for "$sidebar" '等待回复'
 msg sidebar one:
+tmux set-environment -gu NO_COLOR
 cmp "${PROGRAM_DIR}/mcp.mjs" "${remote}/.local/share/agent-msg/mcp.mjs" || fail "an outdated copy was not updated"
 expect "ask another machine" "$(msg ask --from %2 gpu/blog:reviewer '远程问题')" 'sent to gpu/blog:reviewer'
 far_wait %1 '远程问题'

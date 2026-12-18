@@ -98,6 +98,52 @@ choose_after() {
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
 }
+# Click on a text in a row of the screen.
+click_row() { # <row> <text>
+  local column
+  column="$(view | sed -n "${1}p" | MODULE="${PROGRAM_DIR}/markdown.mjs" TEXT="$2" node --input-type=module -e '
+    const { readFileSync } = await import("node:fs");
+    const { widthOf } = await import(process.env.MODULE);
+    const line = readFileSync(0, "utf8");
+    if (line.includes(process.env.TEXT)) console.log(widthOf([["text", line.slice(0, line.indexOf(process.env.TEXT))]]) + 1);')"
+  [[ -n "$column" ]] || fail "no '$2' in row $1: $(view)"
+  screen send-keys -t screen -l $'\e[<0;'"${column};${1}M"
+  screen send-keys -t screen -l $'\e[<0;'"${column};${1}m"
+  sleep 0.5
+}
+# The sidebar in the window on the screen, and what it shows.
+sidebar_pane() { t list-panes -s -t work -F '#{window_active}#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == "11" { print $2; exit }'; }
+shown() { t capture-pane -p -t "$(sidebar_pane)"; }
+row_of() { shown | grep -nF -- "$1" | head -n 1 | cut -d: -f1 || true; } # the first row with a text
+# Every row fits, the edges of cards are in one column, and so is what stands at the right side.
+aligned() { # aligned <what> [edges]: with "edges", what is at the right side of rows is not checked
+  local pane problems
+  sleep 1 # it draws again after a change
+  pane="$(sidebar_pane)"
+  problems="$(t capture-pane -p -t "$pane" | node "${PROGRAM_DIR}/tests/screen.mjs" "$(t display-message -p -t "$pane" '#{pane_width}')" "$1" 0 "${2:-}")" ||
+    fail "$1 is misaligned: ${problems}"$'\n'"$(t capture-pane -p -t "$pane")"
+}
+# Click on a text in the first row of the sidebar that has another one, too.
+click_in_row() { # <text of the row> <text to click>
+  local pane="" place=""
+  for _ in $(seq 50); do # it may still be drawn
+    pane="$(sidebar_pane)"
+    [[ -z "$pane" ]] || ! place="$(t capture-pane -p -t "$pane" | MODULE="${PROGRAM_DIR}/markdown.mjs" ROW="$1" TEXT="$2" AT="$(t display-message -p -t "$pane" '#{pane_left} #{pane_top}')" node --input-type=module -e '
+    const { readFileSync } = await import("node:fs");
+    const { widthOf } = await import(process.env.MODULE);
+    const { ROW, TEXT, AT } = process.env;
+    const [left, top] = AT.split(" ").map(Number);
+    const lines = readFileSync(0, "utf8").split("\n");
+    const y = lines.findIndex((line) => line.includes(ROW) && line.includes(TEXT));
+    if (y < 0) process.exit(1);
+    console.log(`${left + widthOf([["text", lines[y].slice(0, lines[y].indexOf(TEXT))]]) + 1};${top + y + 1}`);')" || break
+    sleep 0.2
+  done
+  [[ -n "$place" ]] || fail "no row with '$1' and '$2': $(view)"
+  screen send-keys -t screen -l $'\e[<0;'"${place}M"
+  screen send-keys -t screen -l $'\e[<0;'"${place}m"
+  sleep 0.5
+}
 # Wait until the box for a text is open and shows it, so that it reads the keys.
 wait_box() {
   local i pane
@@ -130,18 +176,25 @@ expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open
 
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
 expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')")")" 'Nothing is open yet'
-click '查看并决定'
+click 'Review'
 wait_for '组队申请'
 wait_for '3 / 3 人'
 # The architect comes first and leads; it cannot be left out.
-wait_for '架构 ★ 🏛'
+wait_for '架构 ⭐📐'
 wait_for '团队自带，不能删除'
-click '✓ 架构'
+aligned "the proposal at 36 columns"
+t resize-pane -t "$(sidebar_pane)" -x 26
+aligned "the proposal at 26 columns"
+t resize-pane -t "$(sidebar_pane)" -x 36
+wait_for '🔓 full'
+# A card of a member has 7 rows at most.
+(( $(shown | awk '/^╭/ { inside = 1; rows = 0; next } /^╰/ { if (rows > most) most = rows; inside = 0 } inside { rows++ } END { print most + 0 }') <= 7 )) || fail "a card of a member has more than 7 rows: $(shown)"
+click '✅ 架构'
 sleep 0.5
 expect "the architect stays" "$(view)" '3 / 3 人'
-click '✓ 审查'
+click '✅ 审查'
 wait_for '2 / 3 人'
-click '审查 '
+click '⬜ 审查'
 wait_for '3 / 3 人'
 # A role is changed in a box that closes with a click elsewhere.
 click '写登录接口'
@@ -152,30 +205,28 @@ screen send-keys -t screen -l $'\e[<0;20;40M'
 screen send-keys -t screen -l $'\e[<0;20;40m'
 wait_for '写登录接口和页面'
 # A member can be removed; the last card has the lowest button.
-click '＋ 加一个成员'
+click '➕ Member'
 wait_for '4 / 4 人'
 wait_for '还没有职责'
-place="$(view | awk '/✕ ╮/ { line = NR } END { print line }')"
-screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
-screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
+place="$(view | awk '/➖ ╮/ { line = NR } END { print line }')"
+click_row "$place" '➖'
 wait_for '3 / 3 人'
 # A team lead that only coordinates can be added; it leads then, and the architect leads again
 # when it is removed.
-click '＋ 加专门的组长'
+click '➕ Lead'
 wait_for '4 / 4 人'
-wait_for '组长 ★'
-[[ "$(view)" != *'架构 ★'* ]] || fail "two leads"
-place="$(view | awk '/✕ ╮/ { line = NR } /组长 ★/ { print line; exit }')"
-screen send-keys -t screen -l $'\e[<0;197;'"${place}M"
-screen send-keys -t screen -l $'\e[<0;197;'"${place}m"
+wait_for '组长 ⭐'
+[[ "$(view)" != *'架构 ⭐'* ]] || fail "two leads"
+place="$(view | awk '/➖ ╮/ { line = NR } /组长 ⭐/ { print line; exit }')"
+click_row "$place" '➖'
 wait_for '3 / 3 人'
-wait_for '架构 ★ 🏛'
+wait_for '架构 ⭐📐'
 # The directory is picked in a list, or typed. This one would run a command if tmux expanded it.
-click '📂 '
+click '│ 📂'
 wait_for '的工作目录'
-click '上一级'
-click '领导的目录'
-click '✎ 输入路径'
+click '🔼 ..'
+click 'Leader dir'
+click '📝 Type path'
 wait_box "/"
 screen send-keys -t screen C-u
 screen send-keys -t screen -l 没有这里
@@ -183,23 +234,27 @@ screen send-keys -t screen Enter
 wait_for '没有这个目录'
 click '📁 接口#(touch ran)'
 wait_for '没有子目录'
-click '选这里'
-wait_for '改团队名'
+click 'Use this'
+wait_for '📝 Rename'
+# A long directory takes one row, shortened in the middle.
+[[ "$(shown | grep -F '│ 📂' | grep -F '接口')" == *'…'* ]] || fail "a long directory is not shortened: $(shown)"
+[[ "$(shown | grep -F '│ 📂' | grep -cF '接口')" == 1 ]] || fail "a directory takes more than one row: $(shown)"
+aligned "the cards with a long directory"
 # Members decide themselves when to ask, unless the user chooses otherwise; a lead cannot
 # give them more in its proposal.
 wait_for '有风险时才问'
 [[ "$(view)" != *'什么都不问'* ]] || fail "a lead gave a member full access"
-choose_after 'codex ⇄' '🔓 完全'
+choose_after 'codex >' '🔓 full'
 wait_for '什么都不问'
 # The architect may run as Codex, and the team gets another name.
-click 'claude ⇄'
-wait_for '架构 ★ 🏛'
-click '改团队名'
+click 'claude >'
+wait_for '架构 ⭐📐'
+click '📝 Rename'
 wait_box "登录"
 screen send-keys -t screen -l 组
 screen send-keys -t screen Enter
-wait_for '团队 登录组'
-click '打开 3 个'
+wait_for '👥 登录组'
+click '🚀 Open 3'
 for _ in $(seq 100); do
   list="$(msg list --all)"
   [[ "$(grep -c 'role: ' <<<"$list")" != 3 ]] || break
@@ -211,8 +266,20 @@ expect "team lead" "$list" 'team: 登录组 (lead)'
 expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
-wait_for '架构 ★ 🏛'
+wait_for '架构 ⭐📐'
 wait_for '全队待命' # the simulated agents are all idle
+aligned "the tree with a team at 36 columns"
+[[ "$(shown)" != *'⭐lead'* ]] || fail "titles in words in a narrow sidebar: $(shown)"
+(( $(row_of '全队待命') < $(row_of '开发-') )) || fail "全队待命 is not above the members: $(shown)"
+# A wide sidebar has the titles in words, the role beside the name, and dots up to the state.
+t resize-pane -t "$(sidebar_pane)" -x 60
+wait_for '⭐lead'
+wait_for '📐arch'
+aligned "the tree with a team at 60 columns"
+[[ "$(shown | grep -F '开发-')" == *写登录接口*'·'*idle ]] || fail "a wide row of a member: $(shown | grep -F '开发-')"
+t resize-pane -t "$(sidebar_pane)" -x 36
+sleep 1
+[[ "$(shown)" != *'⭐lead'* ]] || fail "titles in words after the sidebar is narrow again"
 [[ ! -e "${TEST_DIR}/ran" ]] || fail "a name ran a command"
 named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
 # first: a member, second: the lead (the architect, as Codex), reviewer: a Codex member
@@ -258,11 +325,11 @@ plan "$second" "$steps" >/dev/null
 list="$(msg list --all)"
 expect "the leader sees it" "$(grep -A2 'leader of: 登录组' <<<"$list")" 'plan: 1/3 steps done'
 expect "what happens now" "$list" 'now: 开发在写接口'
-wait_for '◐ 写登录接口'
+wait_for '⏳ 写登录接口'
 click '1/3'
 wait_for '看现有的用户模块'
 expect "the goal" "$(view)" '目标 加上登录功能'
-click '← 返回'
+click '🔙 Back'
 wait_for '👥 1:登录组'
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
@@ -275,8 +342,8 @@ expect "a team lead for an open team" "$(propose %0 "{\"team\":\"登录组\",\"g
 
 # Refusing opens nothing, and the lead is told.
 propose %0 "$(team 支付 "$one")" >/dev/null
-click '查看并决定'
-click '拒绝'
+click 'Review'
+click '🚫 Refuse'
 for _ in $(seq 50); do [[ "$(t capture-pane -p -J -S - -t %0)" != *用户没有批准组队* ]] || break; sleep 0.2; done
 expect "refusal" "$(t capture-pane -p -J -S - -t %0)" '用户没有批准组队'
 [[ "$(t list-panes -t 登录组 -F x | grep -c x)" == 3 ]] || fail "a refused member was opened"
@@ -294,9 +361,9 @@ expect "the member is told" "$(t capture-pane -p -J -S - -t "$reviewer")" '用�
 
 # New members join the window of their team, and get a number when it has the name already.
 propose %0 "$(more 登录组 "$(member 审查 claude 写二)")" >/dev/null
-click '查看并决定'
+click 'Review'
 wait_for '团队加人申请'
-click '打开 1 个'
+click '🚀 Open 1'
 for _ in $(seq 100); do [[ "$(t list-panes -t 登录组 -F x | grep -c x)" != 4 ]] || break; sleep 0.2; done
 sleep 1
 expect "names of new members" "$(t list-panes -t 登录组 -F '<#{@pane_name}>')" '<审查-2>'
@@ -306,12 +373,12 @@ expect "the team lead is told" "$(t capture-pane -p -J -S - -t "$second")" '来�
 
 # A second team of the same leader can have the same names.
 propose %0 "$(team 支付 "$(printf '{"name":"审查","expert":"代码审查"}')" "$(member 甲 codex 写四)")" >/dev/null
-click '查看并决定'
+click 'Review'
 # The default changes from automatic to full access, and applies to this proposal, too.
 wait_for '默认'
-choose_after '组队申请' '🔓 完全'
+choose_after '组队申请' '🔓 full'
 for _ in $(seq 50); do ! grep -q '"full"' "${XDG_CONFIG_HOME}/agent-msg/team.json" 2>/dev/null || break; sleep 0.1; done
-click '打开 3 个'
+click '🚀 Open 3'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 支付 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 other="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n 's/ 审查$//p')"
@@ -338,8 +405,8 @@ printf '{"mcpServers":{"db":{"command":"dbtool","env":{"DB_TOKEN":"${DB_TOKEN}"}
 printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" # not for agy
 [[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
 propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家"}]}' >/dev/null
-click '查看并决定'
-click '打开 2 个'
+click 'Review'
+click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n 's/ 资料:库专家$//p')"
@@ -361,7 +428,15 @@ expect "the own team comes first" "$(msg ask --from "$member_of_team" 审查 问
 for _ in $(seq 12); do last="$(msg tell --from %0 支付:审查 x)"; done
 expect "no limit in a team" "$last" 'sent to'
 # Between other agents they are; the user changes the limit and clears the counts in the sidebar.
-click '⚙ 设置'
+click '🔧 Settings'
+wait_for '30 条'
+aligned "the settings at 36 columns"
+# Narrow, the buttons keep only their icons, and the rows still fit.
+t resize-pane -t "$(sidebar_pane)" -x 26
+aligned "the settings at 26 columns"
+[[ "$(shown)" != *Edit* ]] || fail "words on buttons in a narrow sidebar: $(shown)"
+t resize-pane -t "$(sidebar_pane)" -x 36
+wait_for '📝 Edit'
 click '30 条'
 wait_box '30'
 screen send-keys -t screen C-u
@@ -372,7 +447,7 @@ expect "the new limit" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"messa
 for _ in 1 2 3; do last="$(msg tell --from "$member_of_team" 资料 x)"; done
 expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
 wait_for '已到上限'
-click '清零'
+click '🔄 Reset'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
 repo="${TEST_DIR}/仓库"
@@ -383,12 +458,12 @@ git -C "$repo" -c user.email=t@t -c user.name=t commit -q -m first
 leader2="$(t new-window -P -F '#{pane_id}' -t work: -c "$repo" "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
 sleep 1
 propose "$leader2" "$(team 隔离组 "$(member 开发 claude 写代码)")" >/dev/null
-click '查看并决定'
-wait_for 'git 隔离'
-[[ "$(view)" != *'已隔离'* ]] || fail "isolated without being asked, with nobody else in the repository"
-click 'git 隔离'
-wait_for '已隔离'
-click '打开 2 个'
+click 'Review'
+wait_for 'git 独立工作区'
+[[ "$(view)" != *'🟢 on'* ]] || fail "isolated without being asked, with nobody else in the repository"
+click 'git 独立工作区'
+wait_for '🟢 on'
+click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 隔离组 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 expect "the work tree of the team" "$(t display-message -p -t "$(named 隔离组:开发)" '#{pane_current_path}')" '/隔离组'
@@ -397,19 +472,71 @@ expect "its branch" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
 # A team in a work tree of its own does not get in the way, so the next one starts in the directory of
 # the leader. Once a team works there, isolating is suggested to the next.
 propose "$leader2" "$(team 第二组 "$(member 写手 claude 写文档)")" >/dev/null
-click '查看并决定'
-wait_for 'git 隔离'
-[[ "$(view)" != *'已隔离'* ]] || fail "isolated although the other team is in a work tree of its own"
-click '打开 2 个'
+click 'Review'
+wait_for 'git 独立工作区'
+[[ "$(view)" != *'🟢 on'* ]] || fail "isolated although the other team is in a work tree of its own"
+click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 第二组 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 expect "the directory of the leader" "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" '仓库'
 [[ "$(t display-message -p -t "$(named 第二组:写手)" '#{pane_current_path}')" != *worktrees* ]] || fail "not asked to isolate, but in a work tree"
+# Without colors, buttons and switches are in brackets, cards have no shadows, and clicks work the same.
+t set-environment -g NO_COLOR 1
+for pane in $(t list-panes -a -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }'); do t kill-pane -t "$pane"; done
 propose "$leader2" "$(team 第三组 "$(member 甲 claude 写文档)")" >/dev/null
-click '查看并决定'
-wait_for 'git 隔离'
-wait_for '已隔离'
-click '拒绝'
+click '[Review]'
+wait_for 'git 独立工作区'
+wait_for '[🟢 on]'
+wait_for '[🚀 Open 2]'
+[[ "$(t capture-pane -e -p -t "$(sidebar_pane)")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$(sidebar_pane)" | head -n 5 | cat -v)"
+[[ "$(shown)" != *'▀'* ]] || fail "shadows with NO_COLOR: $(shown)"
+aligned "the proposal without colors"
+click '[🚀 Open 2]'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 第三组 (lead)'* ]] || break; sleep 0.2; done
+expect "opened without colors" "$(msg list --all)" 'team: 第三组 (lead)'
+t set-environment -gu NO_COLOR
+sleep 2 # opening a team switches to its leader
+t select-window -t work:0
+msg sidebar work:0 >/dev/null # with colors again
+# A team is paused after a confirmation, resumed, and deleted with a second click.
+wait_for ':资料'
+click_in_row '资料' 'Pause'
+wait_for '! Pause'
+aligned "the confirmation to pause"
+click 'Cancel'
+sleep 0.5
+[[ "$(shown)" != *'! Pause'* ]] || fail "the confirmation stays after Cancel"
+expect "not paused by Cancel" "$(msg list --all)" 'team: 资料 (lead)'
+click_in_row '资料' 'Pause'
+click '! Pause'
+for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
+[[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || fail "the team was not paused"
+wait_for '可恢复的团队'
+for _ in $(seq 50); do [[ "$(shown)" == *':资料'* ]] || break; sleep 0.2; done
+[[ "$(shown)" != *':资料'* ]] || fail "a paused team stays in the tree: $(shown)"
+[[ "$(shown | grep -F '👥 资料')" == *'👑 + 2 人'*Resume* ]] || fail "the paused team: $(shown)"
+aligned "a team to resume"
+# Resume on the folded row unfolds it; the one in the card opens the team.
+click_in_row '👥 资料' 'Resume'
+wait_for '! Delete'
+# Its words at the right end one column further right than its buttons, as in the design.
+aligned "an unfolded team to resume" edges
+click_in_row '! Delete' 'Resume'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
+expect "resumed by a click" "$(msg list --all)" 'team: 资料 (lead)'
+sleep 1
+click_in_row '资料' 'Pause'
+click '! Pause'
+for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
+wait_for '👑 + '
+click_in_row '👑 + ' '资料'
+wait_for '! Delete'
+click '! Delete'
+wait_for '! Delete?'
+expect "kept after one click" "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" '资料'
+click '! Delete?'
+for _ in $(seq 50); do [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" == *'"资料"'* ]] || break; sleep 0.2; done
+[[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *'"资料"'* ]] || fail "the team was not deleted"
 # Gemini can lead a team.
 gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
 sleep 1
