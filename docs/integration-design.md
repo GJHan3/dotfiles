@@ -48,11 +48,12 @@
 | `agents/mcp/agent-msg/daemon.mjs` | 研发 | propose 处理：白名单加 `companion`；替换规则见 §4.3 |
 | `agents/mcp/agent-msg/agent-msg.sh` | 研发 | `PROGRAM_FILES` 加 `integration.mjs`；`send` 末尾加完成钩子，见 §5.4。别的不改 |
 | `agents/mcp/agent-msg/mcp.mjs` | 研发 | `propose_team` 的 description 加两句，见 §5.5 |
+| `agents/mcp/agent-msg/sidebar.mjs` | 研发 | 只改 `proposals()` 一处：companion 申请排在领导自己的申请后面，见 §4.3 |
 | `docs/agent-msg.md` | 研发 | 新增“### 集成验证团队”一节，放在“### 暂停和恢复团队”之前 |
 | `.github/workflows/ci.yml` | 研发 | Ubuntu 和 macOS 两处加跑 `tests/integration.sh` |
 | `agents/mcp/agent-msg/tests/integration.sh`（新）及 `tests/` 下其他文件 | 测试 | 全部新测试 |
 
-两个人不改同一个文件。研发不改 `tests/`，测试只改 `tests/`。sidebar.mjs、archive.mjs、repo.mjs 不改；需要改先问架构。
+两个人不改同一个文件。研发不改 `tests/`，测试只改 `tests/`。archive.mjs、repo.mjs 不改；需要改先问架构。
 
 ## 4. 数据和格式
 
@@ -103,6 +104,8 @@ daemon.mjs propose 的替换规则改为：
 const replaced = (other) => other.tmux === tmux && other.lead === lead && Boolean(other.companion) === Boolean(companion);
 state.proposals = [...state.proposals.filter((other) => !replaced(other)), proposal];
 ```
+
+侧边栏列申请卡片时，companion 申请排在其他申请后面（稳定排序，其余顺序不变）：用户点开的第一张应该是领导刚申请、正在等的那个团队，连带的集成团队不急。
 
 ### 4.4 状态文件 `<state>/integration.json`
 
