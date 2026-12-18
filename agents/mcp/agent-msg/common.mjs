@@ -11,6 +11,10 @@ const directory = dirname(realpathSync(fileURLToPath(import.meta.url)));
 export const script = join(directory, "agent-msg.sh");
 export const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 export const file = (name) => join(stateDir, name);
+// The sender of the notices that agent-msg sends for the user's choices in the sidebar. Its
+// old name stays in the history, so code that knows notices by their sender checks both.
+export const SYSTEM_SENDER = "AI Hub";
+export const SYSTEM_SENDERS = [SYSTEM_SENDER, "AI中心"];
 export const socketPath = file("daemon.sock");
 export const EXPIRE_MS = Number(process.env.AGENT_MSG_EXPIRE || 1800) * 1000;
 export const NOT_READY = 75; // exit status of "agent-msg.sh deliver" when it should be retried
@@ -105,7 +109,7 @@ export function compose({ id, type, replyTo, route, body, machine, system }) {
       `完成后用 agent-msg 的 send_message 工具回复：type=reply，reply_to=${id}。没有这个工具就运行：agent-msg reply ${id} "内容"`,
       "不能回复时，请在这里告诉你的用户原因。",
     );
-  else if (system) lines.push(typeof system === "string" ? system : "这是用户在 AI中心里的操作，由程序转达。");
+  else if (system) lines.push(typeof system === "string" ? system : "这是用户在 AI Hub 里的操作，由程序转达。");
   else lines.push(`发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户。`);
   return lines.join("\n");
 }

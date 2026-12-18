@@ -1525,7 +1525,7 @@ async function shouldQuit(info) {
 let wasAlone = false;
 async function markAlone(alone) {
   if (alone === wasAlone) return;
-  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? `${ICONS.center} AI中心 · q hide` : `${ICONS.center} AI中心`]);
+  const done = await run("tmux", ["set-option", "-p", "-t", own, "@pane_name", alone ? `${ICONS.center} AI Hub · q hide` : `${ICONS.center} AI Hub`]);
   if (done !== null) wasAlone = alone; // else the next round tries again
 }
 

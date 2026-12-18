@@ -4,7 +4,7 @@
 // last terminal instead, made larger where needed so that each member has at least
 // MIN_WIDTH x MIN_HEIGHT, and follows the terminals again once one is attached.
 // The members of a team window are kept the same size, in a grid that depends only on their
-// number, with the AI中心 pane at the right as it is. Once the user drags a border or splits
+// number, with the AI Hub pane at the right as it is. Once the user drags a border or splits
 // a pane there, the window is left as it is.
 
 import { execFile } from "node:child_process";
@@ -133,7 +133,7 @@ export async function arrangeTeam(tmux, window, { force = false } = {}) {
   if (panes.some(({ team, sidebar }) => !team && !sidebar)) return byUser === "1" ? undefined : markUser();
   const members = panes.filter(({ team }) => team).map(({ pane }) => pane);
   if (!members.length) return;
-  // @agent_msg_arranged: "<situation> sidebar=<width of the AI中心 pane, or -> <layout>". The width
+  // @agent_msg_arranged: "<situation> sidebar=<width of the AI Hub pane, or -> <layout>". The width
   // of the sidebar is kept apart because it changes without the user touching the members: the
   // sidebar sets it back to its width after a narrow window, and the members beside it change too.
   // So a new width of the sidebar arranges the members again, and only another layout with the

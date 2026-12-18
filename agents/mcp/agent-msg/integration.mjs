@@ -104,7 +104,7 @@ export async function offerIntegration({ server, leader, from, dir, team, isolat
   ];
   const { id } = await requestOrStart({ action: "propose", tmux: server, lead: leader, from, dir, goal: INTEGRATION_GOAL, team: INTEGRATION_TEAM, there: [], members, repo: "", dirty: false, shared: false, worktree: "", companion: true });
   updateState((state) => (state.offered[key] = Date.now()));
-  return `\n这是你的第一个隔离团队，agent-msg 按默认流程连带提出了「${INTEGRATION_TEAM}」团队（申请 #${id}），由用户在 AI中心里决定：它常驻，在合并前统一验证各团队完成的分支，告诉你能不能合；合并仍由你和用户决定。不要自己再申请它；用户没批准的话，以后有两条以上分支要合时会再提醒你。`;
+  return `\n这是你的第一个隔离团队，agent-msg 按默认流程连带提出了「${INTEGRATION_TEAM}」团队（申请 #${id}），由用户在 AI Hub 里决定：它常驻，在合并前统一验证各团队完成的分支，告诉你能不能合；合并仍由你和用户决定。不要自己再申请它；用户没批准的话，以后有两条以上分支要合时会再提醒你。`;
 }
 
 // What a git repository merges into: main, else master, else its current branch.
@@ -206,7 +206,7 @@ export async function onTeamDone({ server, pane, report, tell }) {
   }
   const waiting = `同一仓库现在有 ${pending.length} 条分支等待合并：\n${list}\n`;
   if (found.paused) {
-    if (!(await sent(leader, name, `${waiting}「${INTEGRATION_TEAM}」团队暂停着，请用户在 AI中心恢复它，恢复后把上面的分支交给它。`))) return "failed";
+    if (!(await sent(leader, name, `${waiting}「${INTEGRATION_TEAM}」团队暂停着，请用户在 AI Hub 的 🔁 Resume 页里恢复它，恢复后把上面的分支交给它。`))) return "failed";
     return record("paused");
   }
   const reminded = await sent(

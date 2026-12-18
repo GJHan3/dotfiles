@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A local repo demo for trying the team workspace isolation of AI中心 by hand: local bare
+# A local repo demo for trying the team workspace isolation of AI Hub by hand: local bare
 # "remotes", a manifest repository, a mirror and a synced leader workspace, all under
 # REPO_DEMO_DIR (default ~/repo-demo). Uses only the local git-repo clone of the tests; never
 # touches the network, the git global config, ~/.config/agent-msg or ~/.ssh.
@@ -36,7 +36,7 @@ safe_dir() {
 sha1() {
   if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi
 }
-# The team workspaces AI中心 made for this demo: see workspacePath in repo.mjs.
+# The team workspaces AI Hub made for this demo: see workspacePath in repo.mjs.
 team_base() {
   local root
   root="$(cd "$DEMO_DIR/workspace" 2>/dev/null && pwd -P)" || return 1
@@ -222,7 +222,7 @@ setup() {
   echo "下一步："
   echo "  1. 在自己的 tmux 里新开一个窗口：cd $DEMO_DIR/workspace/kernel-demo"
   # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
-  echo "  2. 开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”；在 AI中心 的申请卡片上点 Review，"
+  echo "  2. 开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”；在 AI Hub 的申请卡片上点 Review，"
   echo "     镜像选 $DEMO_DIR/mirror，再点 Open。"
   # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
   echo "完整步骤见 docs/agent-msg.md 的“repo 工作区隔离 / 怎么试”。"
@@ -286,12 +286,12 @@ status() {
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if [[ -z "$found" ]]; then
-      echo "AI中心 为这个演示建的团队工作区："
+      echo "AI Hub 为这个演示建的团队工作区："
       found=1
     fi
     printf '  %s（%s）\n' "$dir" "$(size "$dir")"
   done < <(teams)
-  [[ -n "$found" ]] || echo "AI中心 还没有为这个演示建团队工作区"
+  [[ -n "$found" ]] || echo "AI Hub 还没有为这个演示建团队工作区"
 }
 
 clean() {
@@ -311,13 +311,13 @@ clean() {
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if [[ -z "$listed" ]]; then
-      echo "AI中心 为这个演示建的团队工作区（不自动删：可能还有团队在用；它们借用演示镜像，删了演示目录就不能再同步）："
+      echo "AI Hub 为这个演示建的团队工作区（不自动删：可能还有团队在用；它们借用演示镜像，删了演示目录就不能再同步）："
       listed=1
     fi
     printf '  %s（%s）\n' "$dir" "$(size "$dir")"
   done < <(teams)
   if [[ -n "$listed" ]]; then
-    echo "先在 AI中心 里暂停或关掉这些团队，再自己删："
+    echo "先在 AI Hub 里暂停或关掉这些团队，再自己删："
     while IFS= read -r dir; do
       [[ -n "$dir" ]] && printf "  rm -rf -- '%s' '%s.sync.log'\n" "$dir" "$dir"
     done < <(teams)
