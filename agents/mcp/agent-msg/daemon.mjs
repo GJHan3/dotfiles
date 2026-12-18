@@ -19,6 +19,7 @@ import { followServers } from "./size.mjs";
 import { dropGone } from "./waiting.mjs";
 import { watchPrompts } from "./prompts.mjs";
 import { createRounds } from "./retro.mjs";
+import { checkRound } from "./rules.mjs";
 
 const PROTOCOL = 2; // raise it when the lines sent between two machines change; agent-msg.sh compares it
 const REPLY_MS = 5000; // how long a sender waits before it is told "queued"
@@ -260,6 +261,7 @@ async function runDaemon() {
   const { tick, remind, busy } = createDelivery(store, remote, (request) => submit(request, () => {}));
   submit = createSubmit(store, tick);
   store.rounds = createRounds(store, (request) => submit(request, () => {})); // retrospectives, see retro.mjs
+  store.afterRound = (round) => checkRound(round); // whether the rules shown in it help
   watchPrompts(store, submit); // confirmation boxes that members wait at
   let socketInode;
 

@@ -113,6 +113,26 @@ const tools = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
+    name: "propose_rule",
+    description:
+      "Only for a team lead, and only after write_retro said that rules may be proposed for that round (at most 3 for it): propose a rule for the team members, one short sentence that would have helped in this round. The user accepts, changes or rejects it in AI中心; only members opened after that get it, below their rules of permission. A rule can never widen permissions, skip the user's approval, or touch secrets: such rules are refused. agent-msg then checks whether it helps by its target metric, and suggests to the user to revoke it when it does not.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        round: { type: "string", description: "The round of the retrospective, such as 1f0c…-613." },
+        roles: { type: "array", minItems: 1, items: { type: "string", enum: ["lead", "architect", "developer", "tester", "all"] }, description: "Whom it is for." },
+        text: { type: "string", description: "The rule, one sentence of at most 120 characters, in the language of the user." },
+        target: { type: "string", enum: ["duration", "messages", "stuck", "stuck_max", "failed", "prompts", "prompt_max", "reminded", "manual", "blocked", "rule_chars"], description: "The metric of the facts that it should make lower." },
+        refs: { type: "array", minItems: 1, items: { type: "string" }, description: "What in this round it comes from: #12 for a message, E3 for an event, or a commit." },
+        replaces: { type: "string", description: "A rule in force that it takes the place of, such as R2; needed when a role has 10 rules or 1500 characters of them already." },
+        from,
+      },
+      required: ["round", "roles", "text", "target", "refs"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
     name: "propose_team",
     description:
       "Propose to open a team of other AI agents that works for you, the leader, on a project. One member is the team lead: you give it the whole task, it divides the work among the members, checks it, and reports to you once. The user sees the proposal in the sidebar, may change it, and decides; nothing opens before that, and you get a message with the decision. " +
@@ -188,6 +208,7 @@ async function call(name, args = {}) {
   if (name === "list_agents") return run(["list", ...self, ...(args.hosts === true ? ["--hosts"] : args.all === true ? ["--all"] : [])]);
   if (name === "list_experts") return run(["experts"]);
   if (name === "update_team_plan") return run(["plan", ...self], JSON.stringify({ now: args.now, steps: args.steps }));
+  if (name === "propose_rule") return run(["rules", ...self, "propose"], JSON.stringify({ round: args.round, roles: args.roles, text: args.text, target: args.target, refs: args.refs, replaces: args.replaces }));
   if (name === "write_retro") return run(["retro", ...self, "write"], JSON.stringify({ round: args.round, items: args.items }));
   if (name === "answer_prompt") {
     if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");

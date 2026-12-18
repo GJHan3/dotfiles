@@ -16,6 +16,7 @@ import { arrangeTeam, fitTeamWindow } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { BUILDROOT_ENV, KIND, alive, checkMirror, findWorkspace, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
+import { briefingRules, rulesFor } from "./rules.mjs";
 
 // How to start one with a first message ($1), and how to go on with a conversation ($2). The
 // arguments from the fourth on set up an expert, see experts.mjs.
@@ -240,6 +241,17 @@ function repoBriefing({ root, path, branch }, lead) {
     .join("\n");
 }
 
+// The rules that the user accepted for the roles of a member, see rules.mjs. openMembers marks the
+// pane with them (@agent_rules), so that a round knows which rules its members had.
+function shownRules(member) {
+  let rules = [];
+  try {
+    rules = rulesFor(member);
+  } catch {} // a broken rules.json must not keep a team from opening
+  member.rules = rules.map(({ id }) => id);
+  return rules;
+}
+
 // What a member reads first. The user has seen the goal and all the roles.
 function briefing(member, { goal, dir: project, from }, team, all) {
   const { name, role, dir, lead, architect } = member;
@@ -277,6 +289,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
           "如果你负责测试：在组长指定的最终提交上跑，结果注明提交号、每个测试的最后一行和退出码。同一台机器同时只跑一套全套测试：开跑前用 ps 看有没有别的 tests/*.sh 在跑，有就等它结束。",
         ]),
     "不要超出你的职责。权限规则不变，需要用户确认的仍然要等用户确认。职责可能会改，用 agent-msg 的 list_agents 可以看到最新的。",
+    briefingRules(shownRules(member)),
     `现在还没有任务：不要查看或修改文件，只回复“已就绪”，然后等待${lead ? "领导" : "组长"}派活。`,
   ]
     .filter(Boolean)
@@ -317,11 +330,13 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
   if (beside) await fitTeamWindow(tmux, beside, count);
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
-    const options = { "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
-    const pane = await openAgent(member, text(member), place, options).catch(async (error) => {
+    delete member.rules;
+    const body = text(member); // sets member.rules when it is a briefing
+    const options = { "@agent_rules": member.rules?.join(" "), "@pane_name": member.name, "@agent_role": member.role, "@agent_lead": leader, "@team_name": team, "@team_lead": member.lead ? "1" : "", "@team_architect": member.architect ? "1" : "", "@team_id": id, "@team_worktree": member.worktree };
+    const pane = await openAgent(member, body, place, options).catch(async (error) => {
       if (!beside || !/no space/i.test(error.message)) throw error;
       await tmux("select-layout", "-t", beside, "tiled"); // room for one more until all are arranged
-      return openAgent(member, text(member), place, options);
+      return openAgent(member, body, place, options);
     });
     if (!beside) {
       await tmux("set-option", "-w", "-t", pane, "@agent_msg_team_window", "1");

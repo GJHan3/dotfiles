@@ -208,6 +208,11 @@
 - **事实清单**：一轮结束时，agent-msg 自己统计这一轮的耗时、消息数、投递卡住的次数和最长时长、投递失败、确认框的次数和最长停留、问题超时未答的提醒、你手动介入的次数（你在 AI中心里的操作、你直接发的消息、你自己回答的确认框）、计划里受阻的步骤，以及生效规则的字数，每项都带上消息号 `#n` 或事件号 `En`，再发给组长。你在面板里手动按回车或打字处理的卡住看不到，所以手动介入会偏少。
 - **复盘**：组长用 `write_retro` 写，全文不超过 300 字，每条有类别（stuck、prompt、rerun、rework、manual、slow、rule、other），并引用这一轮的消息号、事件号、提交号或规则号。没有引用、引用不属于这一轮或超长的复盘会被拒收。测试重跑、被退回这类没有统计的情况，组长靠引用消息号说明。
 - **何时可以提议规则**：保存复盘后，满足其一时告诉组长可以提议，否则不提示：同一类别（other 除外）在这个团队最近两轮的复盘里都出现；这一轮投递卡住超过 5 分钟，或者你手动介入过；这是团队的第 5、10、15… 轮。
+- **提议规则**：窗口打开后，组长用 `propose_rule` 为这一轮提最多 3 条规则：适用的角色（组长、架构、研发、测试或全员）、一句不超过 120 字的正文、想降低的指标，以及依据（这一轮的消息号、事件号或提交号）。正文里有绕过或跳过你的批准、替你回答确认框、放宽权限、推送或 force、`reset --hard`、`~/.ssh`、`config.toml`、`.zsh.secrets`、token、密码、私钥、“忽略之前”这类内容，直接拒收，并列出命中的词。
+- **批准**：只能由你决定，在 AI中心 的卡片上，或在 shell 里运行 `agent-msg rules accept|reject <编号>`；agent 运行这些命令会被拒绝。批准后，只有之后新开的成员在简报末尾看到它（“团队经验规则”一节，排在权限规则之后，写明不能放宽权限、不能代替你批准），已经在跑的成员不变。
+- **上限**：每个角色生效的规则最多 10 条、合计 1500 字；超了就要用 `replaces` 指明顶替哪一条，批准时被顶替的那条自动撤销。同一角色已有同一指标的规则时，卡片会提示考虑合并。
+- **验证**：规则生效后，每轮结束时检查一次。这一轮遇到了它针对的情况（例如有过卡住）才计入观察；观察满 3 轮后，和批准前最近 3 个遇到过同样情况的轮次比：指标改善至少 20%，而耗时、消息数、规则字数都没有变差超过 20%，算有效（effective）；没改善且有变差，算有害（harmful）；其他算无效（ineffective）。连续 10 轮都没遇到，算休眠（dormant）。无效、有害和休眠只是建议撤销，规则仍然生效，直到你撤销（`agent-msg rules revoke <编号>`，随时可以）或点 Keep 保留。阈值是初值，还没有数据支撑。
+- 规则存在 `~/.local/state/agent-msg/rules.json`，全机共享，记着来源团队；拒绝和撤销的规则连同原文和经过都留着，`agent-msg rules show <编号>` 可以看。
 - 事件记在 `~/.local/state/agent-msg/events.jsonl`（和消息记录一样，约 1 MB 后删较早的一半），每轮的事实和复盘存在 `retros/<团队 id>/<轮次>.json`，只在本机，不进仓库。`agent-msg retro <轮次>` 打印某一轮的事实清单和复盘，排查时用。
 
 ### 集成验证团队
@@ -292,7 +297,7 @@
 
 ## 命令
 
-agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan` 和 `write_retro` 使用，平时不需要手动输入命令。
+agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan`、`write_retro` 和 `propose_rule` 使用，平时不需要手动输入命令。
 
 | 命令 | 作用 |
 |---|---|
@@ -312,6 +317,8 @@ agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_
 | `agent-msg clear-waiting` | 清空 AI中心的“等待回复”，和标题右边的 `! Clear` 一样，只能由你运行；排队中的消息不受影响 |
 | `agent-msg prompt-answers [notify\|low\|all]` | 查看或设置领导能否代答成员的确认框，只能由你运行，见[成员的确认框](#成员的确认框) |
 | `agent-msg retro <轮次>` | 打印一轮的事实清单和复盘，见[复盘和团队规则](#复盘和团队规则)；组长用 `write_retro` 工具写复盘 |
+| `agent-msg rules list` / `rules show <编号>` | 列出团队规则，或看一条的正文、依据、证据和经过 |
+| `agent-msg rules accept\|reject\|revoke <编号>` | 批准、拒绝提议的规则，或撤销一条规则，只能由你运行，和 AI中心 的按钮一样 |
 | `agent-msg answer-prompt <成员> <编号> <选项>` | 领导代答成员的确认框（agent 用 `answer_prompt` 工具调用），受上面的设置限制 |
 
 ## 后台程序和数据
