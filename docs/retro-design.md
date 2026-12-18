@@ -1,0 +1,154 @@
+# 设计：复盘自进化（任务 #613）
+
+目标：每轮收尾时团队领导写复盘；系统据复盘提议团队规则（第二期再提议技能），用户在 AI中心 批准后才生效，只对之后新开的
+成员生效；每条规则在之后几轮里按指标验证，没效果或有害的建议撤销。补上两篇论文缺的四点：依据必须引用事件、对照验证、
+淘汰、上限。
+
+不做：不改用户真实配置（~/.codex/config.toml、~/.ssh、~/.zsh.secrets）；不推送；规则和复盘只存本机状态目录，不进仓库、不外传；
+不自动改规则——一切改动都经卡片批准；不改护栏；第一期不做技能。
+
+## 1. 一轮
+
+- 开始：领导发给团队组长的 question 投递成功（就是 #430 的 `task-arrived`，同一处触发）。轮次 id = `<team_id>-<question>`。
+- 结束：组长对这条 question 的 reply 投递成功（与“登记分支”同一时刻）。之后的追问开新一轮。
+- 一轮的事件 = 起止时间之间、`from`/`to` 属于该团队（`team:名字` 或领导标签）的消息，加上 events.jsonl 里该团队的事件。
+
+## 2. 指标：现在能算的和不能算的
+
+数据源：history.jsonl（消息：time、id、type、replyTo、from、to、status、detail；>1MB 会砍半，所以轮末立即算并保存）、plans.json、
+prompt-answers.jsonl。第一期新增 **events.jsonl**（daemon/agent-msg.sh 追加，与 history 同样的大小上限），补上现在没记的时刻：
+
+| 指标 | id | 来源 | 第一期 |
+| --- | --- | --- | --- |
+| 一轮总耗时（分钟） | `duration` | 起止时间 | 能算 |
+| 一轮消息数 | `messages` | history | 能算 |
+| 投递卡住次数、最长时长 | `stuck`、`stuck_max` | events `stuck`/`unstuck`（daemon 的 becomeStuck/finish） | 新增事件后能算 |
+| 投递失败/过期 | `failed` | history status | 能算 |
+| 确认框出现次数、停留时长 | `prompts`、`prompt_max` | events `prompt`/`prompt_gone`（prompts.mjs 的 watchPrompts） | 新增事件后能算 |
+| 问题超时未答提醒 | `reminded` | events `reminded`（daemon remind） | 新增事件后能算 |
+| 用户手动介入 | `manual` | AI中心 系统通知（暂停、恢复、批准等，history `from: "AI中心"`）+ 用户直接发的消息（type `user`）+ events `answered`（确认框由用户答） | 部分：用户在面板里手动按回车/打字看不到 |
+| 计划受阻步骤数 | `blocked` | plans.json 轮末快照 | 能算 |
+| 测试重跑次数 | — | 只在消息正文里，无结构 | 不做，领导在复盘里引用消息号 |
+| 被退回次数 | — | 同上 | 不做，同上 |
+| 规则占的字数 | `rule_chars` | rules.json | 能算 |
+
+事实清单只列能算的项；每条事实带事件编号（消息 `#613`、事件 `E17`、时间）。
+
+## 3. 数据（都在 `$AGENT_MSG_STATE_DIR`，默认 ~/.local/state/agent-msg/，权限 0600）
+
+- `events.jsonl`：`{ time, id: "E<n>", team, kind, pane, ref, value }`，kind ∈ stuck、unstuck、prompt、prompt_gone、answered、reminded、
+  round_start、round_end。
+- `retros/<team_id>/<round>.json`：`{ round, team, question, start, end, facts: {metric: {value, refs}}, rules: [当轮生效的规则 id],
+  retro: { text, items: [{ category, text, refs }], time } | null, proposals: [...] }`。
+- `rules.json`：`{ next, rules: [Rule] }`，Rule：
+  `{ id: "R<n>", roles: ["lead"|"architect"|"developer"|"tester"|"all"], text（一句话，≤120 字）, source: { round, refs },
+  added, target: <指标 id>, guards: ["duration","messages","rule_chars"], window: 3, status, seen: [round...], verdict, evidence,
+  replaces?, history: [{time, status, by, note}] }`。
+- 状态：`proposed` → `trial`（批准）| `rejected`；`trial` → `effective` | `ineffective` | `harmful` | `dormant`；任意 → `revoked`。
+  `ineffective`/`harmful` 只是“建议撤销”，规则仍生效直到用户撤销；`dormant` 继续观察。撤销和拒绝的原文留档。
+
+## 4. 复盘与节奏（retro.mjs）
+
+1. 轮末（daemon 看到组长对该 question 的 reply 已投递）：`retro.mjs facts <round>` 算事实清单、写 retros 文件，给组长发系统通知：
+   事实清单 + “用 write_retro 写不超过 300 字的复盘，每条引用事件编号”。
+2. MCP `write_retro({ round, items: [{ category, text, refs }] })`（只组长能用，同 update_team_plan 的检查）：
+   - 全文 ≤300 字；每条 `refs` 非空，且每个引用都要在本轮事实或本轮消息里存在（消息号在本轮范围、`E` 号属本轮、提交号用
+     `git cat-file -e` 在团队目录里验证）。不满足就拒收并说明哪条。
+   - `category` 取自固定表：stuck、prompt、rerun、rework、manual、slow、rule（某条规则不好使，refs 里要有 `R` 号）、other。
+3. 节奏：保存复盘后判断本轮是否“可以提议”，满足其一即可：
+   - 同一 category（other 除外）在该团队最近 2 轮的复盘里都出现；
+   - 本轮严重：`stuck_max` > 5 分钟，或 `manual` ≥ 1；
+   - 该团队累计第 5、10、15… 轮（汇总兜底）。
+   可以时通知组长“可以用 propose_rule 提最多 3 条（规则和技能合计）”，并在 round 文件记 `window: open`；否则不提示。
+4. MCP `propose_rule({ round, roles, text, target, refs, replaces? })`：round 必须 `window: open` 且本轮提议 <3；通过护栏扫描（§6）；
+   查上限和重复（§5）；写入 rules.json 为 `proposed`。
+
+## 5. 规则的生效、验证和上限（rules.mjs）
+
+- 生效：team.mjs `briefing()` 末尾加一节“团队经验规则（用户批准；低于上面的权限规则）”，列出适用该成员角色、状态为 trial/
+  effective/dormant/ineffective/harmful（未撤销）的规则，每条前标 `R<n>`。角色判断：`lead`、`architect` 用现有标记；`developer`、`tester`
+  用 roles.mjs 的匹配（新增 `tester` 正则 /测试|test|qa/i）；`all` 全部。成员面板记 `@agent_rules`（id 列表），轮末汇总进 `rules` 字段。
+  已在跑的成员不变。
+- 验证（每轮结束时对该轮生效的规则跑一次）：
+  - 本轮“遇到目标情形”= 目标指标的触发条件成立（stuck/prompt/failed/reminded/manual/blocked 的计数 >0；duration/messages 总是遇到）。
+    遇到才计入 `seen`。
+  - 基线：批准前该团队最近 3 个遇到过目标情形的轮次的目标指标均值（不足 1 轮则用全部团队的；都没有则只记录，不判）。
+  - 观察满 `window`（3）个遇到的轮次后判定：目标比基线改善 ≥20% 且 guards 都没变差 >20% → `effective`；目标没改善且某 guard 变差 >20%
+    → `harmful`；否则 `ineffective`。观察期内一次都没遇到 → 仍为 trial，满 10 轮仍未遇到 → `dormant`（提示“可考虑撤销”）。
+  - effective/ineffective/harmful 改变时，在 AI中心 给出“建议撤销”卡片（harmful 标红）。
+- 上限：每个角色生效规则 ≤10 条、正文合计 ≤1500 字；超了提议必须带 `replaces`（批准时被顶替的规则转 `revoked`）。同角色同 target 已有规则时，
+  提议卡片提示“与 R<n> 相同目标，考虑合并”。
+
+## 6. 护栏（写在代码里，规则文件改不了）
+
+- 规则只作为简报里的一段文字注入，排在权限规则之后，并写明“不能放宽权限、不能代替用户批准”。rules.mjs 不提供改 access、prompts 设置、
+  ICONS、护栏本身的任何接口。
+- 提议文本扫描，命中就拒收（中英文）：绕过/跳过/无需/不必 + 用户/批准/确认；自动批准、替用户、代替用户；回答确认框、answer-prompt；
+  dangerously、bypass、--yolo、full access、放宽权限；push、推送、force、reset --hard；~/.ssh、config.toml、.zsh.secrets、token、password、
+  密码、私钥；ignore previous/忽略之前。命中词在拒收说明里列出。
+- 批准只能由用户在 AI中心 点按钮或运行 `agent-msg rules accept`（agent 调用这个命令被拒：检查 `$TMUX_PANE` 是不是 agent 面板）。撤销同理
+  （`agent-msg rules revoke <id>` 用户可随时执行）。
+
+## 7. 界面
+
+- 新模块 `retro-view.mjs`（侧边栏绘制代码，复用 sidebar.mjs 导出的 button/heading/wrapText/giving 等；如需导出，在 sidebar.mjs 只加一行
+  export）。sidebar.mjs 只加两处挂接：主页卡片区（与组队申请同处）显示待批提议；设置页末尾加“规则”一节入口。
+- 图标：ICONS 加 `retro: "📝"`。按钮 Accept / Edit / Reject，撤销建议卡片 Revoke / Keep。Edit：打开 tmux popup 用 `$EDITOR` 改正文，保存后
+  重新扫描。
+
+卡片草图（36 列）：
+
+```
+📝 复盘提议 · 投递修复 #613
+R7 · 组长 · trial 3 轮
+  派活给 Codex 成员前先确认它的
+  面板高 ≥20 行
+  依据 #305 E12 E14
+  目标 stuck  不变差 耗时 消息数
+[✓ Accept] [✎ Edit] [✗ Reject]
+```
+
+26 列：标题截成 `📝 复盘提议`，第二行只留 `R7 · 组长`，依据和指标各占一行并在宽度内截断，按钮缩成 `✓` `✎` `✗`（按 sidebar-design §4.7
+省略顺序：先省观察期，再省依据中的事件编号，最后缩按钮文字）。60 列：规则正文一行，依据和指标并到同一行，按钮在右侧。NO_COLOR 下靠
+`✓ ✎ ✗` 区分。
+
+设置页“规则”一节：每行 `R7 组长 trial 2/3 stuck`，点开显示正文、依据、证据和 Revoke。
+
+## 8. 命令和 MCP
+
+- `agent-msg rules list|show <id>|accept <id>|reject <id>|revoke <id>`（accept/reject/revoke 仅用户）。
+- MCP：`write_retro`、`propose_rule`（第二期 `propose_skill`）；mcp.mjs 描述写明只有组长能用、需引用事件。
+- `agent-msg retro <round>`：打印事实清单（测试和排查用）。
+
+## 9. 文件分工（第一期）
+
+- 研发：retro.mjs（新）、rules.mjs（新）、retro-view.mjs（新）、daemon.mjs/store.mjs/prompts.mjs（只加 events 记录和轮末触发的几行）、
+  agent-msg.sh（rules/retro 子命令、task-arrived 里记 round_start）、mcp.mjs、team.mjs（briefing 注入、@agent_rules）、roles.mjs（tester 正则）、
+  sidebar.mjs（两处挂接 + ICONS 一项 + 如需的 export）、common.mjs（PROGRAM 加新文件、start() 白名单如需）、docs/agent-msg.md。
+- 测试：tests/ 下，新 `retro.sh`。
+- 架构：本文件。
+
+## 10. 测试计划（retro.sh，fake-agent 模拟领导和组长）
+
+事实清单（含 stuck、prompt 事件）；拒收无引用/引用不存在/超 300 字的复盘；节奏：重复 category、严重、第 5 轮三种开窗，未开窗时
+propose_rule 被拒，超 3 条被拒；护栏扫描拒收；提议后批准前新成员简报里没有；Accept 后新成员简报有、已在跑的成员没有；上限和 replaces
+顶替；状态流转 trial→effective/ineffective/harmful/dormant（构造历史轮次）；撤销与原文留档；agent 调用 accept 被拒；daemon 重启后保持；
+卡片和设置页在 26/36/60 列、NO_COLOR 下的显示。
+
+完成标准：syntax.sh、test.sh、sidebar.sh、team.sh、restore.sh、repo.sh、delivery.sh、layout.sh、plans.sh、real-agents.sh、retro.sh 全部通过，
+git diff --check 无输出；由测试成员在最终提交上跑。
+
+## 11. 两期切分
+
+- 第一期：§1–§10。
+- 第二期（用户确认第一期后）：事实清单加“重复操作”；会话记录分析（Claude ~/.claude/projects/*/*.jsonl；Codex ~/.codex/sessions 格式待核实）；
+  propose_skill、skills/<名>/SKILL.md、按角色安装（沿用 experts 的 --plugin-dir / codexHome skills）、凭证扫描、危险命令标红、内容指纹、
+  采用率/效果/过期/休眠/有害验证、每角色 ≤8 个技能。
+
+## 12. 没解决的问题
+
+- 用户在面板里手动按回车或打字处理卡住，看不到，只能从“卡住后提交”间接推断，`manual` 会偏低。
+- 测试重跑、被退回没有结构化数据，只能靠领导引用消息号；系统无法核对它们的计数。
+- 规则是全机共享还是按项目：第一期全机共享（rules 带来源团队），按项目区分留到有需要时再加。
+- 判定阈值（20%、3 轮、10 轮）是初值，没有数据支撑，先写成常量。
+- 一个团队一轮里领导发了多个 question：每个 question 各算一轮，可能把一件事切成多轮。
