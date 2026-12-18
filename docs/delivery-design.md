@@ -317,4 +317,17 @@ Claude Code 在空输入框里用暗淡样式（ESC[2m）显示“输入建议�
 
 ## 结论（#421）
 
-（核实后填写。）
+第六部分：测试的新用例在 b677e31 上失败（`layout.sh failed: sidebar restoration marked as a manual resize`），研发新代码上通过。
+
+第七部分核实（测试 #433，证据 /tmp/suggest.kBmIDd/，可能已清理）：真实 Claude 一轮对话后显示暗淡建议，光标仍在 x=2；
+Codex 的暗淡占位符同样光标在 x=2。
+- `screen_ready`、`in_input_box`、`check_ready`、`screen_state`、`agent-msg list` 和 AI中心 的状态：有建议时都判为 ready，正确；
+  从建议状态投递成功，提交后建议再现也不影响；真实输入仍判为 busy（ready=75）。
+- 一个边界误判：`box_text` 含完整建议，`holds` 只看结尾；若消息末尾恰好与建议相同，空输入框会被当成“还有我们的消息”，
+  `press_enter`/`submit_left` 可能在空框按 Enter（`submitted` 有 `screen_ready` 短路，不受影响）。
+- NO_COLOR=1 时 Claude 的建议和提示完全没有颜色，所以“按暗淡样式排除”在那时不可靠，不采用。
+
+决定：`holds` 开头加 `screen_ready && return 1`——光标在提示符后第 2 列就是空输入框，后面显示的只可能是建议或占位符，
+不是任何输入。我们的消息在框里时光标在消息末尾（Claude 折成 `[Pasted …]` 时在它后面），不会是 x=2。
+不改 `read_screen`、不用 `capture-pane -e`。测试加：fake-agent 的暗淡建议模式（含建议恰好等于消息尾部的情况）、
+`tests/screens/claude-suggestion.ready.txt`。
