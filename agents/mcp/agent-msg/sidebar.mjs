@@ -87,9 +87,10 @@ const BUTTON_STYLES = Object.fromEntries(Object.values(BUTTONS).map((style) => [
 const button = (kind, label, { icon = "", act } = {}) => {
   const shown = (text) => (plain ? `[${text}]` : ` ${text} `);
   const part = [BUTTONS[kind], shown(`${icon && `${icon} `}${label}`), ...(act ? [act] : [])];
-  // Narrow, a secondary button keeps its icon, and a primary one its first word.
+  // Narrow, a secondary button keeps its icon, and a primary one its first word, or its icon
+  // when it has one word. A dangerous one stays whole, so that its "?" is never lost.
   if (icon && kind === "secondary") giving(part, 7, shown(icon));
-  else if (icon && kind === "primary" && label.includes(" ")) giving(part, 7, shown(`${icon} ${label.split(" ")[0]}`));
+  else if (icon && kind === "primary") giving(part, 7, shown(label.includes(" ") ? `${icon} ${label.split(" ")[0]}` : icon));
   return part;
 };
 // The width of the pane, as the builders below get it, from which on it counts as wide.
@@ -452,7 +453,7 @@ async function pauseTeam(pane) {
 function pauseRows(team, inside, width) {
   const busy = paused.startsWith("正在");
   const active = inside.filter(({ state }) => state !== "ready").length;
-  const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在“${ICONS.resume} 恢复”页里恢复`;
+  const text = paused || `${active ? `${active} 人还没空闲，会被打断。` : ""}关闭 ${inside.length} 个成员，对话保留，以后在 ${ICONS.resume} 恢复 页里打开`;
   const rows = [
     { parts: [["text", `${ICONS.team} `], ["bold", `暂停「${clean(team)}」？`]] },
     ...wrapText(text, noteWidth(width) - 4).map((part) => ({ parts: [[paused && !busy ? "bad" : active && !busy ? "wait" : "dim", part]] })),
@@ -1132,7 +1133,7 @@ function tabBar(counts) {
     const failures = (most) => (failed ? `${ICONS.failed}${number(failed, most)}` : "");
     const long = [counted(99), failures(99)].filter(Boolean).map((text) => ` ${text}`).join("");
     const chosen = tab === tabs.tab;
-    const style = chosen ? "onButton" : count || failed ? "offButton" : "dim";
+    const style = chosen ? "onButton" : count || failed || messages ? "offButton" : "dim";
     const text = (body) => (chosen ? (plain ? `[${body}]` : `▌${body} `) : ` ${body} `);
     const part = giving([style, text(`${icon} ${name}${long}`), () => chooseTab(tab)], chosen ? 8 : 7, text(`${icon}${counted(99)}${failures(99)}`));
     part.then = [9, text(`${icon}${counted(9)}${failures(9)}`)];
@@ -1334,13 +1335,18 @@ function build(height, width) {
     offsets[tabs.tab] = start;
     scroll = (step) => (offsets[tabs.tab] = Math.min(Math.max(start + step, 0), last));
   }
-  out.push({ parts: [["dim", ` ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
+  out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
   if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
-  // A card that does not fit whole waits for the next page; below, how many there are.
+  // A card that does not fit whole waits for the next page; below, how many there are. The
+  // empty row at the end of a card is left out where it does not fit.
   let index = start;
   for (; index < cards.length; index++) {
-    if (cards[index].length > height - out.length - (index === cards.length - 1 ? 0 : 1)) break;
-    out.push(...cards[index]);
+    const more = index < cards.length - 1 ? 1 : 0;
+    const spaced = !Object.keys(cards[index].at(-1)).length;
+    const body = spaced ? cards[index].slice(0, -1) : cards[index];
+    if (body.length + more > height - out.length) break;
+    out.push(...body);
+    if (spaced && height - out.length > more) out.push({});
   }
   if (index === start && index < cards.length) out.push(...cards[index++].slice(0, Math.max(height - out.length - 1, 0)));
   if (index < cards.length) out.push({ parts: [["dim", `  v 还有 ${cards.length - index} 条`]] });
