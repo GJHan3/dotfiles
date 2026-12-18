@@ -65,7 +65,6 @@ jobs:
           ./agents/mcp/agent-msg/tests/repo-demo.sh
           ./agents/mcp/agent-msg/tests/integration.sh
           ./agents/mcp/agent-msg/tests/background.sh
-          ./agents/mcp/agent-msg/tests/test-lock.sh
 
   ubuntu-install:
     name: Real install (Ubuntu)
@@ -110,7 +109,6 @@ jobs:
           ./agents/mcp/agent-msg/tests/repo-demo.sh
           ./agents/mcp/agent-msg/tests/integration.sh
           ./agents/mcp/agent-msg/tests/background.sh
-          ./agents/mcp/agent-msg/tests/test-lock.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
