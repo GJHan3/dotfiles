@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { clean, widthOf, wrapText } from "./markdown.mjs";
 import { LOW_SPACE, checkMirror, checkWorkspaceRoot, defaultWorkspaceRoot, freeSpace, looksLikeMirror, mirrorRecipe, previewWorkspace, workspaceRoot, workspaceState } from "./repo.mjs";
 import { expandHome, forgetMirrors, oldBuildrootCache, readRepoSettings, rememberMirror, saveRepoSettings } from "./repo-settings.mjs";
-import { ICONS, back, browse, button, cut, draw, edit, focusSettings, heading, home, noteWidth, shortPath } from "./sidebar.mjs";
+import { ICONS, back, browse, button, cut, draw, edit, focusSettings, giving, heading, home, noteWidth, shortPath } from "./sidebar.mjs";
 
 const GB = 2 ** 30;
 const SOURCES = { env: "env", settings: "set", default: "default" };
@@ -67,8 +67,8 @@ async function editWorkspaces(row) {
 function browseWorkspaces() {
   const start = workspaceRoot().path;
   browse({
-    name: "repo 工作区",
-    title: `${ICONS.repo} repo 工作区放在哪`,
+    name: "Repo workspace",
+    title: `${ICONS.repo} Workspace root`,
     hint: "以后新建的团队工作区都放这里，已有的不动",
     free: true,
     global: true,
@@ -111,8 +111,8 @@ export function buildRecipe(height, width) {
 // workspace is refused, with what to know about it and the way to make a mirror from it.
 function browseMirror(url, manifest, start, chosen = () => {}) {
   browse({
-    name: "repo 镜像",
-    title: `${ICONS.mirror} 选 repo 镜像`,
+    name: "Repo mirror",
+    title: `${ICONS.mirror} Pick mirror`,
     hint: (dir) => [`以后用 ${manifest} 的团队都用它`, ...(checkMirror(dir, url).kind === "workspace" ? workspaceState(dir, url) : [])].join("。"),
     global: true,
     mark: (dir) => (looksLikeMirror(dir) ? ICONS.mirror : ""),
@@ -166,7 +166,7 @@ export function repoRows(width) {
     itemRow("Workspaces", SOURCES[source], buttons, width, env ? undefined : browseWorkspaces),
     { parts: [[problem ? "bad" : "text", `  ${shortPath(path, width - 2)}`]], act: env ? undefined : browseWorkspaces },
     ...(problem ? styled("bad", `${ICONS.error} ${problem}`, width) : []),
-    ...(free === null ? [] : free < LOW_SPACE ? styled("wait", `${ICONS.wait} 只剩 ${Math.floor(free / GB)}G`, width) : dim(`${freeText(free)} free`, width)),
+    ...(free === null ? [] : free < LOW_SPACE ? styled("wait", `${ICONS.wait} ${Math.floor(free / GB)} GB left`, width) : dim(`${freeText(free)} free`, width)),
     ...(env ? dim("由 AGENT_MSG_REPO_WORKSPACES 决定", width) : []),
     ...dim(cacheEnv.length ? `由 ${cacheEnv.join("、")} 决定` : "buildroot dl, ccache 也在这里", width),
     ...(old ? moveRows() : []),
@@ -231,7 +231,7 @@ export function repoProposalRows({ workspace, worktree, shared, there = [], isol
   if (draft.mirror === undefined) draft.mirror = saved && checkMirror(saved, url).ok ? saved : "";
   const toggle = () => (draft.isolate = !draft.isolate);
   const rows = [
-    { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "Repo workspace"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
+    { parts: [["text", `  ${ICONS.repo} `], giving([draft.isolate ? "on" : "text", "Repo workspace"], 3, "Repo")], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
   ];
   draft.badMirror = false;
   if (!draft.isolate) return [...rows, ...dim(`团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`, width, "     ").map((row) => ({ ...row, act: toggle }))];
