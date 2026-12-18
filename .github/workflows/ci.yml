@@ -51,22 +51,47 @@ jobs:
         run: |
           ./tmux/tests/rename-inline.sh
           ./tmux/tests/reload.sh
-      - name: Agent messaging
-        if: runner.os == 'macOS'
+
+  # The agent-msg tests take about 18 minutes in a row, more than a job's time limit allows
+  # with room to spare. Three groups of similar length run side by side instead (on
+  # Ubuntu, test.sh about 6 minutes, team and the rest about 6, the repo tests about 7).
+  agent-msg:
+    name: Agent messaging (${{ matrix.os }}, ${{ matrix.group }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        group: [main, team, repo]
+        include:
+          - group: main
+            tests: test.sh
+          - group: team
+            tests: team.sh restore.sh integration.sh background.sh
+          - group: repo
+            tests: repo.sh repo-fail.sh repo-cancel.sh repo-large.sh repo-screens.sh repo-demo.sh repo-trust.sh tmux-missing.sh
+    steps:
+      - uses: actions/checkout@v7
+      # The same tmux as on a machine set up with bootstrap.sh.
+      - name: Install Zsh and tmux
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          ./agents/mcp/agent-msg/tests/test.sh
-          ./agents/mcp/agent-msg/tests/team.sh
-          ./agents/mcp/agent-msg/tests/restore.sh
-          ./agents/mcp/agent-msg/tests/repo.sh
-          ./agents/mcp/agent-msg/tests/repo-fail.sh
-          ./agents/mcp/agent-msg/tests/repo-cancel.sh
-          ./agents/mcp/agent-msg/tests/repo-large.sh
-          ./agents/mcp/agent-msg/tests/repo-screens.sh
-          ./agents/mcp/agent-msg/tests/repo-demo.sh
-          ./agents/mcp/agent-msg/tests/repo-trust.sh
-          ./agents/mcp/agent-msg/tests/tmux-missing.sh
-          ./agents/mcp/agent-msg/tests/integration.sh
-          ./agents/mcp/agent-msg/tests/background.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update && sudo apt-get install -y zsh
+            ./bootstrap.sh --only tmux
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          else
+            brew install tmux
+          fi
+      - name: Agent messaging
+        env:
+          TESTS: ${{ matrix.tests }}
+        run: |
+          for test in $TESTS; do
+            ./agents/mcp/agent-msg/tests/$test
+          done
 
   ubuntu-install:
     name: Real install (Ubuntu)
@@ -97,22 +122,6 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           ./tmux/tests/rename-inline.sh
           ./tmux/tests/reload.sh
-      - name: Agent messaging
-        run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          ./agents/mcp/agent-msg/tests/test.sh
-          ./agents/mcp/agent-msg/tests/team.sh
-          ./agents/mcp/agent-msg/tests/restore.sh
-          ./agents/mcp/agent-msg/tests/repo.sh
-          ./agents/mcp/agent-msg/tests/repo-fail.sh
-          ./agents/mcp/agent-msg/tests/repo-cancel.sh
-          ./agents/mcp/agent-msg/tests/repo-large.sh
-          ./agents/mcp/agent-msg/tests/repo-screens.sh
-          ./agents/mcp/agent-msg/tests/repo-demo.sh
-          ./agents/mcp/agent-msg/tests/repo-trust.sh
-          ./agents/mcp/agent-msg/tests/tmux-missing.sh
-          ./agents/mcp/agent-msg/tests/integration.sh
-          ./agents/mcp/agent-msg/tests/background.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
