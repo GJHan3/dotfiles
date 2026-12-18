@@ -465,3 +465,10 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 1. repo 组 `board\/buildroot on wrong branch`：tests/repo-large.sh:38 `"${REPO_PROJECTS/buildroot/board\/buildroot}"`。bash 3.2 在双引号里做 `${var/模式/替换}` 时不去掉替换串里的反斜杠，得到 `board\/buildroot`；bash 4.3+ 会去掉。测试写法问题，不是产品（repo.mjs 不经过 shell 替换）。同类：tests/repo-demo.sh:110 `${project/boards\//board\/}`（替换串同样带 `\/`）。修法：替换串放进变量，如 `local to=board/buildroot; "${REPO_PROJECTS/buildroot/$to}"`。防回归：syntax.sh 再加一项：bash 脚本里 `${名字/…/…}` 的替换部分含 `\/` 就失败。全仓库 grep 只有这两处，产品脚本里没有。
 2. main 组 waiting.sh:196 “a replaced question was reminded”：AGENT_MSG_REMIND=3 秒，旧问题送达 3 秒后就到提醒时间；macOS 慢，回复新问题、把旧问题标 superseded 之前，提醒已经合理地发出。是时序问题，不是逻辑问题。修法：断言改为“标为 superseded 之后不再提醒”——`reminded` 为空，或早于 `superseded` 的时间；再等过一个提醒周期后，`reminded` 不变。这与产品承诺（被替换的问题不再提醒）等价，不是放宽；如果真有 superseded 之后的提醒，仍会失败。
 - 相关检查：syntax.sh、repo-large.sh、tests/repo-demo.sh、waiting.sh（经 test.sh 或单独）、git diff --check。
+
+# 设计：macOS 上 plans.sh 找不到 %2（领导 #1212，诊断 run 50365341181）
+- 现象（bash -x 跟踪）：`member 架构`、`member 开发`、`member 测试` 都返回 `%2\n%4\n%3`；随后 `t send-keys -t '%2\n%4\n%3'` 报 `can't find pane: %2`，set -e 退出。
+- 根因：tests/team-fixture.bash:104 `awk -v name="$1" '$2 == name'`。macOS 的 awk 比较字符串用 strcoll，测试设了 LC_ALL=en_US.UTF-8，而 macOS 的 UTF-8 排序规则把这些中文字符当成相等，所以三个中文名字互相“相等”，每个都匹配全部三行。Linux（C.UTF-8、gawk/mawk）不会。测试写法问题；产品里按名字比较的 awk 已经写了 `LC_ALL=C awk`（agent-msg.sh:168、402、403），不受影响。
+- 修法：按名字比较的 awk 一律加 `LC_ALL=C`：tests/team-fixture.bash:104、tests/integration.sh:54（同样拿中文名比较，会在 macOS 同样失败）。不放宽断言。
+- 防回归：syntax.sh 新增检查：agents/ 下的 bash 脚本里，`awk -v 变量=…` 且程序里有 `== 变量` 或 `!= 变量` 的行，必须带 `LC_ALL=C`。
+- 相关检查：syntax.sh、plans.sh、layout.sh、restore.sh、integration.sh、git diff --check。
