@@ -344,3 +344,28 @@ B. 不再静默跳过：
 - grep 全部 `|| return 0` 一类前提不满足就跳过的地方：凡是“用户选了这个工具却没装上/没配置上”的，都要 record_install_failure 或 print_warning，在汇总里看得到；没选的工具照旧静默。研发在回复中逐项列出。
 - 测试（smoke.sh，BOOTSTRAP_SOURCE_ONLY=1 + 函数替身）：link_managed 对某个目标失败时 link_dotfiles 返回 0、其余链接照建、失败计数增加；ensure_npm_user_prefix 的 mkdir 失败不退出且记失败；git 不可用时 ask_git_identity 不读输入并打印跳过说明；选了 yazi 但没有 ya 时有 WARN。
 - 与设计不同、已接受（研发 #778）：ensure_npm_user_prefix 同一原因只记一次失败（NPM_PREFIX_FAILED）；`npm config set prefix` 失败只 WARN（本次运行靠 NPM_CONFIG_PREFIX 仍生效）；修了 ubuntu.sh collect_apt_manifest_row 以 `a && b` 结尾、已装包让 set -e 退出的旧问题；ensure_codex_xauthority_bridge 失败由 link_dotfiles 记录。
+
+# 设计：bootstrap 在 Ubuntu 20.04 上的兼容（任务 #808）
+
+## 目标
+- 在 ubuntu:20.04 容器里真实安装，得到每个已选工具的结果表；能修的换兼容来源，修不了的在 20.04 上明确跳过并 [WARN]，bootstrap 不失败退出。
+- README 写支持的 Ubuntu 版本和 20.04 已知限制；CI 加一个 `container: ubuntu:20.04` 的 job。
+
+## 不做的事
+- 不在宿主机运行不带 --dry-run 的 bootstrap.sh 或 --link；不改宿主配置；不推送；不改写已有提交（在 86b9deb 之上追加提交）。
+- 不为 20.04 写死版本号作为永久目标。
+
+## 流程
+1. 测试：容器真实安装 + 测试（结果表、原始报错）。容器约定：`docker run --name dotfiles-focal-<随机>`，仓库只读挂载到 /src 后 `cp -a` 到普通用户 dev 的 ~/dotfiles；dev 有免密 sudo（容器内）；前提只装 git curl ca-certificates sudo；`TZ`/`DEBIAN_FRONTEND=noninteractive`；非交互（stdin 非 tty）运行。用完 `docker rm -f`。
+2. 架构：按结果表定每个问题的处理。
+3. 研发：实现；测试在最终提交上复跑容器和宿主检查。
+
+## 结构约定（修复怎么放）
+- 版本信息：`bootstrap/lib/core.sh`（或 platforms/ubuntu.sh）新增通用函数 `os_release_version`（读 /etc/os-release 的 VERSION_ID）、`glibc_version`（`getconf GNU_LIBC_VERSION`，失败为空）、`version_at_least A B`；可被 BOOTSTRAP_UBUNTU_VERSION_OVERRIDE 覆盖以便 smoke 测试（只用于 dry-run/测试）。
+- 需要某个最低系统才可用的工具：沿用“声明式清单”思路，新增 `bootstrap/requirements.tsv`：`tool|platform|requirement|value|fallback|reason`，例如 `neovim|ubuntu|glibc|2.32|skip|<原因>`。`tool_unsupported NAME` 读它；`tool_selected` 不变，安装入口（for_each 回调 / custom 入口）在 `tool_supported` 不满足时 `print_warning` + 不记失败（是已知限制）并跳过。fallback 取值只用通用的几种：`skip`、`apt`（改用 apt 包，包名放 value 后的列）、`musl`（Release 资产换 musl 名）。具体列由架构在看到结果表后定稿。
+- dry-run 计划里对 20.04 上会被跳过/改用兜底的工具标注（例如 LABEL 后加 `(skipped on Ubuntu 20.04: <reason>)`）。
+
+## 分工
+- 测试：容器运行脚本放 `bootstrap/tests/ubuntu-focal.sh`（新，可重复执行：建容器、复制仓库、跑 dry-run/真实安装/健康检查/测试、输出结果表、删容器），以及 smoke.sh 新用例。
+- 研发：bootstrap/ 下实现文件、README.md、.github/workflows/ci.yml。
+- 架构：docs/design.md、结果表决策。
