@@ -10,7 +10,8 @@ import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
 import { readSettings, settingsFile } from "./common.mjs";
-import { checkMirror, loadJobs } from "./repo.mjs";
+import { freeSpace, loadJobs } from "./repo.mjs";
+import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, repoRows } from "./repo-view.mjs";
 import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
 
 const script = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "agent-msg.sh");
@@ -555,6 +556,8 @@ const BUILT_IN = [ARCHITECT, COORDINATOR];
 let teamStatus = ""; // what happens after the decision, or why it failed
 let teamBusy = false; // while the decision is carried out
 let configuring = false; // show the settings instead
+let settingsFocus = ""; // a part of the settings to scroll to once, such as "repo", see buildSettings
+const focusSettings = (part) => ((configuring = true), (settingsFocus = part));
 let settingStatus = ""; // what happened to the last change
 let settingFailed = false; // whether that change failed
 let counted = 0; // pairs of agents whose messages are counted now
@@ -633,8 +636,14 @@ function endBrowsing(dir) {
   browsing = undefined;
 }
 
+// The member may have check(dir), why dir cannot be chosen; hint, a line at the bottom, or a
+// function of dir that gives it; action(dir), a button on the row of why dir cannot be chosen;
+// mark(dir), an icon before the subdirectories that it takes (the first 200 are asked); free, to
+// show the free space; and global, to browse without a proposal (see draw).
 function buildBrowser(project, height, width) {
   const { member, dir, note } = browsing;
+  const blocked = member.check?.(dir) || "";
+  const hint = typeof member.hint === "function" ? member.hint(dir) : (member.hint ?? "");
   const go = (to) => () => {
     Object.assign(browsing, { dir: to, note: "" });
     scrolled = 0;
@@ -643,8 +652,9 @@ function buildBrowser(project, height, width) {
     const text = await edit(home(dir), row);
     if (text && browsing) {
       const typed = resolvePath(project, text.replace(/^~(?=\/|$)/, homedir()));
-      if (isDirectory(typed)) endBrowsing(typed);
-      else browsing.note = `没有这个目录：${home(typed)}`;
+      const why = isDirectory(typed) ? member.check?.(typed) : `没有这个目录：${home(typed)}`;
+      if (why) browsing.note = why;
+      else endBrowsing(typed);
     }
     draw();
   };
@@ -664,15 +674,18 @@ function buildBrowser(project, height, width) {
     { parts: [button("secondary", "Leader dir")], act: go(project), right: [button("secondary", "Home")], rightAct: go(homedir()) },
     {},
     ...wrapPath(clean(home(dir)), width - 2).map((text) => ({ parts: [["bold", `  ${text}`]] })),
+    ...(member.free && freeSpace(dir) !== null ? [{ parts: [["dim", `  可用 ${Math.floor(freeSpace(dir) / 2 ** 30)} GB`]] }] : []),
   ];
   const list = [
     ...(dirname(dir) === dir ? [] : [{ parts: [["text", `  ${ICONS.up} `], ["link", ".."]], act: go(dirname(dir)) }]),
-    ...names.map((name) => ({ parts: [["text", `  ${ICONS.subdir} ${clean(name)}`]], act: go(join(dir, name)) })),
+    ...names.map((name, index) => ({ parts: [["text", `${(index < 200 && member.mark?.(join(dir, name))) || "  "}${ICONS.subdir} ${clean(name)}`]], act: go(join(dir, name)) })),
     ...(names.length ? [] : [{ parts: [["dim", `  ${problem || "no subfolders"}`]] }]),
   ];
   const bottom = [
-    ...wrapText(note, width - 2).filter(Boolean).slice(0, 3).map((text) => ({ parts: [["bad", `  ${text}`]] })),
-    { parts: [button("secondary", "Type path", { icon: ICONS.edit })], act: type, right: [button("primary", "Use this")], rightAct: () => endBrowsing(dir) },
+    ...wrapText(hint, width - 2).filter(Boolean).map((text) => ({ parts: [["dim", `  ${text}`]] })),
+    ...wrapText((note || blocked) && `${ICONS.error} ${note || blocked}`, width - 2).filter(Boolean).slice(0, 3).map((text) => ({ parts: [["bad", `  ${text}`]] })),
+    ...(blocked && !note && member.action?.(dir) ? [{ parts: [], right: [member.action(dir)], rightAct: member.action(dir)[2] }] : []),
+    { parts: [button("secondary", "Type path", { icon: ICONS.edit })], act: type, right: [button(blocked ? "secondary" : "primary", "Use this")], rightAct: () => blocked || endBrowsing(dir) },
   ];
   const room = Math.max(height - top.length - bottom.length - 1, 1);
   const last = Math.max(list.length - room, 0);
@@ -782,77 +795,8 @@ function isolation({ repo, worktree, dirty, shared, there = [] }, draft, width) 
 
 // In a repo workspace the team can work in a repo workspace of its own, made with a mirror that
 // the user downloaded; see repo.mjs. draft.mirror is the chosen one, "" for none.
-function repoIsolation({ workspace, worktree, shared, there = [], isolate }, draft, width) {
-  if (worktree) return wrapText(`${ICONS.repo} repo workspace ${clean(worktree.split("‖")[2])}`, width - 2, 3).map((text) => ({ parts: [["on", `  ${text}`]] }));
-  if (there.length) return [];
-  if (workspace.problem) {
-    draft.isolate = false;
-    return wrapText(`${ICONS.error} 读不出 repo 工作区：${clean(workspace.problem)}`, width - 2, 3).map((text) => ({ parts: [["bad", `  ${text}`]] }));
-  }
-  // On the first draw a team of its own is the default, unless the leader asked for none;
-  // after that only the user's clicks change it.
-  if (!draft.repoDefault) {
-    draft.repoDefault = true;
-    if (isolate !== false) draft.isolate = true;
-  }
-  const { url, branch, manifest } = workspace;
-  const saved = settings();
-  if (draft.mirror === undefined) {
-    const last = saved.repoMirrors?.[url] ?? saved.repoMirror ?? "";
-    draft.mirror = last && checkMirror(last, url).ok ? last : ""; // never a bad one without telling
-  }
-  // A mirror picked in the directory browser, see browse().
-  if (draft.picker && browsing?.member !== draft.picker) {
-    const { picked } = draft.picker;
-    if (picked !== undefined) {
-      draft.mirror = picked;
-      if (checkMirror(picked, url).ok) saveSettings({ repoMirrors: { ...saved.repoMirrors, [url]: picked }, repoMirror: picked });
-    }
-    delete draft.picker;
-  }
-  const toggle = () => (draft.isolate = !draft.isolate);
-  const pick = () => {
-    const from = draft.mirror || saved.repoMirror || dirname(workspace.root);
-    // browse() starts at dir, and sets it only when the user chooses one; going back sets nothing.
-    draft.picker = {
-      name: "mirror",
-      title: `${ICONS.mirror} Pick mirror`,
-      picked: undefined,
-      get dir() {
-        return from;
-      },
-      set dir(value) {
-        this.picked = value;
-      },
-    };
-    browse(draft.picker);
-  };
-  const note = draft.isolate
-    ? `独立 repo 工作区，分支 team/${clean(draft.team)}，同步完才打开成员。`
-    : `团队和领导共用这个目录。${shared ? "别的团队也在这个工作区里，建议隔离。" : ""}`;
-  const rows = [
-    { parts: [["text", `  ${ICONS.repo} `], [draft.isolate ? "on" : "text", "repo workspace"]], right: [["text", " "], button(draft.isolate ? "on" : "off", draft.isolate ? "on" : "off", { icon: draft.isolate ? ICONS.on : ICONS.off })], act: toggle, rightAct: toggle },
-    ...wrapText(note, noteWidth(width) - 5).map((text) => ({ parts: [["dim", `     ${text}`]], act: toggle })),
-    // Which manifest the workspace follows, on one line; the URL is left out.
-    ...(draft.isolate ? [{ parts: [["dim", `     ${cut(`${clean(manifest)} @ ${clean(branch)}`, noteWidth(width) - 5)}`]], act: toggle }] : []),
-  ];
-  draft.badMirror = false;
-  if (!draft.isolate) return rows;
-  const { mirror } = draft;
-  const { ok, note: why } = mirror ? checkMirror(mirror, url) : { ok: true, note: "" };
-  draft.badMirror = !ok;
-  const hint = mirror ? why : `${ICONS.wait} 没选镜像：会从服务器完整下载，更慢、更占空间`;
-  // The path takes what the icon and the button leave; the word stays while 22 are left for it.
-  const right = [["text", " "], button("secondary", mirror ? "Clear" : "Pick")];
-  const room = width - widthOf([["text", `  ${ICONS.mirror} `], ...right]);
-  const word = room - 7 >= 22 ? [["dim", "mirror "]] : [];
-  const label = [["text", `  ${ICONS.mirror} `], ...word];
-  const shown = mirror ? [ok ? "text" : "bad", shortPath(mirror, Math.max(room - widthOf(word), 4))] : ["dim", "none"];
-  return [
-    ...rows,
-    { parts: [...label, shown], right, act: pick, rightAct: mirror ? () => (draft.mirror = "") : pick },
-    ...wrapText(hint, noteWidth(width) - 5).filter(Boolean).map((text) => ({ parts: [[!ok ? "bad" : mirror ? "dim" : "wait", `     ${text}`]], act: pick })),
-  ];
+function repoIsolation(proposal, draft, width) {
+  return repoProposalRows(proposal, draft, width); // see repo-view.mjs
 }
 
 // The repo workspaces that are being made for teams, see team.mjs: one card each.
@@ -1064,9 +1008,15 @@ function buildSettings(height, width) {
     ...wrapText(text, noteWidth(width) - 2).map((line) => ({ parts: [[style, `  ${line}`]] })),
     ...promptRows(width),
     ...leaveRows(width),
+    ...repoRows(width),
     // Rules and skills are seen and revoked in 🌱 Evolve only.
     ...evolveLink(width, () => ((configuring = false), (settingStatus = ""), chooseTab("evolve", "settings"))),
   ];
+  if (settingsFocus) {
+    const at = list.findIndex(({ focus }) => focus === settingsFocus);
+    if (at >= 0) scrolled = at;
+    settingsFocus = "";
+  }
   const last = Math.max(list.length - height, 0);
   scrolled = Math.min(Math.max(scrolled, 0), last);
   scroll = (step) => (scrolled += step * 3);
@@ -1493,8 +1443,9 @@ function draw() {
   if (!history.has(opened)) opened = undefined;
   scroll = () => {};
   const proposal = deciding !== undefined && proposals().find(({ id }) => id === deciding);
-  if (!proposal) deciding = browsing = picking = undefined;
-  const built = picking ? buildExperts(height, width) : browsing ? buildBrowser(proposal.dir, height, width) : proposal ? buildTeam(proposal, height, width) : (choosing ? buildMachines : opened !== undefined ? buildMessage : configuring ? buildSettings : planning ? buildPlan : build)(height, width);
+  if (!proposal) deciding = picking = undefined;
+  if (!proposal && !browsing?.member.global) browsing = undefined;
+  const built = recipeFor ? buildRecipe(height, width) : picking ? buildExperts(height, width) : browsing ? buildBrowser(proposal?.dir ?? homedir(), height, width) : configuring ? (mirrorsOpen ? buildMirrors : buildSettings)(height, width) : proposal ? buildTeam(proposal, height, width) : (choosing ? buildMachines : opened !== undefined ? buildMessage : planning ? buildPlan : build)(height, width);
   rows = built.map((row) => compact(row, width));
   const floor = color.floor ? `\x1b[${color.floor}m` : ""; // also behind the last column and below the rows
   // After a resize (shown is empty), clear first: tmux may keep half of a wide character from
@@ -1701,5 +1652,5 @@ process.on("SIGHUP", async () => {
 });
 refresh();
 
-// For retro-view.mjs, which draws the tab 🌱 Evolve with these.
-export { ICONS, button, compact, cut, draw, frame, giving, named, noteWidth, own, withInput };
+// For retro-view.mjs and repo-view.mjs, which draw their rows with these.
+export { ICONS, back, browse, button, choices, compact, cut, draw, edit, focusSettings, frame, giving, heading, home, named, noteWidth, own, shortPath, withInput };

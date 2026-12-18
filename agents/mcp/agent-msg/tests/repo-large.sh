@@ -16,8 +16,9 @@ sidebar="$(t list-panes -t "$head" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '
 t resize-pane -t "$sidebar" -x 112
 click 'Review' right
 expect_repo_default
-wait_for 'boards/foo.xml @ main'
+wait_for '🪞 none'
 click '🪞'
+click '🔼 ..'
 click '📁 mirror'
 click 'Use this' right
 wait_for 'Clear'
@@ -45,7 +46,7 @@ for member in 架构 开发 测试; do
   args="$TEST_DIR/args-$(named "集成:$member")"
   for ((i=0; i<50; i++)); do [[ ! -s "$args" ]] || break; sleep 0.1; done
   for cache in dl ccache; do
-    path="$XDG_CACHE_HOME/buildroot/$cache"
+    path="$AGENT_MSG_STATE_DIR/workspaces/buildroot/$cache"
     [[ -d "$path" ]] && grep -Fxq "$path" "$args" || fail "$member missing shared $cache"
   done
 done

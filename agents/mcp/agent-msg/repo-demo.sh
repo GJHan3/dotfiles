@@ -11,7 +11,6 @@ DEMO_DIR="${REPO_DEMO_DIR:-$HOME/repo-demo}"
 DEMO_DIR="${DEMO_DIR%/}"
 MARKER="$DEMO_DIR/.repo-demo"
 GIT_REPO="${AGENT_MSG_GIT_REPO:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-msg-tests/git-repo}"
-STATE_DIR="${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-msg}"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 PROJECTS="buildroot-demo kernel-demo app lib boards/foo docs tools"
 # Only local file:// remotes, whatever the git config of the user says.
@@ -33,21 +32,12 @@ safe_dir() {
     exit 1
   }
 }
-sha1() {
-  if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi
-}
-# The team workspaces AI Hub made for this demo: see workspacePath in repo.mjs.
-team_base() {
-  local root
-  root="$(cd "$DEMO_DIR/workspace" 2>/dev/null && pwd -P)" || return 1
-  echo "$STATE_DIR/workspaces/workspace-$(printf %s "$root" | sha1 | cut -c1-8)"
-}
+# The team workspaces AI Hub made for this demo, wherever the settings put them: in the root now
+# in use, in the default one, or in the list of them; see leaderWorkspaces in repo.mjs.
 teams() {
-  local base dir
-  base="$(team_base)" || return 0
-  for dir in "$base"/*; do
-    [[ -d "$dir" ]] && echo "$dir"
-  done
+  local root
+  root="$(cd "$DEMO_DIR/workspace" 2>/dev/null && pwd -P)" || return 0
+  node "$(dirname "$SELF")/team.mjs" repo-workspaces "$root" || echo "没能列出团队工作区" >&2
   return 0
 }
 # Bare repositories under $1, .repo left out.

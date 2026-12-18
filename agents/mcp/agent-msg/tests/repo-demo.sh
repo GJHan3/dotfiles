@@ -66,6 +66,7 @@ for path in kernel-demo buildroot-demo app lib docs board/foo tools; do
 done
 [[ "$(fingerprint "$HOME/.gitconfig")" == "$before" ]] || fail "global git config changed"
 
+set_repo_root '~/demo teams'
 owner="$(t new-window -P -F '#{pane_id}' -t work: -c "$workspace/kernel-demo" 'exec /bin/bash -ic claude')"
 sleep 1
 propose_demo() {
@@ -73,15 +74,16 @@ propose_demo() {
     msg propose --from "$owner"
   sidebar="$(t list-panes -t "$owner" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  wait_for "New team $1"
+  wait_for "组队申请 $1"
   click Review right
   expect_repo_default
-  wait_for 'boards/foo.xml @ main'
+  wait_for '🪞'
 }
 propose_demo 演示
-wait_for 'mirror none'
+wait_for '🪞 none'
 click '🪞'
-wait_for '🪞 Pick mirror'
+wait_for 'Use this'
+click '🔼 ..'
 click '📁 mirror'
 click 'Use this' right
 wait_for "$demo_mirror"
@@ -92,6 +94,7 @@ click 'Use this' right
 hold_sync 演示
 id="$(job_field id)"
 tree="$(job_field path)"
+[[ "$tree" == "$HOME/demo teams"/workspace-*/演示 ]] || fail "wrong demo destination: $tree"
 [[ "$(job_field mirror)" == "$demo_mirror" ]] || fail "wrong mirror"
 wait_for '📂 '
 rm "$TEST_DIR/hold"
@@ -102,7 +105,7 @@ check_members() {
   check_dir 演示:开发 "$tree/buildroot-demo"
   for name in 架构 开发; do
     args="$TEST_DIR/args-$(named "演示:$name")"
-    for path in "$XDG_CACHE_HOME/buildroot/dl" "$XDG_CACHE_HOME/buildroot/ccache"; do
+    for path in "$HOME/demo teams/buildroot/dl" "$HOME/demo teams/buildroot/ccache"; do
       [[ -d "$path" ]] && grep -Fxq "$path" "$args" || fail "$name missing $path"
     done
   done
@@ -116,7 +119,7 @@ check_members
 [[ ! -e "$tree/kernel-demo/untracked" ]] || fail "leader changes copied"
 # Exercise the sample build in the team's own output directory.
 build="$tree/buildroot-demo"
-export BR2_DL_DIR="$XDG_CACHE_HOME/buildroot/dl" BR2_CCACHE_DIR="$XDG_CACHE_HOME/buildroot/ccache"
+export BR2_DL_DIR="$HOME/demo teams/buildroot/dl" BR2_CCACHE_DIR="$HOME/demo teams/buildroot/ccache"
 make -C "$build" O=output/demo help >>"$output"
 make -C "$build" O=output/demo foo_defconfig >>"$output"
 make -C "$build" O=output/demo >>"$output"
@@ -132,12 +135,15 @@ wait_team 演示
 check_members
 cmp "$TEST_DIR/before-restore" "$TEST_DIR/calls"
 
+# Old and new roots must both be found after the setting changes.
+set_repo_root '~/other teams'
 propose_demo 中止
 wait_for "$demo_mirror"
 hold_sync 中止
 canceled="$(job_field path)"
+[[ "$canceled" == "$HOME/other teams"/workspace-*/中止 ]] || fail "wrong second destination: $canceled"
 click Cancel right
-wait_for '🚫 canceled'
+wait_for '🚫 已取消'
 [[ "$(job_field status)" == canceled && -z "$(named 中止:架构)$(named 中止:开发)" ]] || fail "cancel failed"
 close_job ' canceled'
 rm "$TEST_DIR/hold"
@@ -152,6 +158,9 @@ before="$(fingerprint "$tree" "$canceled" "$config")"
 cat "$REPO_DEMO_DIR/.setup.log" >>"$output"
 echo keep >"$REPO_DEMO_DIR/my notes.txt"
 refused clean
+for directory in "$tree" "$canceled"; do
+  expect "manual deletion" "$(cat "$TEST_DIR/result")" "rm -rf -- '$directory' '$directory.sync.log'"
+done
 grep -Eq 'my notes[.]txt.*（不是演示建的）' "$TEST_DIR/result" || fail "clean did not identify the user's file"
 [[ "$(cat "$REPO_DEMO_DIR/my notes.txt")" == keep ]] || fail "clean removed the user's file without confirmation"
 [[ -d "$workspace" && -d "$demo_mirror" ]] || fail "cleaned without --yes"

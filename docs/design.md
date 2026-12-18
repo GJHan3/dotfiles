@@ -445,3 +445,9 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 保留并收窄：NodeSource 失败后删掉它的源、改装 nodejs.org 官方 tar（install_node_official_tarball，去掉 glibc-217 部分）。理由：22.04+ 上 NodeSource 也会失败（网络、源或 key 出问题、新大版本的包暂缺），而发行版 nodejs 远低于 NODE_MIN_MAJOR，不能当兜底；官方 tar 是唯一能装上满足版本的办法。调用点只剩“NodeSource 失败”这一处，ubuntu.sh 里 node 和 neovim 恢复为直接调用原安装器。
 - 其余照旧：SC1087 修复和 3 处 warning；gh 加进清单（含 --checksums）。
 - 相关检查：syntax.sh（带临时 ShellCheck）、smoke.sh、--list、--dry-run（默认、--only node,neovim,gh；本机、ubuntu、macos）、git diff --check。不做真实安装。
+
+# 设计：macOS bash 3.2 下 roles.sh 失败（任务 #979）
+- 现象（CI run 50339012499，macOS）：roles.sh:26 `"$(roles "typeForRole({ name: '$name', role: '' })")"` 传给 node 的表达式变成 `typeForRole( role: '' )`。
+- 做法：测试成员用 bash 3.2（docker 官方 `bash:3.2` 镜像，只拉这一个小镜像，用完删容器）复现并找根因；不改断言，把 agent-msg 测试里同类写法（`$( )` 里带 `{… , …}` 或中文变量的表达式）改为先赋给变量再传。这是测试文件的问题，只改 tests/。
+- 若根因在被测程序（不是测试写法），停下告诉架构，转研发。
+- 相关检查：roles.sh（bash 5 和 bash 3.2 各一次）、bootstrap/tests/syntax.sh、git diff --check；改了别的测试文件就加跑那几个。

@@ -18,7 +18,7 @@ start_case() {
   echo "testing $team"
   proposal "$team" "$active"
   if [[ "$(view | grep '🪞')" == *Clear* ]]; then click '🪞' right; fi
-  wait_for 'mirror none'
+  wait_for '🪞 none'
 }
 approve() { click '🚀 Open 2' right; }
 no_members() {

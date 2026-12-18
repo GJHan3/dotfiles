@@ -420,7 +420,9 @@ expect "words of the user" "$(AGENT_MSG_USER_SAID='登录组的审查' msg ask -
 expect "another agent than the user said" "$(AGENT_MSG_USER_SAID='登录组的开发' msg ask --from %0 登录组:审查 看一下)" 'NOT SENT'
 expect "proposal of a member" "$(propose "$reviewer" "$(team 登录 "$one")")" 'only the leader that opened it'
 expect "size of the team" "$(propose %0 "$(more 登录组 "$one" "$one" "$one")")" 'has 3 already'
-expect "a team lead for an open team" "$(propose %0 "{\"team\":\"登录组\",\"goal\":\"x\",\"lead\":true,\"members\":[${one}]}")" 'can only come with a new team'
+# In a variable: bash 3.2 brace-expands {a,b} in a string quoted inside "$( )" (see roles.sh).
+lead_for_open="{\"team\":\"登录组\",\"goal\":\"x\",\"lead\":true,\"members\":[${one}]}"
+expect "a team lead for an open team" "$(propose %0 "$lead_for_open")" 'can only come with a new team'
 
 # Match the ID in the body, not the delivery number in the notification header.
 proposal_number() {
