@@ -164,6 +164,19 @@
 - **已验证**：以上行为，以及取消（真实点击 `Cancel` 后同步进程组和其中的 `repo`/`git` 子进程全部结束）、13 个项目加 local_manifests 和带子目录的 manifest（`boards/foo.xml`）、多个成员的目录映射、成员 shell 里的 `BR2_DL_DIR`/`BR2_CCACHE_DIR`、暂停恢复后消息队列没有残留，都由 `tests/repo.sh`、`repo-fail.sh`、`repo-cancel.sh`、`repo-large.sh`、`repo-screens.sh` 在本地假的远端上测过。
 - **已知限制**：只在本地 `file://` 远端和 git-repo 当前版本上测过，没有在真实的 Gerrit、网络很慢或需要认证的服务器、真正几百个项目的 manifest 上试过；同步进度按已检出的项目数计算，大项目下载时进度会长时间不动；取消后工作区目录留着，需要手动删除。
 
+#### 怎么试
+
+`agents/mcp/agent-msg/repo-demo.sh` 用本地文件建一个演示环境，不联网：本地“远端”（7 个项目加 manifest 仓库，其中 `buildroot-demo` 是个假的 Buildroot）、一个镜像、一个已同步的领导工作区（`-m boards/foo.xml`，加 `local_manifests/demo.xml`）。repo 工具用测试缓存的 git-repo（`~/.cache/agent-msg-tests/git-repo`，或 `AGENT_MSG_GIT_REPO`），没有就报错退出，要不要联网克隆由你决定。它不改你的 git 全局配置、`~/.config/agent-msg` 和 `~/.ssh`。放在 `~/repo-demo`，设 `REPO_DEMO_DIR` 可换目录；约 70 MB，几秒建好。
+
+1. 运行 `~/dotfiles/agents/mcp/agent-msg/repo-demo.sh setup`。最后打印用时、占用和下一步。再运行一次只会说“已经建好”。
+2. 在自己的 tmux 里新开一个窗口，`cd ~/repo-demo/workspace/kernel-demo`，开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”。
+3. AI中心 出现 `📨 组队申请` 卡片，点 `Review`。申请页上有 `📦 repo 工作区`（右侧 `🟢 on`）、`boards/foo.xml @ main` 和 `🪞 镜像 none`。点镜像这一行，目录页 `🪞 选 repo 镜像` 里点 `📁 mirror`，再点 `Use this`，镜像行变成 `~/repo-demo/mirror`。想改成员目录，点成员卡片上的 `📂` 行选（例如 `kernel-demo/drivers`）。最后点 `🚀 Open 2`。
+4. 首页出现同步卡片 `📦 「团队名」`，右侧 `syncing`，下面是 `📥 init` / `sync` / `branch` 和进度、`📂 工作区`；几秒后变成 `opening`（`⏳ 正在打开成员`），然后成员打开，卡片消失。在成员的窗口里看：`git branch --show-current` 是 `team/<团队名>`；`echo $BR2_DL_DIR`；在 `buildroot-demo` 里 `make help O=output/demo`。
+5. 再试暂停和恢复：点团队右侧的 `Pause`，再点 `! Pause`；在 `可恢复的团队` 里点 `🔁 Resume`，成员回到原来的团队工作区，不会重新同步。
+6. 再试取消：再让领导提一个团队，照第 3 步点（镜像会默认带上），点 `🚀 Open 2` 后立刻在同步卡片上点 `Cancel`，卡片变成 `canceled`、`🚫 已取消`，点 `Close` 关掉。演示同步只要几秒，多半来不及点 `Cancel`；来不及没关系，取消已在自动测试里验证过，多出来的团队照第 8 步暂停、清理即可。
+7. 第一个隔离团队打开后，AI中心 还会提出一个 `集成验证` 团队的申请，演示里不需要，点 `Review` 再点 `🚫 Refuse` 即可。
+8. 清理：先在 AI中心 里暂停演示的团队；运行 `repo-demo.sh status`，它列出演示环境的各部分和 AI中心 为演示建的团队工作区；`repo-demo.sh clean` 会再列一遍，打印这些团队工作区的删除命令（不替你删，确认不需要了自己运行），然后问 `y/N` 删除 `~/repo-demo`。团队工作区借用演示镜像的对象，所以 `~/repo-demo` 删了以后它们就不能用了，一起删掉。
+
 ### 专家
 
 专家是事先配好的成员：有自己的专长说明、技能、MCP 和模型，适合常用的领域，例如代码审查、数据库、前端。支持 Claude 和 Codex。详见 [agents/experts/README.md](../agents/experts/README.md)。

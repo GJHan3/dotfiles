@@ -331,3 +331,78 @@ export BR2_DL_DIR="${BR2_DL_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/buildroot/dl}" 
 已知限制：只在本地 `file://` 远端和缓存的 git-repo 版本上测过；没有在真实 Gerrit、慢网络、需要认证的服务器或几百个项目的 manifest 上试过。进度按已检出的项目数算，大项目下载时会长时间不动。取消或失败后工作区目录留着，需要手动删除。镜像在同步中途（而不是批准前）被移走的情况没有测过，预计只会按 git 的报错显示失败。
 
 测试中的偶发：repo-cancel.sh 第一版的慢 git 按参数匹配没拦到 fetch（测试本身的问题，改成只在 sync 阶段开启后稳定）；repo-large.sh 第一版的辅助函数从 kernel/src 往上只能到 kernel（测试本身的问题，已改）。
+
+## 10. 本地演示环境（#562）
+
+用户想在真实的 AI中心 里亲手点一遍 repo 隔离，但机器上没有真实的 repo 工程和镜像。做一个只用本地文件的演示环境和一个管理它的脚本。
+
+### 10.1 目标和不做的事
+
+- 目标：一条命令建好 `~/repo-demo`（本地“远端”、manifest 仓库、镜像、已同步的领导工作区、Buildroot 风格的项目），用户在自己的 tmux 里开一个领导、cd 进去、提出团队，就能走完申请 → 选镜像 → 同步卡片 → 开成员 → 暂停/恢复/取消。
+- 不联网：repo 工具只用测试已有的本地 git-repo 缓存（`${XDG_CACHE_HOME:-~/.cache}/agent-msg-tests/git-repo`，或 `AGENT_MSG_GIT_REPO`）；没有缓存就报错退出，告诉用户缓存在哪、需要用户自己决定是否联网克隆，脚本不自动克隆。
+- 不碰：`~/.config/agent-msg`、AI中心的状态（`~/.local/state/agent-msg` 只读，用来列出演示产生的团队工作区）、`~/.ssh`、用户的 git 全局配置（提交用 `git -c user.name=repo-demo -c user.email=repo-demo@example.invalid`）。
+- 不依赖测试专用的环境变量；只认一个可选的 `REPO_DEMO_DIR`（默认 `~/repo-demo`），测试用它把演示建在临时目录里。
+- 总大小不超过 200 MB（预计 30 MB 左右，大头是两份 `.repo/repo`）。
+
+### 10.2 文件和分工
+
+| 文件 | 负责 | 内容 |
+|---|---|---|
+| `agents/mcp/agent-msg/repo-demo.sh`（新） | 研发 | 演示脚本，`setup` / `status` / `clean`。是给用户用的工具，不是测试，所以不放在 `tests/` 里。Bash 3.2 兼容，`set -euo pipefail` |
+| `docs/agent-msg.md` 的“repo 工作区隔离”一节，新加“怎么试” | 研发 | 给用户的一页说明（10.5） |
+| `tests/repo-demo.sh`（新） | 测试 | 10.6 的完整走查；跑全部测试 |
+| `.github/workflows/ci.yml`、本文 | 架构 | CI 加 `tests/repo-demo.sh` |
+
+### 10.3 目录结构（`$REPO_DEMO_DIR`）
+
+```
+repo-demo/
+  .repo-demo                 标记文件：这是 repo-demo.sh 建的（clean 只认有它的目录）
+  remotes/                   本地“远端”，都是裸仓库
+    manifest.git
+    buildroot-demo.git  kernel-demo.git  app.git  lib.git  boards/foo.git  docs.git  tools.git
+  mirror/                    repo init --mirror + repo sync 的结果（含 tools）
+  workspace/                 领导工作区：repo init -m boards/foo.xml + local_manifests/demo.xml + repo sync
+```
+
+- 每个项目仓库 3 次左右提交，分支 `main`；`kernel-demo` 和 `app` 里有子目录（`kernel-demo/drivers/`、`app/src/`），方便成员目录映射。
+- manifest 仓库：`default.xml`（remote `fetch="file://<remotes 的绝对路径>/"`，default revision `main`，项目 buildroot-demo、kernel-demo、app、lib、docs）；`boards/foo.xml`（`<include name="default.xml"/>` 再加 `boards/foo`，path 为 `board/foo`）；`local_manifests/demo.xml` 是例子（加 `tools`），setup 把它复制进 `workspace/.repo/local_manifests/` 和 `mirror/.repo/local_manifests/`。
+- 领导工作区用 `-m boards/foo.xml`，这样带子目录的 manifest 也被走到。
+- `buildroot-demo`：`Makefile`（`make help` 打印 `BR2_DL_DIR`、`BR2_CCACHE_DIR`、`O`；`make foo_defconfig` 在 `$(O)/.config` 写入 defconfig 并追加 `BR2_CCACHE=y`、`BR2_CCACHE_USE_BASEDIR=y`；`make` 往 `$(O)/images/` 写一个假镜像），`configs/foo_defconfig`，`dl/.gitkeep`，`.gitignore` 忽略 `output/`。
+- repo 命令：setup 用缓存里的 `repo` 启动器（全路径），`--repo-url=<缓存> --repo-rev=<缓存当前分支> --no-repo-verify`；建好后 `workspace/.repo/repo/repo` 就在，AI中心在 PATH 上没有 repo 时会用它，所以用户不需要装 repo。
+
+### 10.4 脚本接口
+
+- `repo-demo.sh setup`：已经完整（标记文件和 `workspace/.repo` 都在、`repo-demo.sh status` 能读出）时只打印“已经建好”和 status，退出 0。目录存在但没有标记文件且非空：拒绝，退出 1（不覆盖别人的目录）。有标记但不完整（上次中断）：删掉标记目录下的内容重建。最后打印耗时（秒）和占用（`du -sh`），以及下一步怎么做（10.5 的前两步）。
+- `repo-demo.sh status`：是否建好；每个部分（remotes、mirror、workspace）在不在、项目数、`du -sh`；工作区各项目当前分支（`repo forall -c` 或逐个 git）；AI中心为这个演示建的团队工作区（`<state>/workspaces/workspace-<sha1(workspace 的真实路径) 前 8 位>/` 下的目录）及其大小。只读。
+- `repo-demo.sh clean [--yes]`：只删 `$REPO_DEMO_DIR`，而且只在有标记文件时删。先列出要删的目录和大小；终端交互时问 `y/N`，非交互时必须带 `--yes`，否则不删、退出 1。演示产生的团队工作区（同上路径）只列出来并打印删除命令，**不自动删**：它们在 AI中心 的状态目录里，可能还有团队在用（设计 §1“不自动删除”）。用 `rm -rf -- "$dir"` 之前再检查一次路径非空、是绝对路径、以 `/repo-demo` 结尾或等于 `REPO_DEMO_DIR`。
+- 其他参数：打印用法，退出 2。
+
+### 10.5 给用户的说明（docs/agent-msg.md，“怎么试”）
+
+1. `~/dotfiles/agents/mcp/agent-msg/repo-demo.sh setup`。
+2. 在自己的 tmux 里新开一个窗口，`cd ~/repo-demo/workspace/kernel-demo`，开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”。
+3. AI中心 出现申请卡片，点 `Review`；看到 `📦 repo 工作区 🟢 on`、`boards/foo.xml @ main`、`🪞 镜像 none`；点镜像行，在目录页选 `~/repo-demo/mirror`，点 `Use this`；点 `Open`。
+4. 首页出现同步卡片：`syncing`、`📥 init/sync/branch 进度`、`📂 工作区`；很快变成成员打开。成员在 `team/<团队名>` 分支上，`echo $BR2_DL_DIR`，在 `buildroot-demo` 里 `make help O=output/demo`。
+5. 再试：暂停、恢复（工作区还在）；再提一个团队，同步时点 `Cancel`。
+6. 清理：AI中心 里暂停或关掉团队；`repo-demo.sh status` 看演示建了哪些团队工作区，按它打印的命令删；`repo-demo.sh clean`。
+
+### 10.6 测试（`tests/repo-demo.sh`）
+
+source `repo-fixture.bash`（用它的私有 tmux、daemon 和点击工具，不用它的 leader），`REPO_DEMO_DIR=$TEST_DIR/repo-demo`，`GIT_ALLOW_PROTOCOL=file`：
+1. `setup` 成功；再跑一次 `setup` 退出 0 且说“已经建好”；`status` 显示三个部分和项目数；总大小 < 200 MB；非空无标记目录上 `setup` 和 `clean --yes` 都拒绝。
+2. 在 `$REPO_DEMO_DIR/workspace/kernel-demo` 开领导，提出两个人的团队（一个在 `kernel-demo/drivers`，一个在 `buildroot-demo`），按 10.5 第 3 步点：申请页有 repo 行、`boards/foo.xml @ main`，选演示镜像，Open，看到同步卡片，成员打开；成员在 `team/<名>` 分支，目录映射对，`BR2_DL_DIR`、`BR2_CCACHE_DIR` 在；每个项目借用了演示镜像。
+3. 暂停、恢复；再提一个团队并真实点击 Cancel；`status` 列出这两个团队工作区；`clean`（非交互不带 `--yes`）拒绝，`clean --yes` 只删演示目录：团队工作区和 `$XDG_CONFIG_HOME/agent-msg` 都不变。
+4. 整个过程里 setup 输出、同步日志和 `calls` 里没有 `http://`、`https://`、`ssh://`、`git@`、`repo upload`、`gerrit`。
+
+### 10.7 实现时定下的改动
+
+- 镜像也用 `-m boards/foo.xml` 和同一份 local_manifests 初始化，否则镜像里没有 `boards/foo` 和 `tools`，团队工作区借不到它们的对象。
+- 实际大小约 68 MB（remotes 2 MB、mirror 42 MB、workspace 26 MB）：两份 `.repo/repo` 各约 23 MB，镜像里还有一份 git-repo.git。每个团队工作区也各带一份 `.repo/repo`（约 25 MB）。仍低于 200 MB。
+- repo 的输出写进 `$REPO_DEMO_DIR/.setup.log`，失败时才打印最后 20 行；脚本 export `GIT_ALLOW_PROTOCOL=file`，保证 git 不会联网。
+- 标记文件在 setup 一开始写入，建完追加 `complete`；“已建好”= 有 `complete` 且有 `workspace/.repo/project.list`。中断后再 setup 会删掉重建。
+- 没有 git-repo 缓存时，报错里给出 `git clone https://…/git-repo <路径>` 这条命令作为提示，由用户决定是否联网，脚本自己不执行。
+- 状态目录和 agent-msg 一致：`AGENT_MSG_STATE_DIR`，否则 `${XDG_STATE_HOME:-~/.local/state}/agent-msg`。
+- `status` 的数量：workspace 按 `repo list -p --all`，mirror 按 manifest 的项目名数镜像里的 `<名字>.git`，remotes 写“8 个仓库（7 个项目 + manifest）”。
+- 不人为放慢演示的同步（几秒就完成），所以用户多半来不及点 Cancel；取消由 `repo-cancel.sh` 验证，说明里照实写。
+- `clean` 列出演示目录下所有顶层条目及大小，不是演示建的标出来。
