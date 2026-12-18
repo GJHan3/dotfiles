@@ -208,6 +208,7 @@ child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
 click 'Cancel' right
 wait_for '🚫 canceled'
+[[ "$(cards)" != *'working…'* ]] || fail "canceled card still shows working…: $(view)"
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 for pid in "$worker" "$child"; do
   for ((i=0; i<50; i++)); do
