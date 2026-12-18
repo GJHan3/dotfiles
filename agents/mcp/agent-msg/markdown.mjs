@@ -65,7 +65,7 @@ export function wrap(text, width) {
 
 // Split [color, text] parts into lines that fit. Words stay whole, closing punctuation stays
 // with the character before it, and opening punctuation with the one after it. "hang" is the indentation of the second line and later ones.
-function wrapParts(parts, width, hang = 0) {
+export function wrapParts(parts, width, hang = 0) {
   const units = [];
   let before = " ";
   for (const [style, text] of parts)
@@ -104,7 +104,7 @@ function inline(text, style = "text") {
     out.push([style, text.slice(end, match.index)]);
     if (match[1]) out.push(["code", match[1]]);
     else if (match[2]) out.push(...inline(match[2], "bold"));
-    else if (match[4]) out.push(["mark", "[图片] "], ["link", match[3] || match[4]], ["dim", match[3] ? ` (${match[4]})` : ""]);
+    else if (match[4]) out.push(["mark", "[image] "], ["link", match[3] || match[4]], ["dim", match[3] ? ` (${match[4]})` : ""]);
     else out.push(["link", match[5]], ["dim", ` (${match[6]})`]);
     end = match.index + match[0].length;
   }
