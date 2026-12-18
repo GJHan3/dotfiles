@@ -337,3 +337,51 @@ AI中心 恢复到变化前记录的宽度，架构认可）、e1e81fe（holds �
 
 实现（#430 数据与触发）：ba2827a。与设计的出入（架构认可）：`team.mjs stale <id> <question> <组长 pane>` 多一个参数，用来在还没有
 计划时读 `@team_name`。
+
+# 任务 #494：空闲但后台有命令在跑（bg）
+
+现象：Claude 一轮结束、停在提示符上，但后台还有命令（如一轮测试）。屏幕线索：
+- 回复结束行：`✻ Brewed for 12s · done 上午11:28 · 1 shell still running`
+- 底部状态栏：`⏵⏵ auto mode on · install gh for PR status · 1 shell · ↓ to manage`
+agent-msg.sh 判为 ready，AI中心 显示 idle、“全队待命”，误导用户。Codex 的 `Waiting for background terminal (… • esc to interrupt)`
+已判为 working（待核实其他写法）。
+
+## 第一步：核实真实屏幕（测试）
+
+私有 tmux、临时目录，用真实 Claude 和 Codex 让后台命令跑起来（例如让它在后台 `sleep 120`），录 `capture-pane -p` 和 `-e`：
+- Claude：两处文字的准确写法（单复数 `shell`/`shells`、`N shells still running`）、在 30/40/80 列下状态栏是否被截断、
+  后台命令结束后两处是否消失或更新（结束行是快照，可能不更新）、光标位置（应仍是 x=2，screen_ready 为真）。
+- Codex：后台终端在空闲提示符时的所有写法（`Waiting for background terminal`、`Background terminal running` 等），现有
+  `screen_working` 是否已覆盖。
+- 对话正文里出现 “1 shell still running” 时不能误判：线索只在状态区域。
+
+## 第二步：判断（agent-msg.sh，研发）
+
+- 新函数 `screen_background`（在 `read_screen` 之后用）：设全局 `BG`（后台命令个数，0 表示没有），返回 0/1。
+  - Claude 状态栏：只看 `BELOW`（输入框下方）里的行，匹配 `(^|· )([0-9]+) shells?( ·|$)`。状态栏是实时的，优先用它。
+  - Claude 结束行：只看 `ABOVE` 里输入框上边框之前的最后一个非空行，整行匹配
+    `^✻ .+ · ([0-9]+) shells? still running$`；仅在状态栏没有这一项（例如被截断）时作为后备。核实结束行会过期的话，
+    不用它（以第一步结论为准）。
+  - Codex：以第一步结论为准；若空闲提示符下有后台终端的写法而 `screen_working` 没覆盖，就在这里识别。
+- `judge_screen`：`busy` → `ready`（screen_ready）→ 若 ready 且 `screen_background` → `STATE=bg` → `working` 覆盖。
+- `agent-msg list` 的状态列：bg 时打印 `bg:<N>`（一个词，不含空格）。mcp.mjs 的 list_agents 描述加上
+  `bg: idle at its prompt while N background commands run; it takes messages`。
+- 投递不变：`check_ready` 只看 `screen_ready`，bg 的成员照常能收消息；daemon 的排队逻辑不需要改（核对并在测试中断言）。
+- self-check 不受影响（空闲画面没有后台命令）。
+
+## 第三步：显示（sidebar.mjs，研发，最小改动）
+
+- ICONS 表加 `background`（图标按 docs/sidebar-design.md 规范选，与 idle、work、wait 区分），`states` 加
+  `bg: [<色>, ICONS.background, <色>, "bg"]`；解析 list 时把 `bg:N` 拆成状态 `bg` 和个数 N，成员行显示 `bg` 和个数（窄面板
+  先省略个数）。26/36/60 列和 NO_COLOR 下对齐。
+- 团队待命提示：现有逻辑是“所有成员 ready 才显示”，bg 不是 ready，自然不显示；只核对，不另写。
+
+## 第四步：测试（测试）
+
+fake-agent 模拟：回复结束行带 `1 shell still running`、状态栏带 `1 shell`、两者都带、只有正文里出现这几个字；断言状态为
+bg（或 ready）、能投递、待命提示不显示、26/36/60 列和 NO_COLOR 下的显示、后台结束后回到 idle。tests/screens 加真实画面
+（`claude-background.bg.txt` 等；self-check 的画面测试若按文件名中的状态断言，同步支持 bg）。docs/agent-msg.md 写明新状态。
+
+## 分工
+
+研发：agent-msg.sh、mcp.mjs、sidebar.mjs（上述两处）、docs/agent-msg.md。测试：tests/。单独提交、单独回复。
