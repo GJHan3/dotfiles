@@ -720,3 +720,47 @@
   - 新用例先在旧代码上确认会失败。
   - 写死中文的断言全部跟着改（test.sh、team.sh、waiting.sh、retro.sh、skills.sh、repo*.sh、tabs.mjs、screen.mjs 等）。
   - 要跑：sidebar.sh、retro.sh、skills.sh、syntax.sh、git diff --check，以及改了断言的那些测试。
+
+## 12. 用户的决定和实现要求（领导 #992）
+
+用户确认了 fd66d27 + 7aa10c7 的设计：
+- 整体按 §11 实现；
+- 含危险命令的技能，Accept 要点两次；
+- 图标用 🌱；
+- “AI中心”改名为 **AI Hub**。
+
+### 12.1 改名规则
+
+- **改**（用户能看到的地方）：
+  - 面板名：sidebar.mjs 的 `🤖 AI Hub`、`🤖 AI Hub · q hide`，以及 agent-msg.sh 打开侧边栏时设的名字；
+  - tmux/.tmux.conf 里显示的文字，只改显示文字，钩子不动；
+  - 命令的输出和出错提示；
+  - 发给 agent、用户会在面板里看到的通知：发件人 `from: "AI Hub"`、路由 `AI Hub → X`、common.mjs:108 那句“这是用户在 AI Hub 里的操作”；
+  - MCP 工具描述（mcp.mjs）和简报（team.mjs）里提到的“AI中心”；
+  - 用户文档：docs/agent-msg.md、docs/shortcuts.md、agents/README.md、agents/experts/*/instructions.md 里的叫法。
+- **不改**：
+  - 内部标识，比如 `@agent_msg_sidebar`、`sidebar-follow`、函数名；
+  - 文件名和状态目录 `~/.local/state/agent-msg`；
+  - 已经存下的历史记录；
+  - `docs/*-design.md` 这些设计记录，它们记的是当时的决定（本文和 sidebar-design.md 的现行部分除外）。
+- **兼容旧数据**：凡是用发件人判断的代码，要同时认“AI中心”和“AI Hub”，否则改名后旧的历史记录会判错。例如 retro.mjs:116 的 `from === "AI中心"` 改成在 `SYSTEM_SENDERS = ["AI Hub", "AI中心"]` 里查找。实现时 grep 一遍 `"AI中心"`，把所有字符串比较都找出来。
+- 完成后 grep 一遍“AI中心”，每个保留的地方都列出原因，写进回复。
+
+### 12.2 先做的两件事
+
+1. 查清真实侧边栏为什么不显示 R1 的卡片（§1 第 12 条），修掉，写明根因。
+2. 有几处用中文字符串做判断：`startsWith("正在")`（463、485、489、883、905 行）、`/失败|要填/`（1028 行）、`/^成员\d+$/`（689 行）。先把它们改成按状态字段判断，单独提交，再改文字。
+
+### 12.3 分工（这次放宽开发的文件范围，由架构决定）
+
+- 开发：
+  - sidebar.mjs、retro-view.mjs、markdown.mjs；
+  - 改名涉及的 agent-msg/*.mjs、agent-msg.sh、repo-demo.sh 和 tmux/.tmux.conf，只改显示文字和发件人；
+  - docs/agent-msg.md、docs/shortcuts.md、agents/README.md、agents/experts/*/instructions.md。
+  - 分几次提交：①中文判断改成状态字段 ②修 R1 ③英文化和 🌱 Evolve ④改名 AI Hub。
+- 测试：tests/ 下（含 tmux/tests/ 里需要改的断言）。
+  - 新用例先在旧代码 ca2624c 上跑，确认会失败。
+  - 写死的中文断言、“AI中心”断言跟着改。
+  - 要跑：sidebar.sh、retro.sh、skills.sh、tmux-missing.sh、tmux/tests/reload.sh、syntax.sh、git diff --check，以及改了断言的那些测试文件对应的测试。
+- 界面审美：在私有 tmux 里用造的数据看 26、36、60 列和 NO_COLOR，对照草图验收。
+- 架构：本文；检查实现是否符合设计；汇报时附上 36 列真实渲染的主页面和 🌱 三个小标签。
