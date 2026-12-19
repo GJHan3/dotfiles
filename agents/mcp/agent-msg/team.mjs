@@ -13,7 +13,7 @@ import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, pan
 import { file, readJson, request, requestOrStart, sleep, SYSTEM_SENDER } from "./common.mjs";
 import { updateJson, withFileLockSync } from "./state-io.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
-import { arrangeTeam } from "./size.mjs";
+import { arrangeTeam, sessionSize } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { KIND, alive, checkMirror, findWorkspace, leaderWorkspaces, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { buildrootEnv } from "./repo-settings.mjs";
@@ -492,6 +492,9 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
 // size.mjs.
 async function openMembers({ id, team, leader, beside }, members, text, opened) {
   const session = await show(leader, "#{session_id}");
+  // A session without a terminal gives new windows only 80x24; see size.mjs.
+  const there = beside ? (await tmux("list-panes", "-t", beside, "-F", "#{@team_name}")).split("\n").filter(Boolean).length : 0;
+  await sessionSize(tmux, beside ?? leader, there + members.length);
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
     delete member.rules;

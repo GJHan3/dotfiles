@@ -9,6 +9,11 @@
 // a pane there, the window is left as it is.
 // A sidebar narrower than SQUEEZED_WIDTH was squeezed by a narrow window: that width is never
 // given back to it, as the sidebar widens itself again once there is room (restoreWidth).
+// A session with no terminal attached gives new windows its default-size, 80x24 unless set: too
+// small for the input boxes of agents, and messages stay in them. So before a team window is
+// opened or grows there, the session gets a default-size: that of the terminal used last, or
+// larger for the members (see sessionSize). It is no fixed size: once a terminal is attached,
+// window-size "latest" takes over.
 // Older versions fixed the size of team windows (window-size "manual", @agent_msg_fixed_size)
 // and kept the last size in window-size.json: followClients undoes the first, the second is no
 // longer read.
@@ -18,6 +23,10 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const SQUEEZED_WIDTH = 12; // a sidebar narrower than this was squeezed by a narrow window
+export const MIN_WIDTH = 60; // each member at least, in a session without a terminal
+export const MIN_HEIGHT = 20;
+const NO_CLIENT_SIZE = { width: 200, height: 50 }; // when no terminal is attached anywhere
+const SIDEBAR_WIDTH = 36; // as in agent-msg.sh, for the AI Hub pane that may open beside them
 const FOLLOW_MS = 3000; // how often the daemon looks at the windows
 
 // Runs tmux on the server that a $TMUX value names, as the daemon keeps them.
@@ -87,6 +96,24 @@ export function teamLayout(width, height, members, sidebar) {
   if (sidebar) parts.push(cell(sidebar.width, height, area + 1, 0, sidebar.pane));
   const body = parts.length > 1 ? `${width}x${height},0,0{${parts.join(",")}}` : parts[0];
   return `${checksum(body)},${body}`;
+}
+
+// Before members are opened in the session of "target", or beside it: when no terminal is
+// attached to that session, set its default-size to the larger of the size of the terminal that
+// was used last on this server (200x50 without one) and what "count" members need at least.
+// Only a help: a failure leaves the session as it is.
+export async function sessionSize(tmux, target, count) {
+  try {
+    const [attached, session, labels, sidebarOn] = (await tmux("display-message", "-p", "-t", target, "#{session_attached}\t#{session_id}\t#{pane-border-status}\t#{@agent_msg_sidebar_on}")).split("\t");
+    if (attached.trim() !== "0") return;
+    const clients = (await tmux("list-clients", "-F", "#{client_activity} #{client_width} #{client_height}")).split("\n").filter(Boolean).map((line) => line.split(" ").map(Number));
+    const [, lastWidth, lastHeight] = clients.sort((a, b) => b[0] - a[0])[0] ?? [0, NO_CLIENT_SIZE.width, NO_CLIENT_SIZE.height];
+    const cols = columns(count);
+    const rows = Math.ceil(count / cols);
+    const width = Math.max(lastWidth, cols * MIN_WIDTH + (cols - 1) + (sidebarOn ? SIDEBAR_WIDTH + 1 : 0));
+    const height = Math.max(lastHeight, rows * MIN_HEIGHT + (rows - 1) + (labels && labels !== "off" ? 1 : 0)); // the line between two rows holds the label of the lower one
+    await tmux("set-option", "-t", session, "default-size", `${width}x${height}`);
+  } catch {}
 }
 
 // Arrange the members of a team window in their grid, see the top of this file. "force" when
