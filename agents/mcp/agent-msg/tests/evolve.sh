@@ -58,6 +58,11 @@ is_sub() { # <icon> <what>: the current sub-tab of 🌱, by the ━ under it
   for ((i = 0; i < 25; i++)); do [[ "$(sub_tab)" != "$1" ]] || return 0; sleep 0.2; done
   fail "$2: the sub-tab is $(sub_tab), not $1: $(view)"
 }
+open_evolve() {
+  local place
+  place="$(steady | tabs place 🌱)" || fail "no tab 🌱: $(view)"
+  mouse "$place"
+}
 bar() { steady | sed -n "$(steady | tabs bar)p"; }
 # Cards of 🌱 are checked for their edges only: words such as harmful at the right of a title end
 # one column further right than the buttons, as in the design, and "·" separates words in them.
@@ -79,13 +84,21 @@ up_top() { local i; for ((i = 0; i < 8; i++)); do key $'\e[A'; done; }
 
 ev seed "$team" 进化
 t select-window -t work:0
-# The main page: one row for what waits for the user, no cards of rules or skills.
-wait_sidebar '🌱 3 pending'
-[[ "$(steady | grep -F '🌱 3 pending')" == *Open* ]] || fail "no Open on the hint: $(view)"
+# Nothing above the tab bar says what waits: only the number on the tab 🌱, in red while a rule
+# is harmful (leader #1782). In no tab is there a row "N pending".
+wait_badge 3
+[[ "$(steady)" != *pending* ]] || fail "a row of what is pending above the bar: $(view)"
+wait_badge_color '38;2;255;117;127' "with a harmful rule"
+[[ "$(bar)" != *'!'* ]] || fail "a ! on the tab bar with colors: $(bar)"
+[[ "$(badge_background)" != '48;2;59;66;97' ]] || fail "the red number has the background of a button: $(view)"
+key 3
+[[ "$(steady)" != *[0-9]' pending'* ]] || fail "a row of what is pending in 📜: $(view)"
+wait_badge_color '38;2;255;117;127' "with a harmful rule, in 📜"
+key 1
 for text in 'New rule' 'New skill' 'Revoke?' '复盘提议' '技能提议'; do
   [[ "$(steady)" != *"$text"* ]] || fail "a card of $text on the main page: $(view)"
 done
-aligned "the main page with the hint"
+aligned "the main page with what waits"
 # Five tabs in English, 👥 Agents first and current; 5 chooses 🌱, which counts what waits for
 # the user (docs/sidebar-design.md §12). The current tab has its name where there is room: at 60
 # columns; at 36 the bar narrows it to its icon.
@@ -109,10 +122,10 @@ key 1
 is_tab 👥 "key 1"
 t resize-pane -t "$button" -x 36
 sleep 1
-# The hint opens Pending, at the top.
-click '🌱 3 pending'
-is_tab 🌱 "the hint"
-is_sub 🔔 "the hint"
+# A click on the tab 🌱 opens Pending, with what the user has not seen there, at the top.
+open_evolve
+is_tab 🌱 "a click on the tab"
+is_sub 🔔 "a click on the tab"
 wait_sidebar 'Revoke?'
 wait_sidebar 'harmful'
 wait_sidebar 'New rule'
@@ -164,6 +177,10 @@ click '! Revoke' 'R2'
 wait_sidebar '! Revoke?'
 click '! Revoke?'
 ev check R2 revoked
+key 1
+wait_badge 1
+wait_badge_color '38;2;160;170;210' "with nothing harmful or expired"
+key 2
 # ← and → choose sub-tabs and stop at both ends; Pending is the first.
 key $'\e[D'
 is_sub 🔔 "← at Pending"
@@ -206,7 +223,7 @@ key 2
 is_sub 🔍 "the sub-tab the user chose"
 ev propose "$team" 进化 R5
 key 1
-wait_sidebar '🌱 2 pending'
+wait_badge 2
 key 2
 is_sub 🔔 "a new proposal"
 key $'\e[C'
@@ -214,13 +231,10 @@ is_sub 🟢 "→ from Pending again"
 key 1
 key 2
 is_sub 🟢 "seen proposals"
-# The hint opens Pending without changing the choice.
+# A click on the tab opens as the key does: with the choice, when nothing is new.
 key 1
-click '🌱 2 pending'
-is_sub 🔔 "the hint again"
-key 1
-key 2
-is_sub 🟢 "the choice after the hint"
+open_evolve
+is_sub 🟢 "seen proposals, by a click on the tab"
 # A restart keeps the tab and the sub-tab.
 old_pid="$(t display-message -pt "$button" '#{pane_pid}')"
 touch "$PROGRAM_DIR/markdown.mjs"
@@ -277,12 +291,42 @@ msg sidebar work:0
 msg sidebar work:0
 button="$(sidebar)"
 wait_sidebar '🌱'
-# With nothing to decide, the hint goes and 🌱 counts 0 in dim, like an empty ❓.
+# Without colors, "!" after the number on the tab 🌱 stands for the red of a harmful or expired
+# rule (leader #1795). Here R1 and R5 wait; R2 is revoked, then harmful for a while.
+bar_mark() { # <count> <! or nothing> <what>: the tab at 36 and 26 columns
+  local width i row
+  for width in 36 26; do
+    t resize-pane -t "$button" -x "$width"
+    for ((i = 0; i < 50; i++)); do
+      [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] &&
+        row="$(steady | sed -n "$(steady | tabs bar)p")" && [[ "$row" =~ 🌱(\ Evolve)?\ ?$1$2([^0-9!]|$) ]] && break
+      sleep 0.2
+    done
+    ((i < 50)) || fail "$3 at $width columns: no 🌱$1$2 on the tab bar: $(view)"
+  done
+  t resize-pane -t "$button" -x 36
+}
+t set-environment -g NO_COLOR 1
+msg sidebar work:0
+msg sidebar work:0
+button="$(sidebar)"
+wait_sidebar '[👥'
+bar_mark 2 '' "nothing harmful or expired"
+ev status R2 harmful
+bar_mark 3 '!' "a harmful rule without colors"
+ev status R2 revoked
+bar_mark 2 '' "the harmful rule gone"
+t set-environment -gu NO_COLOR
+msg sidebar work:0
+msg sidebar work:0
+button="$(sidebar)"
+wait_sidebar '🌱'
+# With nothing to decide, 🌱 counts 0 in dim, like an empty ❓.
 msg rules --from "$button" reject R1 >/dev/null
 msg rules --from "$button" reject R5 >/dev/null
 ev check R1 rejected
 ev check R5 rejected
-gone '🌱 2 pending'
+wait_badge 0
 gone 'pending'
 styled="$(t capture-pane -ept "$button" | grep -F '🌱' || true)"
 dim='38;2;130;139;184'

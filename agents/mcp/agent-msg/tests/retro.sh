@@ -77,8 +77,8 @@ for mode in color NO_COLOR; do
     t resize-pane -t "$button" -x "$width"
     sleep 1
     [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
-    # The main page has one row for what waits; it opens the cards in 🌱 Pending.
-    click '🌱 2 pending'
+    # The number on the tab 🌱 says what waits; the cards are in 🌱 Pending.
+    open_pending 2
     check_view 'New rule' 'refs' 'target' 'same target' '✓' '📝' '✗' 'Revoke?' '耗时增加' 'Revoke' 'Keep'
     if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[📝' '[✗'; fi
     if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
@@ -99,7 +99,7 @@ for mode in color NO_COLOR; do
     click '! Revoke?'
     run_retro check R3 revoked
     t send-keys -t "$button" -l 1
-    click '🌱 2 pending'
+    open_pending 2
     wait_sidebar 'New rule'
     if [[ $width == 36 ]]; then
       click '📝'
