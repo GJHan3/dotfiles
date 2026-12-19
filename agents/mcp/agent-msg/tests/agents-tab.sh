@@ -3,7 +3,9 @@
 # directory: it is the first tab and opens by default; the tab bar stands above the agent tree;
 # keys 1–5 and Tab choose Agents, Msgs, Wait, Resume and Evolve; another tab shows no tree, and its
 # content fills the height below the bar; ↓ in 👥 scrolls by one row; the tab is kept on a restart;
-# Settings opens from 👥; the bar fits at 26 columns.
+# Settings opens from 👥; the bar fits at 26 columns. Teams and sessions fold with ▾ and ▸, also
+# after a restart, and a folded team counts its members that wait; ^ N above and v N more scroll
+# a screen when clicked (§12.1).
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
 # From a copy, so that a change to the program in this checkout restarts no sidebar of this test.
@@ -46,6 +48,20 @@ bar_row() { steady | tabs bar || fail "no tab bar: $(view)"; }
 row_of() { steady | grep -nF -- "$1" | head -n 1 | cut -d: -f1; } # the first row with a text
 # The rows below the tab bar.
 below_bar() { steady | sed -n "$(( $(bar_row) + 1 )),\$p"; }
+# The rows of the tree below the bar, without "^ N above" and "v N more".
+tree_rows() { below_bar | grep -vE '^ *(\^ [0-9]+ above|v [0-9]+ more) *$' || true; }
+restart() { # the sidebar again, as after an update
+  msg sidebar work:0 >/dev/null
+  msg sidebar work:0 >/dev/null
+  button="$(sidebar)"
+  wait_sidebar '▌Agent'
+}
+row_with() { steady | grep -F -- "$1" | head -n 1; }
+gone() { # <text>: within 10 seconds
+  local i
+  for ((i = 0; i < 50; i++)); do [[ "$(view)" == *"$1"* ]] || return 0; sleep 0.2; done
+  fail "$1 stays: $(view)"
+}
 aligned() { # <what>
   local problems
   problems="$(steady | node "$PROGRAM_DIR/tests/screen.mjs" "$(t display-message -pt "$button" '#{pane_width}')" "$1")" ||
@@ -115,14 +131,59 @@ t resize-window -t work:0 -y 14
 for _ in $(seq 25); do [[ "$(steady)" != *more* ]] || break; sleep 0.2; done
 before="$(below_bar)"
 [[ "$before" == *more* ]] || fail "the tree fits in 14 rows: $(view)"
+[[ "$before" != *above* ]] || fail "^ N above at the top: $(view)"
+first="$(tree_rows)"
 key $'\e[B'
-after="$(below_bar)"
-[[ "$(sed -n 1p <<<"$after")" == "$(sed -n 2p <<<"$before")" ]] || fail "↓ did not scroll by one row:"$'\n'"$before"$'\n---\n'"$after"
+[[ "$(tree_rows | sed -n 1p)" == "$(sed -n 2p <<<"$first")" ]] || fail "↓ did not scroll by one row:"$'\n'"$before"$'\n---\n'"$(below_bar)"
+wait_sidebar 'above'
 key $'\e[A'
 [[ "$(below_bar)" == "$before" ]] || fail "↑ did not come back:"$'\n'"$before"$'\n---\n'"$(below_bar)"
+# A click on v N more goes down a screen, one on ^ N above back up.
+click 'more' '▌Agent'
+wait_sidebar 'above'
+[[ "$(tree_rows)" != *'▌Agent'* ]] || fail "v N more did not scroll a screen: $(view)"
+click 'above'
+for _ in $(seq 25); do [[ "$(below_bar)" == "$before" ]] && break; sleep 0.2; done
+[[ "$(below_bar)" == "$before" ]] || fail "^ N above did not come back:"$'\n'"$before"$'\n---\n'"$(below_bar)"
 t resize-window -t work:0 -A
+for _ in $(seq 25); do [[ "$(steady)" == *more* ]] || break; sleep 0.2; done
+[[ "$(below_bar)" != *more* && "$(below_bar)" != *above* ]] || fail "^ or v with room for the tree: $(view)"
 
-# 6. At 26 columns the bar fits, in 👥 and in 📜.
+# 6. A team folds with ▾ on its title row, and opens with ▸; it stays folded after a restart.
+wait_sidebar '🟢 架构'
+[[ "$(row_with ':标签')" == *'▾'* ]] || fail "no ▾ on the row of an open team: $(row_with ':标签')"
+click '▾' ':标签'
+gone '🟢 架构'
+[[ "$(row_with ':标签')" == *'▸'* ]] || fail "no ▸ on a folded team: $(view)"
+[[ "$(row_with ':标签')" == *Pause* ]] || fail "a folded team lost its Pause: $(row_with ':标签')"
+for _ in $(seq 25); do grep -q '"collapsed"' "$AGENT_MSG_STATE_DIR/sidebar.json" 2>/dev/null && break; sleep 0.2; done
+expect "the folded team is saved" "$(cat "$AGENT_MSG_STATE_DIR/sidebar.json" 2>&1)" '标签'
+restart
+[[ "$(row_with ':标签')" == *'▸'* && "$(view)" != *'🟢 架构'* ]] || fail "the team opened by a restart: $(view)"
+# 7. A member that waits for the user is counted on the row of its folded team.
+t send-keys -t "$(member 架构)" dialog Enter
+for _ in $(seq 75); do [[ "$(row_with ':标签')" == *'🔔1'* ]] && break; sleep 0.2; done
+[[ "$(row_with ':标签')" == *'🔔1'* ]] || fail "no 🔔1 on a folded team with a waiting member: $(view)"
+aligned "a folded team with a waiting member"
+t send-keys -t "$(member 架构)" 2
+for _ in $(seq 75); do [[ "$(row_with ':标签')" != *'🔔'* ]] && break; sleep 0.2; done
+[[ "$(row_with ':标签')" != *'🔔'* ]] || fail "🔔 stays after the dialog closed: $(row_with ':标签')"
+click '▸' ':标签'
+wait_sidebar '🟢 架构'
+# 8. A session folds too: its windows and agents go, and its row counts its agents (4 here).
+agents="$(steady | grep -oE '▌Agent [0-9]+' | grep -oE '[0-9]+')"
+click '▾' '🚀 work'
+gone '📍 0:claude'
+gone ':标签'
+[[ "$(row_with '🚀 work')" == *'▸'* ]] || fail "no ▸ on a folded session: $(view)"
+[[ "$(row_with '🚀 work')" =~ (^|[^0-9])${agents}([^0-9]|$) ]] || fail "no count of $agents agents on a folded session: $(row_with '🚀 work')"
+aligned "a folded session"
+restart
+[[ "$(row_with '🚀 work')" == *'▸'* && "$(view)" != *'📍 0:claude'* ]] || fail "the session opened by a restart: $(view)"
+click '▸' '🚀 work'
+wait_sidebar '📍 0:claude'
+
+# 9. At 26 columns the bar fits, in 👥 and in 📜.
 t resize-pane -t "$button" -x 26
 is_tab 👥 "at 26 columns"
 aligned "👥 at 26 columns"

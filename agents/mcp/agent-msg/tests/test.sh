@@ -326,6 +326,7 @@ tmux send-keys -t %0 work Enter
 wait_for %0 'esc to interrupt'
 expect "working" "$(msg list --from %1)" '%0    codex   working codex'
 open_sidebar
+open_tab 👥 # the sidebar opens on the tab it had, 📜; the tree is in 👥
 wait_for "$sidebar" '⏳ codex'
 expect "message to a working agent" "$(msg tell --from %1 codex 工作中)" 'No reply is expected'
 wait_for %0 '<<GOT [agent-msg 通知'
@@ -336,6 +337,7 @@ tmux send-keys -t %0 dialog Enter
 wait_for %0 'Run this?'
 expect "queue" "$(msg send --from %1 codex 排队中)" 'queued: one:codex'
 open_sidebar
+open_tab 👥
 wait_for "$sidebar" '🔔 codex'
 [[ "$(row_with '🔔 codex')" == *wait ]] || fail "an agent that waits for the user does not say so: $(row_with '🔔 codex')"
 aligned "the tree with an agent that waits"
@@ -480,10 +482,12 @@ far_wait %1 '›'
 tmux send-keys -t %2 2 # close the dialog from above
 expect "list --hosts" "$(msg list --hosts)" 'reviewer'
 open_sidebar
+open_tab 👥 # machines are in the tree, in 👥
 wait_for "$sidebar" '💻 gpu'
 sleep 4
 msg sidebar one: # nobody looks at this window, so only opening it refreshes the list
 open_sidebar
+open_tab 👥
 wait_for "$sidebar" '💼 blog'
 wait_for "$sidebar" '🟢 reviewer'
 # Agents opened through ssh in a pane here: one without tmux is listed with the local agents,
@@ -532,6 +536,7 @@ open_sidebar
 sleep 2 # opening it only asks for the list
 msg sidebar one:
 open_sidebar
+open_tab 👥
 wait_for "$sidebar" '🟢 ssh 44 · gpu'
 wait_for "$sidebar" '-> 0.'
 tmux kill-pane -t "$ssh_pane"
@@ -560,6 +565,7 @@ wait_card() {
 msg sidebar one:
 tmux set-environment -g NO_COLOR 1
 open_sidebar
+open_tab 👥
 wait_for "$sidebar" '➕ Machine'
 click '➕ Machine'
 wait_card gpu '🟢 on'

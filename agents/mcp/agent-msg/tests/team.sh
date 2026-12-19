@@ -785,6 +785,7 @@ click_in_row '! Delete' 'Resume'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 expect "resumed by a click" "$(msg list --all)" 'team: 资料 (lead)'
 sleep 1
+open_tab 👥 # the tree is in 👥, and the sidebar is still on 🔁
 click_in_row '资料' 'Pause'
 click '! Pause'
 paused_to_resume
