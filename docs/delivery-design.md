@@ -802,3 +802,10 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 ## 完成标准
 - 实验证据：Codex 调用 agent-msg MCP 工具不进审核（或找到 -c 层面的免审批设置）。
 - 上面测试全部通过；真实 Codex 用 commit 工具提交一次不进 Reviewing。
+
+## #1457 实验后的决定（研发 #1464，notes 0033815）
+- 实验通过：Codex 调 agent-msg MCP 工具（含 readOnly:false 的 send_message）不进审核，也不用免审批设置。commit 的 annotations 必须保持 readOnly:false、destructive:false、openWorld:false（与实验一致）；destructive/openWorld 为 true 未验证，不许改。
+- MCP 服务在沙箱外拥有用户全部权限：commit.mjs 的检查是唯一防线，第二步的检查一条都不能省；任何 git 调用都不经 shell，参数用数组。
+- 调用者判定：只用祖先进程回溯（新函数 `find_ancestor_pane`，在 agent-msg.sh，逻辑同 find_self 的回溯部分，不看 FROM）。若环境里另有 TMUX_PANE 且与回溯结果不同 → 拒绝。回溯找不到 → 拒绝（“找不到调用者的 pane”）。`--from` 照旧拒绝。
+- 不加 `mcp_servers.agent-msg.env_vars`：现有工具在默认 tmux 服务器上已经可用，改它会影响所有 Codex 成员的全部工具，不在本任务范围。私有 socket 下 MCP 选错服务器是已有问题，在 notes 记一句即可。
+- tests/commit.sh 直接调用 `agent-msg.sh commit`（在 fake pane 里运行，TMUX 已设）和 mcp.mjs 的 tools/call；回溯由“在 pane 里启动的进程”自然满足。
