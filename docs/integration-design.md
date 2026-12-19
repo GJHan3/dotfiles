@@ -107,6 +107,19 @@ state.proposals = [...state.proposals.filter((other) => !replaced(other)), propo
 
 侧边栏列申请卡片时，companion 申请排在其他申请后面（稳定排序，其余顺序不变）：用户点开的第一张应该是领导刚申请、正在等的那个团队，连带的集成团队不急。
 
+**只给测试用的开关 `AGENT_MSG_NO_INTEGRATION_OFFER`**（repo隔离 #1540 提出，集成验证定）：
+- 值为 `1` 时，`offerIntegration()` 不连带提出，返回 `""`。判断放在 `if (!isolated || team === INTEGRATION_TEAM) return "";` 之后的第一行：
+
+  ```js
+  if (process.env.AGENT_MSG_NO_INTEGRATION_OFFER === "1") return ""; // tests only: see 4.3 in docs/integration-design.md
+  ```
+
+  其他值、没有设置时，行为完全不变。不写 integration.json 的 offered，所以测试结束后不留记录。
+- 为什么要它：repo*.sh 的领导在测试里会开两个以上隔离团队，于是侧边栏多出一张连带卡片。点击后卡片翻页，测试等的卡片被它挤掉（第十六、十八轮本地，CI 50432487632 macOS repo-screens.sh:275）。等画面稳定再点（repo-isolation-design §20）解决不了这一类。预先写 integration.json 的 offered 要猜领导的 key，删专家要改程序副本，都比这个开关更脆。
+- 谁设：`tests/repo-fixture.bash` 在私有 tmux 启动后 `export`，再 `tmux set-environment -g`，让侧边栏和它启动的 team.mjs 都拿到。专门测连带提出的 team.sh、integration.sh 不设；restore.sh 不经过侧边栏点击，也不设。
+- 验证：repo 测试里至少有一处断言，在开第二个隔离团队之后，屏幕和 `agent-msg` 的申请列表里都没有「集成验证」；integration.sh 原有的连带提出断言照旧通过，说明不设时行为没变。
+- 文档：docs/agent-msg.md 的测试说明里提一句，用户手册不提。
+
 ### 4.4 状态文件 `<state>/integration.json`
 
 ```json
