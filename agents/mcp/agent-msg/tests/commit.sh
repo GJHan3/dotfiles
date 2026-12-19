@@ -79,7 +79,8 @@ echo new >"$work/new file"
 invoke '{"files":["edit","new file"],"message":"two files"}' direct
 [[ $rc == 0 ]] || fail "$output"
 expect "$output" "Committed $(g rev-parse --short HEAD) on team/x"
-expect "$output" "2 files changed"
+# Compare the full stat without assuming that Git prints its summary in English.
+expect "$output" "$(g show --stat --format= HEAD)"
 [[ "$(g diff-tree --no-commit-id --name-only -r HEAD)" == $'edit\nnew file' ]] || fail "wrong files in commit"
 [[ "$(g show HEAD:neighbor)" == base && "$(cat "$work/neighbor")" == private ]] || fail "unlisted edit changed"
 
