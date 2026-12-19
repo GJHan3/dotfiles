@@ -279,6 +279,28 @@ commit 工具在沙箱外跑 git。如果成员能改工作区顶层的 `.git` �
 
 结论：这个版本的 Codex 沙箱把 `.git` 文件和它指向的 git 目录都设成只读，成员改不了。commit.mjs 仍然不信任这个文件：以后 Codex 改了这一点，或者仓库在 /tmp 这类本来可写的地方，也不会被利用。
 
+### 其他结论（#1500）
+
+- `.gitattributes` 在工作区里，成员能改，它能给文件指定 filter 和 diff 驱动。但驱动的命令定义在 git config 里（`filter.<名>.clean` 等），config 在 `.git` 里，沙箱里只读，所以成员加不了新命令，没有风险。另外 commit.mjs 只用 `--git-dir=<admin>`，不读工作区的 `.git` 文件，见上一节。
+- 领导仓库 `.git/hooks` 下的 hook 会在沙箱外照常运行，和人手动 `git commit` 一样，这是有意的。成员改不了它们（`.git` 只读）；`core.hooksPath` 指向工作区里的会被拒绝（第 6 项）。
+
+### macOS 能不能跑（#1500，只读检查，没在 macOS 上实跑）
+
+- agent-msg.sh 的 `find_ancestor_pane` 和 `commit` 子命令：
+  - 只用 `[[ ]]`、`$#`、`(( ))`、`$(...)` 和 `<<<`，没有 Bash 4 语法；syntax.sh 按 3.2 检查通过。
+  - `ps -o ppid= -p <pid>` 在 BSD 的 ps 上一样可用，输出前面的空格由 `tr -d ' '` 去掉。
+  - `tmux list-panes -a -F` 和 awk 都和平台无关。
+  - `PROGRAM_DIR` 在 commit 分支之前就已经设好。
+- commit.mjs 不调用 shell 的 realpath，只用 Node 的 `realpathSync`。
+  - macOS 上 `/tmp`、`/var` 是指向 `/private/...` 的链接：top、admin、gitdir 的内容、`.git` 里的 gitdir，比较前都先经过 realpath，所以一致。
+  - `.git` 段的检查不分大小写，和 macOS 默认不分大小写的文件系统相符。
+- git 版本：
+  - `ls-files -s -z`、`update-index -z --index-info`、`symbolic-ref -q`、`GIT_LITERAL_PATHSPECS`（1.8）都很早就有。
+  - `rev-parse --git-path` 和 worktree 都要 2.5，`status --porcelain=v1` 要 2.11。
+  - `rev-parse --show-object-format` 要 2.25，所以改了：全零对象名的长度改为取 `rev-parse --verify HEAD` 的长度，不再依赖 2.25。
+  - macOS 的 Xcode 命令行工具和 Homebrew 的 git 都远高于这些版本。
+- 改了一处：macOS 的 git 默认 `core.precomposeunicode=true`，返回的文件名是 NFC。如果调用者传 NFD 的名字，第 4、5 项比对不上，还原暂存区时也会写错路径，所以在 macOS 上 NFD 的文件名直接拒绝。
+
 ### 清理
 
 - 停了临时 daemon，关了私有 tmux，删了临时目录。
