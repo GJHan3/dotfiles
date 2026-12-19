@@ -1190,7 +1190,8 @@ function tabBar(counts) {
     const [count, failed = 0, messages, alarm] = counts[tab]; // alarm: in red, such as a harmful rule
     // Read messages leave no number; with none at all, and on the other tabs, 0 is shown. 👥
     // Agents has no number (null).
-    const counted = (most) => (count === null ? "" : count || messages === undefined || !messages ? number(count, most) : "");
+    // Without colors, "!" after the number stands for the red of "alarm", at every width.
+    const counted = (most) => (count === null ? "" : count || messages === undefined || !messages ? `${number(count, most)}${plain && alarm ? "!" : ""}` : "");
     const failures = (most) => (failed ? `${ICONS.failed}${number(failed, most)}` : "");
     const long = [counted(99), failures(99)].filter(Boolean).map((text) => ` ${text}`).join("");
     const chosen = tab === tabs.tab;
