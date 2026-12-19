@@ -4,12 +4,13 @@
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, and decide about a team that an agent proposes (see team.mjs).
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
 import { readSettings, settingsFile } from "./common.mjs";
+import { updateJson, writeAtomic } from "./state-io.mjs";
 import { freeSpace, loadJobs } from "./repo.mjs";
 import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, repoRows } from "./repo-view.mjs";
 import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
@@ -556,9 +557,7 @@ const levelsOf = () => ["ask", "auto", "full"];
 const settings = readSettings; // the daemon reads them the same way, see common.mjs
 function saveSettings(change) {
   mkdirSync(dirname(settingsFile), { recursive: true });
-  const { free, ...before } = settings();
-  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...before, ...change }));
-  renameSync(`${settingsFile}.tmp`, settingsFile);
+  updateJson(settingsFile, {}, ({ free, ...before }) => ({ ...before, ...change }));
 }
 const defaultAccess = () => {
   const { access, free } = settings();
@@ -1178,8 +1177,7 @@ function remember(newest, pending) {
   if (text === saved || text === JSON.stringify({ tab: before.tab, seen: before.seen, sub: before.sub, pendingSeen: before.pendingSeen })) return void (saved = text);
   try {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(`${tabsFile}.tmp`, text);
-    renameSync(`${tabsFile}.tmp`, tabsFile);
+    writeAtomic(tabsFile, text);
     saved = text;
   } catch {} // the next draw tries again
 }

@@ -6,10 +6,11 @@
 // may propose rules for the team (rules.mjs); only the user accepts them.
 // Everything stays in the state directory, under retros/<team id>/<round>.json.
 import { execFile } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson, SYSTEM_SENDERS } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 import { candidates, extractRound, repeatLines } from "./ops.mjs";
 
 export const CATEGORIES = ["stuck", "prompt", "rerun", "rework", "manual", "slow", "repeat", "rule", "other"];
@@ -42,8 +43,7 @@ export const loadRound = (round) => (/^[\w-]+-\d+$/.test(round ?? "") ? readJson
 export function saveRound(data) {
   mkdirSync(retroDir(data.team), { recursive: true, mode: 0o700 });
   const path = roundFile(data.team, data.round);
-  writeFileSync(`${path}.tmp`, JSON.stringify(data, null, 1), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  writeAtomic(path, JSON.stringify(data, null, 1), { mode: 0o600 });
 }
 // The rounds of a team that have ended, oldest first.
 export function teamRounds(team) {

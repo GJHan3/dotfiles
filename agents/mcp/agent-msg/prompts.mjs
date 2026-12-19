@@ -10,11 +10,12 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson, script, sleep, SYSTEM_SENDER } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 import { expertCodexHome, hookHash } from "./experts.mjs";
 
 export const PROMPT_TICK_MS = 3000; // looking for new boxes
@@ -90,8 +91,7 @@ export function findPrompt(screen, pane = "") {
 
 const records = () => readJson(file("prompts.json"), []);
 function saveRecords(list) {
-  writeFileSync(file("prompts.json.tmp"), JSON.stringify(list));
-  renameSync(file("prompts.json.tmp"), file("prompts.json"));
+  writeAtomic(file("prompts.json"), JSON.stringify(list));
 }
 const MEMBER_FORMAT = "#{pane_id}\t#{@agent_lead}\t#{@team_name}\t#{@agent_name}\t#{@pane_name}\t#{@team_id}";
 const nameOf = (agentName, paneName, pane) => agentName || paneName || pane;

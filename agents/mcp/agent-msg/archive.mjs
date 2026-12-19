@@ -2,11 +2,12 @@
 // them, and the conversation of each agent. The daemon saves this every minute while the teams
 // are open; team.mjs opens them again when the user asks for it in the sidebar.
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { file, readJson } from "./common.mjs";
+import { withFileLock, writeAtomic } from "./state-io.mjs";
 
 const KEEP_MS = 30 * 24 * 3600 * 1000;
 const START_BYTES = 1024 * 1024; // the first message is in this part of a conversation
@@ -26,34 +27,10 @@ export const loadArchive = () => readJson(file("teams.json"), []);
 
 // Runs fn while no other process changes teams.json: whoever reads, changes and writes it does so
 // in here, so that one never writes back what it read before another one wrote (the daemon saves
-// every minute while a team is paused, for one). The lock is a directory, as mkdir is atomic; one
-// older than 30 seconds was left by a process that ended, and goes. Waits 10 seconds at most.
-const LOCK_STALE_MS = 30000;
-const LOCK_WAIT_MS = 10000;
-export async function withArchiveLock(fn) {
-  const lock = `${file("teams.json")}.lock`;
-  for (const start = Date.now(); ; ) {
-    try {
-      mkdirSync(lock);
-      break;
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
-      if (since !== undefined && Date.now() - since > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
-      else if (Date.now() - start > LOCK_WAIT_MS) throw new Error("the archive of the teams is locked by another process");
-      else await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    rmSync(lock, { recursive: true, force: true });
-  }
-}
+// every minute while a team is paused, for one). See withFileLock.
+export const withArchiveLock = (fn) => withFileLock(file("teams.json"), fn, "the archive of the teams is locked by another process");
 export function writeArchive(teams) {
-  const path = file("teams.json");
-  writeFileSync(`${path}.tmp`, JSON.stringify(teams), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  writeAtomic(file("teams.json"), JSON.stringify(teams), { mode: 0o600 });
 }
 
 // The plan of each team, by its id, which the team lead keeps: { team, now, steps, updated }.
@@ -64,9 +41,7 @@ export function writeArchive(teams) {
 export const PLAN_STATUS = { todo: "○", doing: "◐", done: "✓", blocked: "⚠" };
 export const loadPlans = () => readJson(file("plans.json"), {});
 export function writePlans(plans) {
-  const path = file("plans.json");
-  writeFileSync(`${path}.tmp`, JSON.stringify(plans), { mode: 0o600 });
-  renameSync(`${path}.tmp`, path);
+  writeAtomic(file("plans.json"), JSON.stringify(plans), { mode: 0o600 });
 }
 // "3/5 done; blocked: x; now: y", for agents.
 export function planSummary(plan) {

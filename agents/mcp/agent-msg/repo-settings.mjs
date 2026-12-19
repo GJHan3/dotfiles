@@ -2,10 +2,11 @@
 // where team workspaces go, and the mirror remembered for each manifest.
 // Older versions kept the mirrors in repoMirrors and repoMirror: they are read, never removed, so
 // that other machines with an older version still find them. See docs/repo-isolation-design.md 15.
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { file, readSettings, settingsFile } from "./common.mjs";
+import { updateJson } from "./state-io.mjs";
 import { REPO_WORKSPACES_ENV, workspaceRoot } from "./repo.mjs";
 
 const object = (value) => (value && typeof value === "object" && !Array.isArray(value) ? value : {});
@@ -31,11 +32,8 @@ export function readRepoSettings() {
 
 // Replaces only "repo" in the settings file; a key set to undefined goes back to its default.
 export function saveRepoSettings(change) {
-  const all = readSettings();
-  const repo = { ...readRepoSettings().repo, ...change };
   mkdirSync(dirname(settingsFile), { recursive: true });
-  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...all, repo }));
-  renameSync(`${settingsFile}.tmp`, settingsFile);
+  updateJson(settingsFile, {}, (all) => ({ ...all, repo: { ...readRepoSettings().repo, ...change } }));
 }
 
 // The mirror remembered for a manifest, as the user wrote it, or "".

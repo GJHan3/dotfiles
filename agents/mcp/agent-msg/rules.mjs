@@ -5,10 +5,11 @@
 // is checked in the rounds it was shown in, and the user is told when it does not help.
 // The guards here are code: rules.json cannot change them, and nothing here changes access,
 // the settings of confirmation boxes or anything else.
-import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { file, readJson } from "./common.mjs";
+import { withFileLockSync, writeAtomic } from "./state-io.mjs";
 import { METRICS, allRounds, checkRefs, loadRound, saveRound } from "./retro.mjs";
 import { DEVELOPERS, TESTERS } from "./roles.mjs";
 
@@ -49,9 +50,11 @@ export function scan(text, patterns = BLOCKED) {
 
 export const loadRules = () => ({ next: 1, rules: [], ...readJson(file("rules.json"), {}) });
 export function saveRules(data) {
-  writeFileSync(file("rules.json.tmp"), JSON.stringify(data, null, 1), { mode: 0o600 });
-  renameSync(file("rules.json.tmp"), file("rules.json"));
+  writeAtomic(file("rules.json"), JSON.stringify(data, null, 1), { mode: 0o600 });
 }
+// Whoever loads the rules to change and save them does so in here, as the daemon and the
+// sidebar may at once: fn must not be async.
+const withRulesLock = (fn) => withFileLockSync(file("rules.json"), fn);
 const charsOf = (text) => [...String(text ?? "")].length;
 const note = (rule, status, by, text = "") => {
   rule.history = [...(rule.history ?? []), { time: Date.now(), status, by, note: text }];
@@ -127,7 +130,8 @@ export function judge(rule, rounds) {
 }
 
 // For the daemon after each round (store.afterRound): the rules that were shown in it.
-export function checkRound(round) {
+export const checkRound = (round) => withRulesLock(() => checkRoundLocked(round));
+function checkRoundLocked(round) {
   const data = loadRules();
   let changed = false;
   const rounds = allRounds();
@@ -182,23 +186,27 @@ async function propose(pane) {
   if (problem) throw new Error(`NOT PROPOSED: ${problem}`);
   const found = scan(clean);
   if (found.length) throw new Error(`NOT PROPOSED: a rule may not widen permissions, skip the user or touch secrets, and this one says: ${[...new Set(found)].join("、")}`);
-  const data = loadRules();
-  if (data.rules.some((rule) => rule.text === clean && !["rejected", "revoked"].includes(rule.status))) throw new Error("NOT PROPOSED: the same rule exists already");
-  if (replaces !== undefined && !inForce(data.rules).some(({ id }) => id === replaces)) throw new Error(`replaces must be a rule in force, not ${replaces}; see: agent-msg rules list`);
-  const rule = { id: `R${data.next}`, roles: [...new Set(roles)], text: clean, source: { round: round.round, team: round.team, name: round.name, refs: refs.map((ref) => String(ref).trim()) }, added: null, proposed: Date.now(), target, guards: GUARDS.filter((guard) => guard !== target), window: WINDOW, status: "proposed", seen: [], rounds: [], verdict: null, evidence: "", ...(replaces ? { replaces } : {}), history: [] };
-  const limit = overLimit(data.rules, rule, replaces);
-  if (limit) throw new Error(`NOT PROPOSED: ${limit}; propose it with replaces, the rule that it takes the place of`);
-  note(rule, "proposed", round.leadLabel ?? pane);
-  data.next++;
-  data.rules.push(rule);
-  saveRules(data);
+  const { data, rule } = withRulesLock(() => {
+    const data = loadRules();
+    if (data.rules.some((rule) => rule.text === clean && !["rejected", "revoked"].includes(rule.status))) throw new Error("NOT PROPOSED: the same rule exists already");
+    if (replaces !== undefined && !inForce(data.rules).some(({ id }) => id === replaces)) throw new Error(`replaces must be a rule in force, not ${replaces}; see: agent-msg rules list`);
+    const rule = { id: `R${data.next}`, roles: [...new Set(roles)], text: clean, source: { round: round.round, team: round.team, name: round.name, refs: refs.map((ref) => String(ref).trim()) }, added: null, proposed: Date.now(), target, guards: GUARDS.filter((guard) => guard !== target), window: WINDOW, status: "proposed", seen: [], rounds: [], verdict: null, evidence: "", ...(replaces ? { replaces } : {}), history: [] };
+    const limit = overLimit(data.rules, rule, replaces);
+    if (limit) throw new Error(`NOT PROPOSED: ${limit}; propose it with replaces, the rule that it takes the place of`);
+    note(rule, "proposed", round.leadLabel ?? pane);
+    data.next++;
+    data.rules.push(rule);
+    saveRules(data);
+    return { data, rule };
+  });
   round.proposals = [...(round.proposals ?? []), rule.id];
   saveRound(round);
   const same = sameTarget(data.rules, rule);
   console.log(`Rule ${rule.id} proposed. The user decides in AI Hub; it applies only to members opened after that.${same.length ? ` ${shortList(same)} has the same target already; the user is told to consider joining them.` : ""} ${MAX_PROPOSALS - round.proposals.length} more may be proposed for this round.`);
 }
 
-function accept(id) {
+const accept = (id) => withRulesLock(() => acceptLocked(id));
+function acceptLocked(id) {
   const data = loadRules();
   const rule = find(data, id);
   if (rule.status !== "proposed") throw new Error(`${id} is ${rule.status}, not proposed`);
@@ -214,7 +222,8 @@ function accept(id) {
   console.log(`Rule ${id} accepted: members opened from now on get it.${rule.replaces ? ` ${rule.replaces} was revoked.` : ""}`);
 }
 
-function reject(id) {
+const reject = (id) => withRulesLock(() => rejectLocked(id));
+function rejectLocked(id) {
   const data = loadRules();
   const rule = find(data, id);
   if (rule.status !== "proposed") throw new Error(`${id} is ${rule.status}, not proposed`);
@@ -223,7 +232,8 @@ function reject(id) {
   console.log(`Rule ${id} rejected.`);
 }
 
-function revoke(id) {
+const revoke = (id) => withRulesLock(() => revokeLocked(id));
+function revokeLocked(id) {
   const data = loadRules();
   const rule = find(data, id);
   if (["revoked", "rejected"].includes(rule.status)) throw new Error(`${id} is ${rule.status} already`);
@@ -233,7 +243,8 @@ function revoke(id) {
 }
 
 // The user keeps a rule that agent-msg suggested to revoke; the card goes until its status changes.
-function keep(id) {
+const keep = (id) => withRulesLock(() => keepLocked(id));
+function keepLocked(id) {
   const data = loadRules();
   const rule = find(data, id);
   rule.kept = Date.now();
@@ -243,7 +254,8 @@ function keep(id) {
 }
 
 // The user changes the text of a proposed rule; it is checked again.
-function edit(id) {
+const edit = (id) => withRulesLock(() => editLocked(id));
+function editLocked(id) {
   const data = loadRules();
   const rule = find(data, id);
   if (rule.status !== "proposed") throw new Error(`only a proposed rule can be changed; ${id} is ${rule.status}`);

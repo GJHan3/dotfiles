@@ -2,9 +2,10 @@
 // settings, where the user sets them by role, and the model of each member on a proposal and on the
 // restore page, where a change counts for this time only. The drawing helpers come from
 // sidebar.mjs, which shows these rows, as for retro-view.mjs. See docs/agent-models-design.md.
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { readSettings, settingsFile } from "./common.mjs";
+import { settingsFile } from "./common.mjs";
+import { updateJson } from "./state-io.mjs";
 import { expert } from "./experts.mjs";
 import { clean, plain, wrapText } from "./markdown.mjs";
 import { ROLE_KEYS, catalog, checkModel, modelFor, modelLabel, refreshCodexCatalog, roleKey, savedModels } from "./models.mjs";
@@ -47,16 +48,18 @@ function refresh() {
 
 // The models of the settings, as a whole, with one role and type changed.
 function save(key, type, chosen) {
-  const models = JSON.parse(JSON.stringify(savedModels()));
   const pair = { model: chosen.model ?? "", effort: chosen.effort ?? "" };
-  models[key] = { ...(models[key] ?? {}) };
-  if (pair.model || pair.effort) models[key][type] = pair;
-  else delete models[key][type];
-  if (!Object.keys(models[key]).length) delete models[key];
+  const change = (settings) => {
+    const models = JSON.parse(JSON.stringify(savedModels(settings)));
+    models[key] = { ...(models[key] ?? {}) };
+    if (pair.model || pair.effort) models[key][type] = pair;
+    else delete models[key][type];
+    if (!Object.keys(models[key]).length) delete models[key];
+    return { ...settings, models };
+  };
   try {
     mkdirSync(dirname(settingsFile), { recursive: true });
-    writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...readSettings(), models }));
-    renameSync(`${settingsFile}.tmp`, settingsFile);
+    updateJson(settingsFile, {}, change);
     status = `Saved: ${ROLE_LABELS[key][0]} · ${TYPE_NAMES[type]} ${modelLabel(pair)}, for new members`;
     statusBad = false;
   } catch (error) {

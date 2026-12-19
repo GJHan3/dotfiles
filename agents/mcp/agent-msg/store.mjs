@@ -1,9 +1,10 @@
 // What the daemon keeps on disk: waiting messages, open questions, answers for other machines,
 // proposals for a team, and the history. It also runs agent-msg.sh for a message.
 import { execFile } from "node:child_process";
-import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { file, readJson, script } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 
 const HISTORY_BYTES = 1024 * 1024;
 // A question that waits for its answer: delivered, and neither answered nor answered under a newer
@@ -16,8 +17,7 @@ export function createStore() {
   const waiting = new Map(); // job id -> function that answers the sender
 
   const save = () => {
-    writeFileSync(file("queue.json.tmp"), JSON.stringify(state));
-    renameSync(file("queue.json.tmp"), file("queue.json"));
+    writeAtomic(file("queue.json"), JSON.stringify(state));
   };
   // A line at the end of a log; a log that grew too large loses its older half.
   const append = (name, entry) => {
@@ -25,8 +25,7 @@ export function createStore() {
     appendFileSync(path, `${JSON.stringify(entry)}\n`);
     if (statSync(path).size > HISTORY_BYTES) {
       const lines = readFileSync(path, "utf8").split("\n");
-      writeFileSync(`${path}.tmp`, lines.slice(Math.floor(lines.length / 2)).join("\n"));
-      renameSync(`${path}.tmp`, path);
+      writeAtomic(path, lines.slice(Math.floor(lines.length / 2)).join("\n"));
     }
   };
   const record = (job, status, detail) => {
