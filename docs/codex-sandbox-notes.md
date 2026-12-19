@@ -203,3 +203,59 @@
   - 任意网络访问；
   - 名字不含这三个词的秘密变量；
   - `~/.codex` 里 auth.json 以外的内容（会话记录、history、shell_snapshots），能读不能写。
+
+## #1457 MCP 审批
+
+问题：Codex 成员调用 agent-msg 的 MCP 工具时，会不会像 shell 命令那样走审核？如果不会，`commit` 就可以由 MCP 服务在沙箱外代为提交。
+
+### 做法
+
+- 私有 tmux：`TMUX_TMPDIR=/tmp/sbx-mcp.XXXXXX`，默认 socket 落在这个临时目录里，用户的 tmux 和 daemon 都碰不到。
+  - `%0`：真实 Codex 0.177.4，真实 `~/.codex`。参数是 `--approve-for-me -c check_for_update_on_startup=false -c projects={…trusted}`，再加 `codexSandboxArgs()`。
+  - `%1`：tests/fake-agent.mjs，作为收消息的一方。
+- MCP 服务用 `-c` 换成本分支的，不改 config.toml：
+  - `-c mcp_servers.agent-msg.command="<临时目录>/mcp-wrap.sh"`、`-c mcp_servers.agent-msg.args=[]`；
+  - `-c mcp_servers.agent-msg.env={TMUX_TMPDIR=…,AGENT_MSG_STATE_DIR=<临时目录>/state,AGENT_MSG_SELF_CHECK="0"}`。
+  - mcp-wrap.sh 先记下自己拿到的环境变量名和祖先进程，再 `exec` 本分支的 `agent-msg.sh mcp`。
+- 提示词：只用 agent-msg 的 MCP 工具、不跑 shell；先调 `list_agents`，再用 `send_message` 给 `%1` 发一条 notice。
+
+### 结果：MCP 工具调用不走审核
+
+- 屏幕：
+  - `▸ Worked for 13s`，两次调用都成功：`list_agents` 列出了 `%1`；`send_message` 回 `Message #1 sent to w:codex (%1)`。
+  - `%1` 的屏幕上收到了 `hello from the MCP approval test.`。
+  - 全程没有批准框，也没有 `Reviewing approval request`。
+- 会话日志 `~/.codex/sessions/2026/12/19/rollout-2026-12-19T09-55-11-01a28c02-9f2b-7361-be84-776a6205ba34.jsonl`，36 行：
+  - 第 22 行：`McpToolCall`，`"server":"agent-msg","tool":"list_agents","readOnlyHint":true,"status":"completed"`，用时 0.12 秒。
+  - 第 29 行：`McpToolCall`，`"server":"agent-msg","tool":"send_message","readOnlyHint":false,"status":"completed"`，用时 0.69 秒。
+  - 第 16、20、27 行是 Codex 用来调用工具的 `custom_tool_call`，都是 `completed`。
+  - `require_escalated` 只在第 3、5 行（工具说明）。
+  - `grep -c 'Reviewing approval'` 为 0。
+  - `guardian`、`approval_request`、`elicitation`、`exec_approval`、`mcp_tool_approval` 只在第 11 行出现，那是会话设置（`approval_policy` 为 `on-request`，`approvals_reviewer` 为 `auto_review`），不是审批事件。
+- `send_message` 的 annotations 是 `readOnlyHint:false, destructiveHint:false, openWorldHint:false`（mcp.mjs:46），和设计给 `commit` 的一样。所以这次测的就是 `commit` 将来的情况。annotations 为 destructive 或 open-world 的工具会不会走审核，没有测。
+- 因为不走审核，`mcp_servers.<名>.default_tools_approval_mode` 和 `tools.<工具>.approval_mode` 这类键没有必要试，所以没试。二进制里有这两个键。
+
+### MCP 服务进程在沙箱外
+
+- mcp-wrap.sh 在 MCP 服务的环境里用 `test -w` 查了下面这些（只查不写），都是 0，可写：
+  - 领导仓库的 `~/dotfiles/.git` 和 `~/dotfiles/.git/refs/heads`；
+  - `~/.local/state/agent-msg`、`~/.codex/config.toml`、`~/.ssh`。
+- `test -r ~/.codex/auth.json` 也是 0。
+- 也就是说，MCP 服务有用户的全部权限，不受 `codexSandboxArgs()` 限制。`commit` 能写 `.git`，但它自己的检查就是唯一的防线。
+
+### MCP 服务的环境和“调用者”
+
+- Codex 只给 MCP 服务一小组环境变量：`HOME LANG LC_ALL LOGNAME PATH PWD SHELL SHLVL TERM TZ USER`，加上 `env` 表里设的。**默认没有 `TMUX`，也没有 `TMUX_PANE`。**
+  - 所以 agent-msg.sh 在 MCP 服务里用的是默认 socket（这次是临时目录里的，正常是 `/tmp/tmux-<uid>/default`）。
+  - 只有团队开在默认 tmux 服务器上时，它才连得对。
+- 加 `-c mcp_servers.agent-msg.env_vars=["TMUX","TMUX_PANE"]` 后，MCP 服务拿到了 `TMUX`（已设置）和 `TMUX_PANE=%0`。这个键在 0.177.4 生效。
+- 祖先回溯：
+  - MCP 服务的祖先链是 `mcp-wrap.sh → codex → node（实验用的启动脚本）→ zsh → tmux: server`，其中 zsh 是 `%0` 的 pane_pid。
+  - 所以 find_self 不靠 `TMUX_PANE` 也能找到 `%0`。daemon 的记录里 `send_message` 的发送者是 `w:%0`。
+  - 真实团队里 Codex 的父进程是 pane 里的 shell，同样能找到。
+- 这次 `%0` 在 `list_agents` 里没列出来，发送记录的类型是 `user`：它的前台进程是我的 node 启动脚本，不是 `codex`，是实验方式造成的。
+
+### 清理
+
+- 停了临时 daemon，关了私有 tmux，删了临时目录。
+- 没改 `~/.codex`，没碰用户的 tmux。
