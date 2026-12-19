@@ -3,10 +3,11 @@
 // model or effort is "Default": the agent's own default, without any argument. See
 // docs/agent-models-design.md. Nothing here depends on the sidebar.
 import { execFile, execFileSync } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson, readSettings } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 import { DESIGNERS, DEVELOPERS, LEADS, REVIEWERS, TESTERS, VERIFIERS } from "./roles.mjs";
 
 export const MODEL_TYPES = ["claude", "codex"];
@@ -84,8 +85,7 @@ export function cliSupports(type) {
   const found = help.trim() ? { model: FLAGS[type].model.test(help), effort: FLAGS[type].effort.test(help) } : { model: true, effort: true };
   if (version && help.trim()) {
     try {
-      writeFileSync(`${file("model-cli.json")}.tmp`, JSON.stringify({ ...cache, [type]: { version, ...found } }));
-      renameSync(`${file("model-cli.json")}.tmp`, file("model-cli.json"));
+      writeAtomic(file("model-cli.json"), JSON.stringify({ ...cache, [type]: { version, ...found } }));
     } catch {}
   }
   return found;
@@ -140,14 +140,12 @@ export function refreshCodexCatalog({ force = false } = {}) {
       } catch {
         // Tried today: not again before tomorrow, but the old list stays.
         try {
-          writeFileSync(`${file("models-codex.json")}.tmp`, JSON.stringify({ ...(cache ?? {}), time: Date.now(), failed: true }));
-          renameSync(`${file("models-codex.json")}.tmp`, file("models-codex.json"));
+          writeAtomic(file("models-codex.json"), JSON.stringify({ ...(cache ?? {}), time: Date.now(), failed: true }));
         } catch {}
         return resolve(false);
       }
       try {
-        writeFileSync(`${file("models-codex.json")}.tmp`, JSON.stringify({ time: Date.now(), models }));
-        renameSync(`${file("models-codex.json")}.tmp`, file("models-codex.json"));
+        writeAtomic(file("models-codex.json"), JSON.stringify({ time: Date.now(), models }));
       } catch {}
       resolve(true);
     }),

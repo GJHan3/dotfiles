@@ -7,8 +7,8 @@
 // docs/delivery-design.md.
 
 import { execFile } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
 import { file, readJson, readSettings, script } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 import { isOpen } from "./store.mjs";
 
 const REVIEW_TICK_MS = Number(process.env.AGENT_MSG_REVIEW_TICK || 10) * 1000;
@@ -29,8 +29,7 @@ export const reviewNotifyMs = () => {
 // Between two reviews the status line turns back to "Working", and the record goes after MISSES scans.
 const records = () => readJson(file("reviewing.json"), []);
 function saveRecords(list) {
-  writeFileSync(file("reviewing.json.tmp"), JSON.stringify(list));
-  renameSync(file("reviewing.json.tmp"), file("reviewing.json"));
+  writeAtomic(file("reviewing.json"), JSON.stringify(list));
 }
 
 // For the sidebar: pane -> { since, notified } of the panes of one tmux server that wait for a review.

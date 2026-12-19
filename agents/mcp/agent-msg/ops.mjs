@@ -4,10 +4,11 @@
 // drops every command that looks like it holds a credential, and keeps only a signature of the
 // others: paths, numbers, hashes, addresses, hosts and quoted strings replaced by placeholders.
 // The commands themselves are never written anywhere.
-import { readdirSync, readFileSync, renameSync, writeFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { file, readJson } from "./common.mjs";
+import { writeAtomic } from "./state-io.mjs";
 
 // --- credentials ---
 
@@ -146,8 +147,7 @@ export const membersOf = (team) => readJson(file("teams.json"), []).find(({ id }
 
 const loadOps = () => ({ sigs: {}, proposed: {}, ...readJson(file("ops.json"), {}) });
 function saveOps(data) {
-  writeFileSync(file("ops.json.tmp"), JSON.stringify(data), { mode: 0o600 });
-  renameSync(file("ops.json.tmp"), file("ops.json"));
+  writeAtomic(file("ops.json"), JSON.stringify(data), { mode: 0o600 });
 }
 
 // For the daemon at the end of a round: what its Claude members ran, as { repeats, used,

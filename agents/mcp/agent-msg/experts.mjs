@@ -16,6 +16,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson } from "./common.mjs";
+import { withFileLockSync, writeAtomic } from "./state-io.mjs";
 
 const places = () => [
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "agent-msg/experts"),
@@ -90,29 +91,34 @@ const entries = (dir) => {
 //  - a file that Codex replaced instead of writing through the link, such as config.toml after
 //    it saved a setting, is moved aside to diverged/ and linked again.
 export function codexHome(dir, skills) {
-  const real = process.env.CODEX_HOME || join(homedir(), ".codex");
-  mkdirSync(join(dir, "diverged"), { recursive: true, mode: 0o700 });
-  const wanted = new Map(entries(real).filter((name) => name !== "skills").map((name) => [name, join(real, name)]));
-  for (const name of [...wanted.keys()]) {
-    if (/\.(sqlite|db)$/.test(name)) for (const end of ["-wal", "-shm", "-journal"]) wanted.set(name + end, join(real, name + end));
-  }
-  for (const [name, target] of wanted) {
-    const path = join(dir, name);
-    const now = links(path);
-    if (now === target) continue;
-    if (now === null) renameSync(path, join(dir, "diverged", `${name}.${Date.now()}`));
-    else if (now !== undefined) rmSync(path);
-    symlinkSync(target, path);
-  }
-  // Skills: the user's own in this directory, if any, and the expert's.
-  rmSync(join(dir, "skills"), { recursive: true, force: true });
-  mkdirSync(join(dir, "skills"));
-  for (const name of entries(join(real, "skills"))) symlinkSync(join(real, "skills", name), join(dir, "skills", name));
-  for (const name of entries(skills)) if (!existsSync(join(dir, "skills", name))) symlinkSync(join(skills, name), join(dir, "skills", name));
-  try {
-    inheritHookTrust(dir);
-  } catch {} // the expert then asks about its hooks, as Codex does
-  return dir;
+  // Two processes that open the same expert at once would remove and make the same links:
+  // one at a time. The lock is beside the directory, so that one is there first.
+  mkdirSync(dirname(dir), { recursive: true });
+  return withFileLockSync(dir, () => {
+    const real = process.env.CODEX_HOME || join(homedir(), ".codex");
+    mkdirSync(join(dir, "diverged"), { recursive: true, mode: 0o700 });
+    const wanted = new Map(entries(real).filter((name) => name !== "skills").map((name) => [name, join(real, name)]));
+    for (const name of [...wanted.keys()]) {
+      if (/\.(sqlite|db)$/.test(name)) for (const end of ["-wal", "-shm", "-journal"]) wanted.set(name + end, join(real, name + end));
+    }
+    for (const [name, target] of wanted) {
+      const path = join(dir, name);
+      const now = links(path);
+      if (now === target) continue;
+      if (now === null) renameSync(path, join(dir, "diverged", `${name}.${Date.now()}`));
+      else if (now !== undefined) rmSync(path);
+      symlinkSync(target, path);
+    }
+    // Skills: the user's own in this directory, if any, and the expert's.
+    rmSync(join(dir, "skills"), { recursive: true, force: true });
+    mkdirSync(join(dir, "skills"));
+    for (const name of entries(join(real, "skills"))) symlinkSync(join(real, "skills", name), join(dir, "skills", name));
+    for (const name of entries(skills)) if (!existsSync(join(dir, "skills", name))) symlinkSync(join(skills, name), join(dir, "skills", name));
+    try {
+      inheritHookTrust(dir);
+    } catch {} // the expert then asks about its hooks, as Codex does
+    return dir;
+  });
 }
 
 // The hash that Codex keeps in config.toml for a hook it trusts, under
@@ -207,8 +213,7 @@ export function expertOptions(name, type, chosen, supports = { model: true, effo
     const home = codexHome(expertCodexHome(name), join(found.dir, "skills"));
     const profile = "agent-msg-expert";
     const text = [`developer_instructions = ${JSON.stringify(expertText(name))}`, ...(found.model ? [`model = ${JSON.stringify(found.model)}`] : []), ...(found.effort ? [`model_reasoning_effort = ${JSON.stringify(found.effort)}`] : []), "", ...codexServers(found.dir)].join("\n");
-    writeFileSync(join(home, `${profile}.config.toml.tmp`), text, { mode: 0o600 });
-    renameSync(join(home, `${profile}.config.toml.tmp`), join(home, `${profile}.config.toml`));
+    writeAtomic(join(home, `${profile}.config.toml`), text, { mode: 0o600 });
     return { home, args: ["--profile", profile] };
   }
   const plugin = file(`experts/${id}`);
