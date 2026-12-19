@@ -842,3 +842,23 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 ## 完成标准
 - 研发跑：bootstrap/tests/syntax.sh、tests/reviewing.sh（失败的单独重跑 3 次）、git diff --check，贴最后一行和退出码。改了 agent-msg.sh 的 list，所以再跑 tests/test.sh。
 - 有意接受（集成验证 #1588 提出）：两次审核之间回到 Working 的时间如果不到 MISSES 次扫描（默认 20 秒），第二次审核沿用第一次的 since。这样提前的最多只是中间那段不到 20 秒的 Working；连续审核、中间几乎不停，对成员来说本来就等于一直收不到消息，照样提醒是对的。
+
+# 任务 #1606/#1607：新成员落在已删除的目录里，启动即退出
+
+## 根因
+- 用户的 tmux 服务器（pid 810212，12-18 04:26 起）是在 ~/workspace/slashdocs 里启动的，这个目录后来被删了：/proc/810212/cwd 显示 (deleted)。
+- tmux 3.8a 在服务器自己的当前目录被删后，split-window/new-window 的 `-c <dir>` 不生效，新 pane 继承服务器那个已删除的目录。私有 socket 复现：服务器在 gone/ 里启动，删掉 gone/，再 `split-window -c <存在的目录>` 和 `new-window -c …`，新进程的 cwd 都是 gone (deleted)；服务器目录还在时 -c 正常。中文路径和 ASCII 路径结果一样。
+- 于是 Codex 一启动就报 `No such file or directory (os error 2)`，@agent_exit=1。%59、%60 都是这样，现在共有 6 个 pane 落在 (deleted) 里。不是 zsh 配置里的 cd，也不是 beside 的 pane。
+
+## 修法（最简单）
+- team.mjs openAgent：启动命令开头先进成员目录：`cd -- '<dir>' && <start>; tmux set-option … @agent_exit "$?" …; exec "$0" -i`。dir 用单引号转义（`'` 写成 `'\''`），和 plan-check 那里一样。cd 失败时 agent 不启动，@agent_exit 记成非 0，沿用现有的启动后检查。`-c` 保留。
+- 所有成员、组长和恢复都经过 openAgent，所以只改这一处。agent-msg.sh 的 check（new-session -c）用的是新服务器，不受影响，不改。
+- 文档：docs/agent-msg.md 加一句，说明成员 pane 启动时会自己 cd 到成员目录，以及原因（tmux 服务器目录被删后 -c 无效）。
+
+## 分工
+- 研发：team.mjs、docs/agent-msg.md。领导 #1607 要求测试先由研发跑，所以回归测试也由研发写：新文件 tests/start-dir.sh，加进 .github/workflows/ci.yml 的 team 组。
+- 测试成员：修好合进 main 之前不补回（#1607）。
+
+## 完成标准
+- tests/start-dir.sh：用私有 -S tmux，服务器在一个临时目录里启动，然后删掉这个目录；照 team.sh 的方式开一个成员，断言它的 agent 进程的 cwd（/proc/<pid>/cwd，macOS 用 lsof 或 `pwd` 输出）就是成员目录，并且 @agent_exit 没有设置。不用修改就应该失败，修改后通过。
+- 研发跑：bootstrap/tests/syntax.sh、tests/start-dir.sh（不修改时失败一次、修改后通过）、tests/team.sh、tests/restore.sh、git diff --check，贴最后一行和退出码。
