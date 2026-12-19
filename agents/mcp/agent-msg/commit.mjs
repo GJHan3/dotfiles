@@ -9,7 +9,7 @@
 //
 // agent-msg.sh finds the pane from the processes (find_ancestor_pane), never from the caller.
 // Exits 0 with "Committed <short> on <branch>" and the stat, or 1 with "NOT COMMITTED: <why>",
-// and then has changed nothing: when git commit itself fails, the files are taken out of the index again. Git runs without a shell, its arguments in an array.
+// and then has changed nothing: when git add or git commit fails, the index entries of the files are put back as they were. Git runs without a shell, its arguments in an array.
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
@@ -179,6 +179,17 @@ function checkMessage(message) {
   if (message.includes("\0")) refuse("message 不能含空字符");
 }
 
+// Returns a function that writes the index entries of paths back as they are now.
+async function indexKeeper(run, paths) {
+  const listed = await gitOk(run, ["ls-files", "-s", "-z", "--", ...paths], "读不出暂存区的条目");
+  const format = (await gitOk(run, ["rev-parse", "--show-object-format"], "读不出对象格式")).trim();
+  const none = "0".repeat(format === "sha256" ? 64 : 40);
+  const entries = new Map(); // path -> "<mode> <object> <stage>\t<path>", stage 0, as check 3 allows no conflicts
+  for (const record of listed.split("\0").filter(Boolean)) entries.set(record.slice(record.indexOf("\t") + 1), record);
+  const info = paths.map((path) => entries.get(path) ?? `0 ${none}\t${path}`);
+  return () => run(["update-index", "-z", "--index-info"], `${info.join("\0")}\0`);
+}
+
 async function commit(pane, { files, message } = {}) {
   const { top, branch, run } = await workTree(pane);
   await checkBranch(run, branch);
@@ -187,8 +198,11 @@ async function commit(pane, { files, message } = {}) {
   await checkStaged(run, paths);
   await checkHooks(top, run);
   checkMessage(message);
-  // Check 5 made sure that only these files can be staged, so restoring them leaves the index as it was.
-  const unstage = () => run(["restore", "--staged", "--", ...paths]);
+  // What the index holds for these paths now, written back as it was when git add or git commit
+  // fails: the caller may have staged a version that is neither in HEAD nor in the work tree, which
+  // git restore --staged would lose. Paths that were not in the index are removed again (mode 0).
+  // Entries for other paths are not touched.
+  const unstage = await indexKeeper(run, paths);
   const added = await run(["add", "--", ...paths]);
   if (added.code) {
     await unstage();
@@ -197,7 +211,7 @@ async function commit(pane, { files, message } = {}) {
   const made = await run(["commit", "-F", "-", "--no-edit", "--", ...paths], message);
   if (made.code) {
     const restored = await unstage();
-    refuse(`git commit 失败${restored.code ? "（暂存区没能还原，这些文件还在暂存区里）" : "，暂存区已还原"}：\n${`${made.stdout}${made.stderr}`.trim()}`);
+    refuse(`git commit 失败${restored.code ? `（暂存区没能还原：${restored.stderr.trim()}）` : "，暂存区已还原成调用前的样子"}：\n${`${made.stdout}${made.stderr}`.trim()}`);
   }
   const short = (await run(["rev-parse", "--short", "HEAD"])).stdout.trim();
   const stat = (await run(["show", "--stat", "--format=%h %s%n%an <%ae>", "HEAD"])).stdout.trim();
