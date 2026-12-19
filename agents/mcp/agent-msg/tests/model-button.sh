@@ -14,6 +14,7 @@ cp -R "$PROGRAM_DIR/../../experts" "$TEST_DIR/agents/experts"
 cp -R "$PROGRAM_DIR" "$TEST_DIR/agents/mcp/agent-msg"
 PROGRAM_DIR="$TEST_DIR/agents/mcp/agent-msg"
 start_sidebar_team 模型
+# shellcheck disable=SC2154 # button is set by start_sidebar_team in team-fixture.bash
 view() { t capture-pane -pt "$button"; }
 # The sidebar once two captures in a row are the same: a click on a screen that is still being
 # drawn can land on another row.
