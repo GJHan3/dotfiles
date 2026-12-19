@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The tab 👥 Agents of the sidebar (docs/sidebar-design.md §12), in a private tmux and state
 # directory: it is the first tab and opens by default; the tab bar stands above the agent tree;
-# keys 1–5 and Tab choose Agents, Msgs, Wait, Resume and Evolve; another tab shows no tree, and its
+# keys 1–5 and Tab choose Agents, Evolve, Msgs, Wait and Resume; another tab shows no tree, and its
 # content fills the height below the bar; ↓ in 👥 scrolls by one row; the tab is kept on a restart;
 # Settings opens from 👥; the bar fits at 26 columns. Teams and sessions fold with ▾ and ▸, also
 # after a restart, and a folded team counts its members that wait; ^ N above and v N more scroll
@@ -81,17 +81,17 @@ t resize-pane -t "$button" -x 36
 aligned "👥 Agents"
 
 # 2. Keys 1–5 in this order, and Tab and Shift-Tab around all five.
-key 2; is_tab 📜 "key 2"
-key 3; is_tab ❓ "key 3"
-key 4; is_tab 🔁 "key 4"
-key 5; is_tab 🌱 "key 5"
+key 2; is_tab 🌱 "key 2"
+key 3; is_tab 📜 "key 3"
+key 4; is_tab ❓ "key 4"
+key 5; is_tab 🔁 "key 5"
 key 1; is_tab 👥 "key 1"
-key $'\t'; is_tab 📜 "Tab from 👥"
+key $'\t'; is_tab 🌱 "Tab from 👥"
+key $'\t'; is_tab 📜 "Tab from 🌱"
 key $'\t'; is_tab ❓ "Tab from 📜"
 key $'\t'; is_tab 🔁 "Tab from ❓"
-key $'\t'; is_tab 🌱 "Tab from 🔁"
-key $'\t'; is_tab 👥 "Tab from 🌱"
-key $'\e[Z'; is_tab 🌱 "Shift-Tab from 👥"
+key $'\t'; is_tab 👥 "Tab from 🔁"
+key $'\e[Z'; is_tab 🔁 "Shift-Tab from 👥"
 key 1; is_tab 👥 "key 1 again"
 # The tab is saved as agents.
 for _ in $(seq 25); do grep -q '"tab":"agents"' "$AGENT_MSG_STATE_DIR/sidebar.json" 2>/dev/null && break; sleep 0.2; done
@@ -105,8 +105,8 @@ is_tab 👥 "back from the settings"
 
 # 4. Another tab shows no tree, and its content fills the height below the bar.
 for i in $(seq 30); do msg tell --from %0 "标签:开发" "第 $i 条消息，用来占满侧边栏的高度" >/dev/null; done
-key 2
-is_tab 📜 "key 2 with messages"
+key 3
+is_tab 📜 "key 3 with messages"
 wait_sidebar 'more'
 page="$(steady)"
 for text in '▌Agent' '▌Machines' '🔧 Settings' ':标签'; do
@@ -187,7 +187,7 @@ wait_sidebar '📍 0:claude'
 t resize-pane -t "$button" -x 26
 is_tab 👥 "at 26 columns"
 aligned "👥 at 26 columns"
-key 2
+key 3
 is_tab 📜 "📜 at 26 columns"
 aligned "📜 at 26 columns"
 echo "agent-msg agents-tab tests passed"

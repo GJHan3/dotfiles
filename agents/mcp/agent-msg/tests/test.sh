@@ -265,20 +265,20 @@ for width in 26 60 36; do
   tmux resize-pane -t "$sidebar" -x "$width"
   aligned "the tabs at $width columns"
 done
-key_tab 2 📜
+key_tab 3 📜
 wait_for "$sidebar" '✅ #7 📢 notice'
-key_tab 3 ❓
+key_tab 4 ❓
 key_tab $'\t' 🔁
-key_tab $'\t' 🌱
 key_tab $'\t' 👥
+key_tab $'\t' 🌱
 key_tab $'\t' 📜
-key_tab $'\e[Z' 👥
 key_tab $'\e[Z' 🌱
+key_tab $'\e[Z' 👥
 key_tab 1 👥
-key_tab 5 🌱
-key_tab 4 🔁
-key_tab 2 📜
-key_tab 3 ❓
+key_tab 2 🌱
+key_tab 5 🔁
+key_tab 3 📜
+key_tab 4 ❓
 # An update of the program restarts the sidebar in its pane, on the tab it had.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
 touch "${PROGRAM_DIR}/markdown.mjs"

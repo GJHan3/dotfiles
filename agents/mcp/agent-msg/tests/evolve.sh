@@ -93,17 +93,17 @@ t resize-pane -t "$button" -x 60
 sleep 1
 [[ "$(bar)" == *'👥 Agents'* ]] || fail "the tab of agents: $(bar)"
 [[ "$(bar)" =~ 🌱(\ Evolve\ )?3 ]] || fail "the count of 🌱: $(bar)"
-key 2
-is_tab 📜 "key 2"
-[[ "$(bar)" == *'📜 Msgs'* ]] || fail "the tab of messages: $(bar)"
 key 3
-is_tab ❓ "key 3"
-[[ "$(bar)" == *'❓ Wait'* ]] || fail "the tab Wait: $(bar)"
+is_tab 📜 "key 3"
+[[ "$(bar)" == *'📜 Msgs'* ]] || fail "the tab of messages: $(bar)"
 key 4
-is_tab 🔁 "key 4"
-[[ "$(bar)" == *'🔁 Resume'* ]] || fail "the tab Resume: $(bar)"
+is_tab ❓ "key 4"
+[[ "$(bar)" == *'❓ Wait'* ]] || fail "the tab Wait: $(bar)"
 key 5
-is_tab 🌱 "key 5"
+is_tab 🔁 "key 5"
+[[ "$(bar)" == *'🔁 Resume'* ]] || fail "the tab Resume: $(bar)"
+key 2
+is_tab 🌱 "key 2"
 [[ "$(bar)" == *'🌱 Evolve 3'* ]] || fail "the tab Evolve: $(bar)"
 key 1
 is_tab 👥 "key 1"
@@ -202,24 +202,24 @@ wait_sidebar '[stuck]'
 aligned "Retros with one open" edges
 # Which sub-tab opens: the one the user chose, unless something new waits; seen ones do not.
 key 1
-key 5
+key 2
 is_sub 🔍 "the sub-tab the user chose"
 ev propose "$team" 进化 R5
 key 1
 wait_sidebar '🌱 2 pending'
-key 5
+key 2
 is_sub 🔔 "a new proposal"
 key $'\e[C'
 is_sub 🟢 "→ from Pending again"
 key 1
-key 5
+key 2
 is_sub 🟢 "seen proposals"
 # The hint opens Pending without changing the choice.
 key 1
 click '🌱 2 pending'
 is_sub 🔔 "the hint again"
 key 1
-key 5
+key 2
 is_sub 🟢 "the choice after the hint"
 # A restart keeps the tab and the sub-tab.
 old_pid="$(t display-message -pt "$button" '#{pane_pid}')"
@@ -249,7 +249,7 @@ for mode in color NO_COLOR; do
     msg sidebar work:0
     button="$(sidebar)"
     wait_sidebar '🌱'
-    key 5
+    key 2
   fi
   for width in 26 36 60; do
     t resize-pane -t "$button" -x "$width"

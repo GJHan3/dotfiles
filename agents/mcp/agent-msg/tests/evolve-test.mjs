@@ -2,6 +2,7 @@
 // directory, the place of a text to click, and checks of what the sidebar shows.
 //   node evolve-test.mjs seed <team id> <team name>   R1 and S1 proposed, R2 harmful, R3 R4 S2 active, two retros
 //   node evolve-test.mjs propose <team id> <team name> <id>   one more proposed rule
+//   node evolve-test.mjs many <team id> <team name>   more than a screen in each sub-tab: R10–R21 proposed, R30–R54 trial, retros #100–#124
 //   node evolve-test.mjs check <id> <status>          wait until the rule or skill has the status
 //   node evolve-test.mjs click <text> [after] < screen   "column;row" of the text, below the row with "after"
 //   node evolve-test.mjs command < screen             the dangerous command of S1 is shown whole
@@ -66,6 +67,25 @@ if (phase === "propose") {
   data.rules.push(rule(id, "proposed", "开始前先核对消息投递记录", { round: `${team}-42`, team, name, refs: ["#42"] }));
   data.next = Number(id.slice(1)) + 1;
   saveRules(data);
+}
+
+if (phase === "many") {
+  const [team, name] = args;
+  const { saveRules } = await import("../rules.mjs");
+  const { saveRound } = await import("../retro.mjs");
+  const source = { round: `${team}-100`, team, name, refs: ["#100"] };
+  const range = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  saveRules({ next: 55, rules: [
+    ...range(10, 21).map((n) => rule(`R${n}`, "proposed", `第 ${n} 条提议：派活前先核对成员的目录和分支`, source)),
+    ...range(30, 54).map((n) => rule(`R${n}`, "trial", `第 ${n} 条规则：回复里引用提交号`, source)),
+  ] });
+  const facts = (values) => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, refs: [] }]));
+  for (const n of range(100, 124)) {
+    saveRound({
+      team, round: `${team}-${n}`, question: n, name, start: now - (200 - n) * 3600000, end: now - (200 - n) * 3600000 + 600000, rules: [], proposals: [],
+      facts: facts({ duration: 10, messages: 2 }), retro: null,
+    });
+  }
 }
 
 if (phase === "check") {

@@ -61,17 +61,20 @@ for mode in color NO_COLOR; do
     place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🌱 2 pending' <<<"$(t capture-pane -pt "$button")")"
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     wait_sidebar 'Skill exp' # cut at 26 columns
-    for ((i = 0; i < 8; i++)); do
-      [[ "$(t capture-pane -pt "$button")" == *'New skill'*'Accept'* ]] && break
-      t send-keys -t "$button" -l $'\e[B'
-      sleep 0.5
-    done
-    # Wait for the redraw following a pane resize or a move to settle.
+    # A card taller than the tab is shown by its rows: ↓ goes down one, until its buttons are on
+    # the screen. What was seen of it on the way, screen after screen, has all of it.
     for attempt in 1 2 3 4; do
-      view="$(t capture-pane -pt "$button")"
-      if skills screen "$width" <<<"$view" 2>"$TEST_DIR/screen-error"; then break; fi
+      seen=""
+      for ((i = 0; i < 40; i++)); do
+        sleep 0.5 # the redraw following a pane resize or a move
+        view="$(t capture-pane -pt "$button")"
+        [[ -z "$seen" && "$view" != *'New skill'* ]] || seen+="$view"$'\n'
+        [[ "$view" == *'New skill'*'Accept'* ]] && break
+        [[ -n "$seen" && "$view" != *'New skill'* && "$view" == *Accept* ]] && break
+        t send-keys -t "$button" -l $'\e[B'
+      done
+      if skills screen "$width" <<<"$seen" 2>"$TEST_DIR/screen-error"; then break; fi
       if [[ $attempt == 4 ]]; then cat "$TEST_DIR/screen-error"; fail "$mode/$width"; fi
-      sleep 0.5
     done
     node "$PROGRAM_DIR/tests/screen.mjs" "$width" "$mode skills" 0 edges <<<"$view" || fail "$view"
     styled="$(t capture-pane -ept "$button")"
