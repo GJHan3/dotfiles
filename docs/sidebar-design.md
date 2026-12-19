@@ -675,3 +675,93 @@ export function evolveLink(width, open: () => void): Row[]
   - retro.sh、skills.sh 里原来在主页面找卡片的断言，要先切到 📝 标签。tabs.mjs 认标签条时要加上 📝。
   - 要跑的：sidebar.sh、retro.sh、skills.sh、syntax.sh、git diff --check。改了 tabs.mjs，所以还要跑用到它的 test.sh、team.sh、waiting.sh。
 - 界面审美：开发完成后看实际屏幕，26、36、60 列和 NO_COLOR 都要看。
+
+## 12. agent 树也做成一个标签：👥 Agents（领导任务 #1608，草图待确认）
+
+### 目标和不做的事
+- 把主页上的 agent 树（▌Agent 标题行、各会话和团队、▌Machines）放进新的第一个标签 👥 Agents。五个标签共用标签栏下面的全部高度。
+- 只改布局，不改各标签里已有的内容和行为，也不顺手重构。
+
+### 布局，从上到下
+1. 固定区，始终可见：组队申请卡片、⛔ 消息上限提示、🌱 N pending 提示（当前标签是 🌱 时照旧不显示）。
+2. 标签栏：`👥 Agents  📜 Msgs  ❓ Wait  🔁 Resume  🌱 Evolve`。当前标签前面画 ▌，规则和现在一样：当前标签写全名，其他标签只写图标和数量。👥 后面不写数量。
+3. 内容区：当前标签的内容，占满剩下的全部高度。
+   - 👥 Agents：按行滚动（↑↓、滚轮），第一行仍是 `▌Agent N    🔧 Settings`，所以 Settings 从这个标签进去。
+   - 其他标签：照旧按卡片滚动。
+   - 放不下时，底部是 `v N more`。
+
+### 状态和按键
+- sidebar.json 的 tab 多了一个值 agents。没有存过 tab 时，默认打开 agents；存过的值照旧有效。
+- 按键 1–5 依次对应 Agents、Msgs、Wait、Resume、Evolve；Tab 和 Shift-Tab 照旧轮换。
+- 窄宽度：标签栏要在 26 列下放得下，最坏情况是数量都超过 9。宽度不够时，先缩当前标签的名字，再照现有第 10、11 步缩。还不够，就把标签之间的间隔从 2 列缩成 1 列。
+
+### 50 列草图
+
+改前：
+```
+╭───────────────────────────────────────────────╮
+│ 📨 New team 界面重设计                     3  │
+│ 重新设计侧边栏界面                     Review │
+╰───────────────────────────────────────────────╯
+ 🌱 3 pending · 1 harmful                    Open
+
+▌Agent 6                              🔧 Settings
+ 🚀 工作 ──────────────────────────────── current
+ ├ 📍 0:claude                               here
+ │ └ 🟢 claude 👑                            idle
+ └ 👥 2:贪吃蛇                              Pause
+   ├ 🟢 架构 ⭐📐                            idle
+   ├ 🟢 开发                                 idle
+   └ 🟢 测试                                 idle
+
+▌Machines                              ➕ Machine
+
+ ▌📜 Msgs   ❓1   🔁1   🌱3
+  Recent 2
+▎✅ #2 📢 notice                            01:06
+▎贪吃蛇:开发 → 架构
+  v 1 more
+```
+
+改后，打开 👥 Agents（默认）：
+```
+╭───────────────────────────────────────────────╮
+│ 📨 New team 界面重设计                     3  │
+│ 重新设计侧边栏界面                     Review │
+╰───────────────────────────────────────────────╯
+ 🌱 3 pending · 1 harmful                    Open
+
+ ▌👥 Agents   📜   ❓1   🔁1   🌱3
+▌Agent 6                              🔧 Settings
+ 🚀 工作 ──────────────────────────────── current
+ ├ 📍 0:claude                               here
+ │ └ 🟢 claude 👑                            idle
+ └ 👥 2:贪吃蛇                              Pause
+   ├ 🟢 架构 ⭐📐                            idle
+   ├ 🟢 开发                                 idle
+   └ 🟢 测试                                 idle
+
+▌Machines                              ➕ Machine
+```
+
+改后，打开 📜 Msgs（agent 树不显示，消息占满下面的高度）：
+```
+╭───────────────────────────────────────────────╮
+│ 📨 New team 界面重设计                     3  │
+│ 重新设计侧边栏界面                     Review │
+╰───────────────────────────────────────────────╯
+ 🌱 3 pending · 1 harmful                    Open
+
+ 👥   ▌📜 Msgs   ❓1   🔁1   🌱3
+  Recent 12
+▎✅ #12 📢 notice                           01:06
+▎贪吃蛇:开发 → 架构
+▎ok 已完成
+
+▎✅ #11 ❓ question                         01:05
+▎贪吃蛇:架构 → 测试
+▎请看一下测试计划
+
+▎…（一直排到底）
+  v 8 more
+```
