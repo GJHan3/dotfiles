@@ -476,8 +476,10 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
   if (parseTree(worktree).kind === KIND) start = `${buildrootEnv()} ${start}`;
-  // @agent_exit: that the agent quit, and how, for the check after the start (see watch).
-  const command = [shell, "-ic", `${start}; tmux set-option -p -t "$TMUX_PANE" @agent_exit "$?" 2>/dev/null; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
+  // @agent_exit: that the agent quit, and how, for the check after the start (see watch). The cd
+  // first: once the directory of the tmux server is deleted, tmux 3.8a ignores -c, and the new pane
+  // is in the deleted one (#1606); a failed cd sets @agent_exit, and the agent does not start.
+  const command = [shell, "-ic", `cd -- '${dir.replaceAll("'", "'\\''")}' && ${start}; tmux set-option -p -t "$TMUX_PANE" @agent_exit "$?" 2>/dev/null; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
   // "Default" for the agent's own, so that a restore tells it from a pane of an older version.
   const started = chosen && { "@agent_model": (supports.model && chosen.model) || "Default", "@agent_effort": (supports.effort && chosen.effort) || "Default" };
