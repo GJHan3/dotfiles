@@ -51,16 +51,19 @@ wait_list() { # wait until the list has a text
   done
   fail "'$1' is not in: $(msg list --all)"
 }
-# A grid of equal content rectangles, ignoring a full-height sidebar on the right.
+# A grid of equal content rectangles, ignoring a full-height sidebar on the right. A team window
+# is never fixed nor "manual": attached, it has the size of the terminal in use; detached, the size
+# tmux gives it, which agent-msg does not enlarge (size.mjs).
 grid_matches() { # pane, member count, width x height, attached/detached, optional sidebar width
   local format='#{pane_left} #{pane_top} #{pane_width} #{pane_height} #{@agent_msg_sidebar}#{@team_name}'
   local size
   size="$(t display-message -pt "$1" '#{window_width}x#{window_height}:#{session_attached}:#{@agent_msg_fixed_size}')"
   if [[ "$4" == detached ]]; then
-    [[ "$size" == "$3:0:1" ]] || return 1
+    [[ "$size" == "$3:0:" ]] || return 1
   else
     [[ "$size" == "$3:1:" ]] || return 1
   fi
+  [[ "$(t show-options -wqv -t "$1" window-size)" != manual ]] || return 1
   t list-panes -t "$1" -F "$format" | awk -v n="$2" -v w="${3%x*}" -v h="${3#*x}" -v side="${5:-0}" -v mode="$4" '
     $5 == "1" {
       if ($1+$3 != w || $2 != 1 || $3 != side || $4 != h-1) bad=1
@@ -76,13 +79,13 @@ grid_matches() { # pane, member count, width x height, attached/detached, option
       if (!ys[$2]++) rows++
     }
     END {
-      if (mode == "detached" && (minw < 60 || minh < 20)) bad=1
       if (members != n || bars != (side > 0) || cols != (n == 4 ? 2 : n) || cols*rows != n) bad=1
       exit (bad || maxw-minw > 1 || maxh-minh > 1)
     }'
 }
+default_size() { t display-message -p -t "$1" '#{default-size}'; } # <pane or window>: what tmux gives a window without a terminal
 check_grid() {
-  grid_matches "$@" || fail "expected grid $*: $(t list-panes -t "$1" -F '#{window_width}x#{window_height} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} fixed=#{@agent_msg_fixed_size} sidebar=#{@agent_msg_sidebar}')"
+  grid_matches "$@" || fail "expected grid $*: $(t list-panes -t "$1" -F '#{window_width}x#{window_height} #{pane_left},#{pane_top} #{pane_width}x#{pane_height} fixed=#{@agent_msg_fixed_size} size=#{window-size} sidebar=#{@agent_msg_sidebar}')"
 }
 
 open_team() { # name, total size including architect

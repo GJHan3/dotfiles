@@ -56,7 +56,11 @@ aligned() { # <what>
 is_tab 👥 "the default tab"
 wait_sidebar '▌Agent'
 [[ "$(bar_row)" -lt "$(row_of '▌Agent')" ]] || fail "the tab bar is not above the tree: $(view)"
-[[ "$(steady | sed -n "$(bar_row)p")" == *'👥 Agents'* ]] || fail "the current tab has no name: $(view)"
+# Wide, the current tab has its name; at 36 columns only its icon, as the bar narrows (§12).
+t resize-pane -t "$button" -x 60
+for _ in $(seq 25); do [[ "$(steady | sed -n "$(bar_row)p")" == *'👥 Agents'* ]] && break; sleep 0.2; done
+[[ "$(steady | sed -n "$(bar_row)p")" == *'👥 Agents'* ]] || fail "the current tab has no name at 60 columns: $(view)"
+t resize-pane -t "$button" -x 36
 [[ "$(below_bar)" == *'▌Machines'* ]] || fail "no machines in 👥: $(view)"
 aligned "👥 Agents"
 

@@ -81,7 +81,10 @@ for mode in color NO_COLOR; do
       [[ "$styled" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR"
       expect "short edit button" "$view" '[📝'
     fi
-    # The settings have one row for the rules and skills, which opens 🌱 Active.
+    # The settings have one row for the rules and skills, which opens 🌱 Active. 🔧 Settings is
+    # on the first row of the tree, in 👥 (key 1).
+    t send-keys -t "$button" -l 1
+    wait_sidebar '🔧'
     place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🔧' <<<"$(t capture-pane -pt "$button")")"
     t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
     wait_sidebar '🌱 Rules'

@@ -82,7 +82,9 @@ for mode in color NO_COLOR; do
     check_view 'New rule' 'refs' 'target' 'same target' '✓' '📝' '✗' 'Revoke?' '耗时增加' 'Revoke' 'Keep'
     if [[ $mode == NO_COLOR ]]; then check_view '[✓' '[📝' '[✗'; fi
     if [[ $width != 26 ]]; then check_view 'Accept' 'Edit' 'Reject' 'Revoke' 'Keep'; fi
-    # The settings have one row for the rules, which opens 🌱 Active.
+    # The settings have one row for the rules, which opens 🌱 Active. 🔧 Settings is on the first
+    # row of the tree, in 👥 (key 1).
+    t send-keys -t "$button" -l 1
     click '🔧'
     check_view '🌱 Rules' 'Msg limit'
     # Open on the row of the rules: the repo section above has buttons of its own.

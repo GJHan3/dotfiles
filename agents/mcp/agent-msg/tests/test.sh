@@ -209,10 +209,11 @@ steady() {
   done
   printf '%s\n' "$now"
 }
-# Messages, waiting, teams to resume and 🌱 Evolve are tabs: 📜, ❓, 🔁 and 🌱 in one row, the current one after
-# ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
+# The agent tree, messages, waiting, teams to resume and 🌱 Evolve are tabs: 👥, 📜, ❓, 🔁 and 🌱 in
+# one row above them, the current one after ▌ (or [ without colors); see docs/sidebar-design.md §12.
+# The row moves with the cards above it, so it is found anew each time.
 active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
-open_tab() { # <📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
+open_tab() { # <👥|📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
   local place i j
   for ((i = 0; i < 5; i++)); do
     [[ "$(active_tab)" != "$1" ]] || return 0
@@ -222,7 +223,7 @@ open_tab() { # <📜|❓|🔁|🌱>: a click on it, unless it is the current tab
   done
   fail "the tab $1 did not open: $(tmux capture-pane -p -t "$sidebar")"
 }
-key_tab() { # <keys> <📜|❓|🔁|🌱>: keys that choose a tab
+key_tab() { # <keys> <👥|📜|❓|🔁|🌱>: keys that choose a tab
   local i
   tmux send-keys -t "$sidebar" -l "$1"
   for ((i = 0; i < 25; i++)); do [[ "$(active_tab)" != "$2" ]] || return 0; sleep 0.2; done
@@ -248,9 +249,14 @@ aligned "the tree at 60 columns"
 tmux resize-pane -t "$sidebar" -x 36
 aligned "the tree at 36 columns again"
 [[ "$(tmux capture-pane -p -t "$sidebar")" != *'·'*idle* ]] || fail "dots in a narrow sidebar"
-# The first time, the tab of the messages is open. The other tabs hide them; the keys choose tabs too.
+# The first time, the tab of the agents is open, and the tree is below the tab bar. The other
+# tabs hide the tree, and all but 📜 the messages; the keys choose tabs too.
+[[ "$(active_tab)" == 👥 ]] || fail "the first tab is not the agents: $(tmux capture-pane -p -t "$sidebar")"
+(( $(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" bar) < $(steady | grep -nF '▌Agent' | head -n 1 | cut -d: -f1) )) || fail "the tab bar is not above the tree: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady)" != *'#7 📢 notice'* ]] || fail "messages in 👥: $(tmux capture-pane -p -t "$sidebar")"
+open_tab 📜
 wait_for "$sidebar" '✅ #7 📢 notice'
-[[ "$(active_tab)" == 📜 ]] || fail "the first tab is not the messages: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady)" != *'📍 0:主窗口'* ]] || fail "the tree in 📜: $(tmux capture-pane -p -t "$sidebar")"
 open_tab ❓
 [[ "$(steady)" != *'#7 📢 notice'* ]] || fail "messages in another tab: $(tmux capture-pane -p -t "$sidebar")"
 open_tab 🔁
@@ -259,18 +265,20 @@ for width in 26 60 36; do
   tmux resize-pane -t "$sidebar" -x "$width"
   aligned "the tabs at $width columns"
 done
-key_tab 1 📜
+key_tab 2 📜
 wait_for "$sidebar" '✅ #7 📢 notice'
-key_tab 2 ❓
+key_tab 3 ❓
 key_tab $'\t' 🔁
 key_tab $'\t' 🌱
+key_tab $'\t' 👥
 key_tab $'\t' 📜
+key_tab $'\e[Z' 👥
 key_tab $'\e[Z' 🌱
-key_tab $'\e[Z' 🔁
-key_tab 1 📜
-key_tab 4 🌱
-key_tab 3 🔁
-key_tab 2 ❓
+key_tab 1 👥
+key_tab 5 🌱
+key_tab 4 🔁
+key_tab 2 📜
+key_tab 3 ❓
 # An update of the program restarts the sidebar in its pane, on the tab it had.
 old_pid="$(tmux display-message -p -t "$sidebar" '#{pane_pid}')"
 touch "${PROGRAM_DIR}/markdown.mjs"

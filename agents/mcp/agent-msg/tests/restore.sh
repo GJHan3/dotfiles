@@ -32,7 +32,7 @@ printf '{"team":"贪吃蛇","members":[{"name":"架构","expert":"架构","type"
 wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
 
-check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
+check_grid "$(pane_named 贪吃蛇:架构)" 3 "$(default_size "$(pane_named 贪吃蛇:架构)")" detached
 
 # Claude keeps the conversation of each process, and Codex a file that begins with the briefing.
 mkdir -p "${HOME}/.claude/sessions" "${HOME}/.claude/projects/x" "${HOME}/.codex/sessions/2026/12/14"
@@ -87,7 +87,7 @@ wait_list 'role: 只写核心代码'
 wait_list 'leader of: 贪吃蛇'
 expect "session" "$(t display-message -p -t "$restored" '#{session_name}')" '工作'
 sleep 1
-check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
+check_grid "$(pane_named 贪吃蛇:架构)" 3 "$(default_size "$(pane_named 贪吃蛇:架构)")" detached
 expect "the leader goes on" "$(arguments_of "$restored")" "--resume ${leader}"
 expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--resume ${lead}"
 expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"
