@@ -1170,12 +1170,12 @@ const offsets = {}; // tab, or "evolve:" and its sub-tab -> its first card, for 
 function remember(newest, pending) {
   const before = parse(read("sidebar.json"), {});
   const seenBefore = Array.isArray(before.pendingSeen) ? before.pendingSeen : [];
-  tabs ??= { tab: before.tab in TABS ? before.tab : "agents", seen: Number(before.seen ?? newest) || 0, sub: SUBS.includes(before.sub) ? before.sub : undefined, pendingSeen: seenBefore };
+  tabs ??= { tab: before.tab in TABS ? before.tab : "agents", seen: Number(before.seen ?? newest) || 0, sub: SUBS.includes(before.sub) ? before.sub : undefined, pendingSeen: seenBefore, collapsed: Array.isArray(before.collapsed) ? before.collapsed.filter((key) => typeof key === "string") : [] };
   tabs.seen = Math.max(tabs.seen, Number(before.seen) || 0, tabs.tab === "history" ? newest : 0);
   if (tabs.tab === "evolve" && evolveSub === "pending") tabs.pendingSeen = pending;
   else tabs.pendingSeen = [...new Set([...tabs.pendingSeen, ...seenBefore])].filter((id) => pending.includes(id));
   const text = JSON.stringify(tabs);
-  if (text === saved || text === JSON.stringify({ tab: before.tab, seen: before.seen, sub: before.sub, pendingSeen: before.pendingSeen })) return void (saved = text);
+  if (text === saved || text === JSON.stringify({ tab: before.tab, seen: before.seen, sub: before.sub, pendingSeen: before.pendingSeen, collapsed: before.collapsed })) return void (saved = text);
   try {
     mkdirSync(stateDir, { recursive: true });
     writeFileSync(`${tabsFile}.tmp`, text);
@@ -1233,6 +1233,22 @@ function tabBar(counts) {
   return { base: "bar", parts };
 }
 
+// Sessions, teams and machines in 👥 Agents fold to their title row: "session:<name>",
+// "team:<name>" and "machine:<name>" in sidebar.json's "collapsed".
+const isCollapsed = (key) => Boolean(tabs?.collapsed?.includes(key));
+const fold = (key) => [isCollapsed(key) ? "text" : "dim", isCollapsed(key) ? "▸ " : "▾ ", () => {
+  if (!tabs) return;
+  tabs.collapsed = isCollapsed(key) ? tabs.collapsed.filter((other) => other !== key) : [...tabs.collapsed, key];
+}];
+// On a folded title row: how many agents are below it, left out first where narrow, and how many
+// of them wait for the user (🔔N, always shown).
+const NEEDS_USER = new Set(["busy", "reviewing", "browsing"]);
+function summary(list, blocked) {
+  const waiting = list.filter((agent) => NEEDS_USER.has(agent.state) || blocked.has(agent.pane)).length;
+  // The number takes its spaces along when it goes.
+  return waiting ? [["text", " "], giving(["dim", `${list.length} `], 1), ["wait", `${ICONS.wait}${waiting} `]] : [giving(["dim", ` ${list.length} `], 1)];
+}
+
 function build(height, width) {
   const state = parse(read("queue.json"), {});
   const here = (entry) => entry.tmux === server;
@@ -1252,6 +1268,11 @@ function build(height, width) {
     }
     return [...colored(from), ["dim", " → "], ...colored(to)];
   };
+  // The saved tab and folds first: the rows below depend on them, also on the first draw.
+  const entries = [...history.values()].reverse();
+  const newest = Math.max(0, ...entries.map(({ id }) => Number(id) || 0));
+  const evolving = evolveCount();
+  remember(newest, evolving.ids);
   const out = [];
   const section = (title, count, right, act) => {
     if (out.length) out.push({});
@@ -1268,12 +1289,15 @@ function build(height, width) {
       const members = list.filter((agent) => agent.session === group);
       const current = local && group === session;
       const door = doors?.get(group);
+      const sessionKey = `session:${group}`;
+      const shut = isCollapsed(sessionKey);
       out.push({
         pane: door?.pane,
-        parts: [["rule", indent], ["text", `${current ? ICONS.currentSession : ICONS.session} `], named([current ? "bold" : "text", group]), ["text", " "]],
+        parts: [["rule", indent], fold(sessionKey), ["text", `${current ? ICONS.currentSession : ICONS.session} `], named([current ? "bold" : "text", group]), ["text", " "]],
         fill: "─",
-        right: door ? [["rule", "─ "], ["link", `-> ${door.window}.${door.index}`], ["text", " "]] : current ? [["rule", "──"], giving(["dim", " current "], 4)] : [["rule", "──"]],
+        right: [...(door ? [["rule", "─ "], ["link", `-> ${door.window}.${door.index}`], ["text", " "]] : current ? [["rule", "──"], giving(["dim", " current "], 4)] : [["rule", "──"]]), ...(shut ? summary(members, blocked) : [])],
       });
+      if (shut) continue;
       const rows = (agents, indent) =>
         agents.forEach((agent, index) => {
           const { pane, state, background, kind, name, host, role, leader } = agent;
@@ -1310,15 +1334,19 @@ function build(height, width) {
         const isTeam = Boolean(team) && inside.every((agent) => agent.team === team);
         const key = `${group} ${team}`;
         const hereWord = here ? [giving(["dim", " here "], 4)] : [];
-        const pause = local && isTeam && { right: [...hereWord, button("secondary", "Pause")], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
+        const teamKey = isTeam && `team:${team}`;
+        const shut = isTeam && isCollapsed(teamKey);
+        const pause = local && isTeam && { right: [...hereWord, ...(shut ? summary(inside, blocked) : []), button("secondary", "Pause")], rightAct: () => ([pausing, paused] = [pausing === key ? "" : key, ""]) };
         const plan = local && isTeam && teamIds.has(team) ? planRows(teamIds.get(team), under, width, wide) : undefined;
         const icon = isTeam ? ICONS.team : here ? ICONS.hereWindow : ICONS.window;
         const cannot = local && isTeam ? inside.filter((agent) => blocked.has(agent.pane)).length : 0;
-        const row = { base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ["text", `${icon} `], [here ? "bold" : "text", window], ...(cannot ? [giving(["bad", ` ${ICONS.blocked}${cannot}`], 6)] : []), ["text", " "]], right: hereWord, ...(here && !pause ? dots : {}), ...pause };
+        const row = { base: here ? "here" : undefined, pane: local ? inside[0].pane : door?.pane, parts: [["rule", `${indent}${last ? "└ " : "├ "}`], ...(isTeam ? [fold(teamKey)] : []), ["text", `${icon} `], [here ? "bold" : "text", window], ...(cannot ? [giving(["bad", ` ${ICONS.blocked}${cannot}`], 6)] : []), ["text", " "]], right: hereWord, ...(here && !pause ? dots : {}), ...pause };
         // In a wide pane the progress is on the row of the team, and a click on it shows the plan.
-        if (plan && wide) row.parts.push(...plan.progress.parts.map((part) => Object.assign([...part.slice(0, 2), plan.progress.act], { step: part.step, short: part.short })));
+        if (shut && !pause) row.right = [...row.right, ...summary(inside, blocked)];
+        if (plan && wide && !shut) row.parts.push(...plan.progress.parts.map((part) => Object.assign([...part.slice(0, 2), plan.progress.act], { step: part.step, short: part.short })));
         out.push(row);
         if (pause && pausing === key) out.push(...pauseRows(team, inside, width));
+        if (shut) return;
         if (plan) out.push(...(wide ? [] : [plan.progress]), ...plan.rows);
         // Nobody works and nobody waits for the user. With steps of the plan left, the members wait
         // for something, such as a command in the background; else only the user can go on.
@@ -1370,7 +1398,10 @@ function build(height, width) {
     const { list, problem } = remote[host] ?? {};
     const there = parseAgents(list ?? "");
     const known = list !== undefined;
-    out.push({ parts: [["text", ` ${ICONS.machine} `], ["bold", clean(host)]], right: [problem ? ["bad", " error "] : !known ? ["wait", " … "] : there.length ? ["good", " on "] : ["dim", " no agents "]] });
+    const machineKey = `machine:${host}`;
+    const shut = isCollapsed(machineKey);
+    out.push({ parts: [["text", " "], fold(machineKey), ["text", `${ICONS.machine} `], ["bold", clean(host)]], right: [...(shut && there.length ? summary(there, new Map()) : []), problem ? ["bad", " error "] : !known ? ["wait", " … "] : there.length ? ["good", " on "] : ["dim", " no agents "]] });
+    if (shut) continue;
     if (problem) for (const text of explain(clean(problem), noteWidth(width) - 4).slice(0, 3)) out.push({ parts: [["dim", `    ${text}`]] });
     else tree(there, "   ", doorsTo(host));
   }
@@ -1381,10 +1412,6 @@ function build(height, width) {
   // The tabs below what always shows, down to the bottom: the agents, the messages, the
   // questions that wait for a reply with the queued messages, the teams to resume and 🌱 Evolve.
   // At least 6 rows stay for them.
-  const entries = [...history.values()].reverse();
-  const newest = Math.max(0, ...entries.map(({ id }) => Number(id) || 0));
-  const evolving = evolveCount();
-  remember(newest, evolving.ids);
   if (tabs.tab === "evolve" && !evolveSub) enterEvolve();
   const closed = closedTeams();
   const failed = entries.slice(0, 20).filter(({ status }) => status === "failed" || status === "expired").length;
@@ -1438,7 +1465,9 @@ function build(height, width) {
     tool = { evolve: [...evolveTabs(width, evolveSub, chooseSub), ...evolveLeftOver(evolved.shown, width)] };
   }
   const titled = tabs.tab !== "agents";
-  const room = Math.max(height - out.length - (tool.evolve?.length ?? (titled ? 1 : 0)), 1); // below the tool row
+  // 👥 has no title row, but "^ N above" at the top once it was scrolled down.
+  const above = !titled && offsets.agents > 0 ? 1 : 0;
+  const room = Math.max(height - out.length - (tool.evolve?.length ?? (titled ? 1 : above)), 1); // below the tool row
   // The first card of the last page: from there on, all cards fit.
   let last = cards.length;
   for (let used = 0; last > 0 && used + cards[last - 1].length <= room; ) used += cards[--last].length;
@@ -1470,7 +1499,10 @@ function build(height, width) {
       else offsets[tabs.tab === "evolve" ? `evolve:${evolveSub}` : tabs.tab] = start;
     }
   }
+  // In 👥, "^ N above" and "v N more" scroll by the rows that show between the two of them.
+  const page = Math.max(height - out.length - 2, 1);
   if (tool.evolve) out.push(...tool.evolve);
+  else if (!titled) start && out.push({ parts: [["dim", `  ^ ${start} above`]], act: () => scroll(-page) });
   else if (titled) out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
   if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
   // A card that does not fit whole waits for the next page; below, how many there are. The
@@ -1485,7 +1517,7 @@ function build(height, width) {
     if (spaced && height - out.length > more) out.push({});
   }
   if (index === start && index < cards.length) out.push(...folded(cards[index++], height - out.length - (index < cards.length ? 1 : 0)));
-  if (index < cards.length) out.push({ parts: [["dim", `  v ${cards.length - index} more`]] });
+  if (index < cards.length) out.push({ parts: [["dim", `  v ${cards.length - index} more`]], ...(titled ? {} : { act: () => scroll(page) }) });
   return out.slice(0, height);
 }
 
