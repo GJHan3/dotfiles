@@ -255,6 +255,11 @@
   - 真实团队里 Codex 的父进程是 pane 里的 shell，同样能找到。
 - 这次 `%0` 在 `list_agents` 里没列出来，发送记录的类型是 `user`：它的前台进程是我的 node 启动脚本，不是 `codex`，是实验方式造成的。
 
+### 决定和已知问题（架构 #1465）
+
+- 调用者只用祖先回溯判定（`find_ancestor_pane`）。
+- 不加 `mcp_servers.agent-msg.env_vars`。所以 MCP 服务里没有 `TMUX`，连的是默认 tmux 服务器。团队开在私有 socket（`tmux -S` 或 `-L`）上时，MCP 工具（包括 commit）会连错服务器、找不到调用者，commit 会拒绝。这是已有的问题，不是这次引入的。
+
 ### 清理
 
 - 停了临时 daemon，关了私有 tmux，删了临时目录。
