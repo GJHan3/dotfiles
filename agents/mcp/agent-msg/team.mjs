@@ -492,9 +492,12 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
 // size.mjs.
 async function openMembers({ id, team, leader, beside }, members, text, opened) {
   const session = await show(leader, "#{session_id}");
-  // A session without a terminal gives new windows only 80x24; see size.mjs.
+  // A session without a terminal gives new windows only 80x24, or the size of a terminal of
+  // another session: its default-size is set for the first frame, and the window of the team is
+  // made large enough once it is there; see size.mjs.
   const there = beside ? (await tmux("list-panes", "-t", beside, "-F", "#{@team_name}")).split("\n").filter(Boolean).length : 0;
-  await sessionSize(tmux, beside ?? leader, there + members.length, { grow: Boolean(beside) });
+  const count = there + members.length;
+  await sessionSize(tmux, beside ?? leader, count, { grow: Boolean(beside) });
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
     delete member.rules;
@@ -509,6 +512,7 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
     });
     if (!beside) {
       await tmux("set-option", "-w", "-t", pane, "@agent_msg_team_window", "1");
+      await sessionSize(tmux, pane, count, { grow: true }); // before the others are opened beside it
     }
     beside ??= pane;
     opened(member, pane);

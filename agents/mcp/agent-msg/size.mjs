@@ -101,9 +101,11 @@ export function teamLayout(width, height, members, sidebar) {
 // Before members are opened in the session of "target", or beside it: when no terminal is
 // attached to that session, set its default-size to the larger of the size of the terminal that
 // was used last on this server (200x50 without one) and what "count" members need at least.
-// tmux uses default-size only for new windows: with "grow", the window of "target", which gets
-// members, is made that large where it is smaller, and window-size is unset at once, so that it
-// is not left "manual" and follows a terminal once one is attached.
+// default-size is not enough: tmux uses it only for new windows, and with window-size "latest"
+// a new window takes the size of the terminal used last on the server, also when that one shows
+// another session. So with "grow", the window of "target", a team window, is made that large
+// where it is smaller, and window-size is unset at once, so that it is not left "manual" and
+// follows a terminal once one is attached to its session.
 // Only a help: a failure leaves the session as it is.
 export async function sessionSize(tmux, target, count, { grow = false } = {}) {
   try {
