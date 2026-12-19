@@ -131,11 +131,18 @@
   | 档位 | 效果 | 可选的成员 |
   |---|---|---|
   | 🔒 ask：照常询问 | 和平时一样 | 全部 |
-  | 🤖 auto：自动（默认） | 多数操作直接做，有风险时才问。Codex 仍在沙箱里，只能改项目目录；Claude 用它的自动模式 | 全部 |
+  | 🤖 auto：自动（默认） | 多数操作直接做，有风险时才问。Codex 仍在沙箱里，只能改项目目录，但能联网（见下面）；Claude 用它的自动模式 | 全部 |
   | 🔓 full：完全权限 | 执行命令前不再问你，**能改、能删你电脑上的任何文件**，也没有任何检查 | 全部 |
 
   - 每个成员可以选不同的档位，例如开发用完全权限，审查用自动。
   - 完全权限只建议给确实需要的成员，并只用在有 git 的项目里，出了问题好还原。Claude 第一次用完全权限时可能先问你是否同意进入这种模式，要你本人确认一次。
+  - **Codex 的 auto 能联网**：为了让测试在沙箱里直接跑 tmux，auto 的 Codex 成员启动时带一组命令行参数（`codex-sandbox.mjs`），使用 agent-msg 自己的权限 profile `agent-msg`。不改 `~/.codex` 下的任何文件。ask、full 的 Codex 和所有 Claude 成员不带这组参数。
+    - 放开的：沙箱里的网络。Codex 的 Linux 沙箱把 unix socket 和网络一起关掉，tmux 连不上自己的 socket，只能申请出沙箱，于是进入“Reviewing approval request”，可能卡半小时（见下面的“卡在 Codex 的权限审核”）。打开网络后，tmux 和测试都在沙箱里直接跑。
+    - 代价：沙箱里的命令可以访问任何网络、下载或上传数据。这个版本（codex-cli 0.177.4）的 `network.mode="limited"` 和域名名单不生效，限制不了去哪里。
+    - 挡住推送靠的是藏起凭据，不是关网：`~/.ssh`、`~/.config/gh`、`~/.git-credentials`、`~/.config/git/credentials` 在沙箱里看不到，所以 `git push` 和 `gh` 都认证失败。环境变量里的令牌挡不住；目前只有 `CLAUDE_CODE_MESSAGING_TOKEN` 这一个，它与推送无关。
+    - 仍然拒绝：写 `~/.ssh`、`~/.codex`、`~/.zsh.secrets`、`~/.claude*` 和 `~/.local/state/agent-msg`（团队工作区除外）。
+    - `.git` 仍然只读：`git commit` 每次都要出沙箱，所以提交仍会走审核。
+    - 实验记录和证据见 `docs/codex-sandbox-notes.md`。
   - Codex 在一个 git 项目里第一次打开时，仍会问一次是否信任这个目录，要你确认；它会记住，以后在这个项目里不再问，恢复团队时也不问。
   - Claude 在上级目录里信任过一次就不再问，例如先在 `~/workspace` 里打开一次 Claude 并选择信任，那下面的项目都不问了。主目录 `~` 的信任只当次有效，不算。
   - 申请页顶部的 `默认` 同样是三个选项，决定新成员的档位，点了也会改掉这次申请里所有成员的档位，只存在本机的 `~/.config/agent-msg/team.json`，在 `🔧 Settings` 页也能改；恢复团队时沿用当初的档位。领导不能替你改。

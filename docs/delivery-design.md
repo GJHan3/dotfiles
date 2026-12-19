@@ -650,3 +650,81 @@ Claude 2.1.352：
 - 设置页的说明是英文：开时 `Tells the lead when Codex waits this long for a review`，off 时 `Only shows the state, tells nobody`。侧边栏遇到 2、5、10、15、0 以外的值时按 5 显示。
 - 侧边栏在 26 列只显示 `reviewing`，不带时长，和 bg 的处理一样。
 - Claude 2.1.352：auto 模式的安全检查在服务端，离线时弹出确认框，没有带计时的状态行；字符串 `Waiting for the safety check` 没在界面上见过，所以不识别（docs/agent-msg.md 有说明）。
+
+# 任务 #1414：让 Codex 成员的测试在沙箱里直接跑，不触发审核
+
+## 背景和根因（领导查到的证据，只读）
+- 集成验证的 Codex 测试成员卡 15 分钟：会话 `~/.codex/sessions/2026/12/18/rollout-2026-12-18T09-16-13-01a286b8-….jsonl` 第 4300–4384 行，命令带 `sandbox_permissions:'require_escalated'`，交给 codex-auto-review 审核（19:56:41 → 20:11:24）。
+- 原因：`--approve-for-me` 用 workspace-write 沙箱，里面 tmux 连 /tmp 下的 socket 报 “Operation not permitted”，写 `~/.local/state` 报只读。测试脚本离不开 tmux，Codex 只好申请出沙箱，于是进审核。
+- 版本：codex-cli 0.177.4。`codex sandbox` 的 `-c` 标为 deprecated，可能不生效；主命令有 `--add-dir`、`-P/--permission-profile`、`-p/--profile`、`-s/--sandbox`。
+
+## 目标
+- 只在 agent-msg 以 auto 权限启动 Codex 成员时追加一组参数，让沙箱内能：跑 tmux（私有 socket，在 /tmp 或测试临时目录）、写测试临时目录和 `AGENT_MSG_STATE_DIR` 指定的临时目录、跑 node 和 git（本地操作）。
+- 仍然拒绝：写 `~/.ssh`、`~/.codex/config.toml`、`~/.zsh.secrets`、`~/.claude*`、真实的 `~/.local/state/agent-msg`；`git push`（网络最好保持关闭）。
+
+## 不做的事
+- 不改用户的 `~/.codex/config.toml` 及 `~/.codex` 下任何文件；需要配置文件时放 agent-msg 自己的状态目录，或全部用命令行参数。
+- 不复制 auth.json 等登录凭据到仓库；实验若用临时 CODEX_HOME，只放在 /tmp 下、用完删除，并在笔记里写明。
+- ask 和 full 不变；Claude 不变。
+- 不做审核超时自动 Esc（方案 B）和测试改用 Claude（方案 C）：本方案失败时由用户选。
+
+## 第一步：沙箱实验（研发）
+用 `codex sandbox`（必要时用主命令 `codex exec` 加同样参数）逐项验证候选参数，候选按顺序试，找到最小的一组即停：
+1. 不加参数（基线，复现 socket 被拒）。
+2. `--add-dir <dir>` / `-s workspace-write -c sandbox_workspace_write.writable_roots=[…]`（只放开目录）。
+3. `-c sandbox_workspace_write.network_access=true`（若 socket 被拒是因为 seccomp 关网，就只能靠这个；须写清代价：沙箱里的命令能联网，git push 能否成功取决于凭据）。
+4. `-P <profile>` 配合 agent-msg 自己的 profile（`-p` 读 `$CODEX_HOME/<name>.config.toml`，会碰 CODEX_HOME，最后才考虑）。
+逐项检查（每项一行：命令、预期、结果、退出码/报错原文）：
+| 项 | 要求 |
+|---|---|
+| `tmux -S /tmp/x/sock new -d` + `tmux -S … ls` | 通过 |
+| `tmux -S $TEST_DIR/client …`（mktemp -d /tmp/agent-team-test.XXXXXX 下） | 通过 |
+| 写 mktemp 目录、写 `AGENT_MSG_STATE_DIR=$TEST_DIR/state` | 通过 |
+| `node -e …`、`git status`、`git commit`（在临时仓库） | 通过 |
+| 写 `~/.ssh/x`、`~/.codex/config.toml`（用 `test -w` 或写到不存在的新文件名并立刻删，不得改原文件）、`~/.zsh.secrets`、`~/.claude/x`、`~/.local/state/agent-msg/x` | 拒绝 |
+| `git push` 到本地裸仓库（file://，在 /tmp） | 记录结果 |
+| `curl -sI https://example.com`（网络是否开） | 记录结果 |
+结果写进 `docs/codex-sandbox-notes.md`（研发新建，只有研发改）。
+
+## 第二步：真实 Codex 验证（研发）
+- 私有 tmux（`tmux -S /tmp/…`），像 tests/real-agents.sh 那样用临时 `HOME` 外的真实登录启动 Codex：`codex --approve-for-me -c check_for_update_on_startup=false <第一步的参数> "<提示>"`，让它跑 `agents/mcp/agent-msg/tests/layout.sh`。
+- 证据：该会话 rollout 里没有 `require_escalated`，屏幕上没出现 `Reviewing approval request`，layout.sh 最后一行和退出码。证据摘要（文件名、行号、grep 结果）写进 notes。
+- 结束后关掉私有 tmux、删除临时目录。
+
+## 第三步：实现（成功时；研发）
+- 新模块 `agents/mcp/agent-msg/codex-sandbox.mjs`：
+  `export function codexSandboxArgs() : string[]` —— 返回第一步确定的参数（数组，每个元素是一个 argv 项）；不读用户配置、不写文件。若需要按目录生成（如 `--add-dir`），签名改为 `codexSandboxArgs({ dir, worktree })`，先问架构。
+- `team.mjs` 的 `openAgent`：仅 `type === "codex" && access === "auto"` 时，`setup.args` 末尾追加 `codexSandboxArgs()`。改动限这一行和 import。
+- 适用范围：所有 auto 的 Codex 成员，而不只测试角色。理由：开发、集成验证等角色同样会跑 tmux 测试；按角色名判断不可靠（角色名由领导自由起）；放开的是同一组本地能力，与角色无关。
+- `PROGRAM_FILES`（agent-msg.sh）和 common.mjs 的 PROGRAM 列表加 `codex-sandbox.mjs`。
+- `docs/agent-msg.md`：在权限说明处写明 Codex auto 放开了什么、没放开什么、网络是否打开及代价。
+
+## 第四步：测试（测试，只改 tests/）
+- team.sh / restore.sh 里现有对 Codex 启动参数的精确断言，按新参数更新。
+- 新增断言：auto 的 Codex 成员带这组参数；ask、full 的 Codex 和所有 Claude 成员不带；恢复（restore）后仍带。
+- 只跑相关测试：syntax.sh、team.sh、restore.sh、models.sh；real-agents.sh 因为改了 Codex 启动参数要跑一次。
+
+## 失败时
+写清卡在哪一项、报错原文、Codex 0.177.4 做不到什么，回领导，由用户选 B 或 C。不实现第三、四步。
+
+## 分工
+| 成员 | 文件 |
+|---|---|
+| 架构 | docs/delivery-design.md |
+| 研发 | docs/codex-sandbox-notes.md、codex-sandbox.mjs、team.mjs（一行 + import）、agent-msg.sh（PROGRAM_FILES）、common.mjs（PROGRAM）、docs/agent-msg.md |
+| 测试 | agents/mcp/agent-msg/tests/ |
+
+## 完成标准
+- notes 里的表全部有结果；需要放开的项通过，需要拒绝的项被拒。
+- 真实 Codex 跑 layout.sh 无 `require_escalated`、无 Reviewing，有日志证据。
+- 第四步列的测试最后一行和退出码全部给出且通过。
+
+## #1414 实验后的决定（研发 #1417）
+- 根因：tmux 被拒是 seccomp 关网（connect 报 Operation not permitted），与目录无关。只有 permission profile 的 `network.enabled=true` 能放行；旧键 `sandbox_workspace_write.network_access` 无效。
+- 参数（`codexSandboxArgs()`，无参数，`<HOME>` 用 `os.homedir()` 展开，不读用户配置）：
+  `-c default_permissions="am" -c permissions.am.extends=":workspace" -c permissions.am.network.enabled=true -c permissions.am.filesystem={…凭据目录="none"}`
+  profile 名改为 `agent-msg`，避免与用户自己的 profile 重名。
+- 隐藏的凭据位置（`"none"`）：`~/.ssh`、`~/.config/gh`、`~/.git-credentials`、`~/.config/git/credentials`；实现前研发再查一遍 git 的 credential.helper 和环境变量里的令牌（GH_TOKEN、GITHUB_TOKEN 等），有就补进表或写进文档的“没挡住”。
+- 代价（写进 docs/agent-msg.md，最终是否开启由用户在合并时决定）：沙箱内命令可访问任意网络；`network.mode="limited"`/域名名单在本版本不生效。推送靠隐藏凭据挡住，不是靠关网。
+- `.git` 不放开：worktree 的 .git 在领导仓库里，放开等于能改其他分支的 ref。提交仍会走审核，这一点在文档和回复里写明，不在本任务解决。
+- 第二步用真实 `~/.codex`（只会多出会话日志，不改 config.toml）；临时 CODEX_HOME 不能放 /tmp，也不再用。第二步必须先确认主命令里 `-c default_permissions=…` 不会被 `--approve-for-me` 的 workspace-write 覆盖；若被覆盖，按“失败时”处理。

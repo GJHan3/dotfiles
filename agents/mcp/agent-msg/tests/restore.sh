@@ -56,6 +56,9 @@ t set-option -p -t "$(pane_named 贪吃蛇:开发)" @agent_role 只写核心代�
 for _ in $(seq 50); do ! grep -q 只写核心代码 "${AGENT_MSG_STATE_DIR}/teams.json" 2>/dev/null || ! grep -q "$codex" "${AGENT_MSG_STATE_DIR}/teams.json" || break; sleep 0.2; done
 archive="$(cat "${AGENT_MSG_STATE_DIR}/teams.json")"
 for text in "$leader" "$lead" "$codex" 只写核心代码 做游戏; do expect "archive" "$archive" "$text"; done
+source "$PROGRAM_DIR/tests/codex-sandbox.bash"
+sandbox="$(expected_codex_sandbox "$HOME")"
+expect "auto Codex before restore" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "$sandbox"
 expect "the model by Settings" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" '-m gpt-6.2-astra'
 expect "the archive keeps the model" "$archive" 'gpt-6.2-astra'
 # A member with the agent's own model says so: "Default", which an archive of an older version
@@ -88,11 +91,11 @@ check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
 expect "the leader goes on" "$(arguments_of "$restored")" "--resume ${leader}"
 expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--resume ${lead}"
 expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"
-# The model's arguments come before "resume", see TYPES in team.mjs.
-expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "--approve-for-me -c check_for_update_on_startup=false "
-[[ "$(arguments_of "$(pane_named 贪吃蛇:开发)")" =~ check_for_update_on_startup=false\ (-m\ [^ ]+\ -c\ [^ ]+\ )?resume\ ${codex} ]] ||
-  fail "the arguments before resume: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
-expect "with the model it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" '-m gpt-6.2-astra'
+# Both the model and the sandbox must precede resume, see TYPES in team.mjs.
+restored_args="$(arguments_of "$(pane_named 贪吃蛇:开发)")"
+model_args='-m gpt-6.2-astra -c model_reasoning_effort="high"'
+expect "restored auto Codex" "$restored_args" "--approve-for-me -c check_for_update_on_startup=false $model_args $sandbox resume $codex"
+expect_no_codex_sandbox "restored Claude" "$(arguments_of "$(pane_named 贪吃蛇:架构)")"
 [[ "$(arguments_of "$(pane_named 贪吃蛇:开发)")" != *gpt-6-luna* ]] || fail "restored with the new setting: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
 archived() { # <id>: "<paused> <members>" of that team in teams.json
   ID="$1" node -p 'const team = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")).find(({ id }) => id === process.env.ID); team ? team.paused + " " + team.members.length : "no team"' 2>&1
