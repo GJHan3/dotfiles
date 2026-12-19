@@ -89,6 +89,7 @@ t select-window -t work:0
 wait_badge 3
 [[ "$(steady)" != *pending* ]] || fail "a row of what is pending above the bar: $(view)"
 wait_badge_color '38;2;255;117;127' "with a harmful rule"
+[[ "$(bar)" != *'!'* ]] || fail "a ! on the tab bar with colors: $(bar)"
 [[ "$(badge_background)" != '48;2;59;66;97' ]] || fail "the red number has the background of a button: $(view)"
 key 3
 [[ "$(steady)" != *[0-9]' pending'* ]] || fail "a row of what is pending in 📜: $(view)"
@@ -285,6 +286,36 @@ for mode in color NO_COLOR; do
   aligned "the main page at 60 columns, $mode"
   t resize-pane -t "$button" -x 36
 done
+t set-environment -gu NO_COLOR
+msg sidebar work:0
+msg sidebar work:0
+button="$(sidebar)"
+wait_sidebar '🌱'
+# Without colors, "!" after the number on the tab 🌱 stands for the red of a harmful or expired
+# rule (leader #1795). Here R1 and R5 wait; R2 is revoked, then harmful for a while.
+bar_mark() { # <count> <! or nothing> <what>: the tab at 36 and 26 columns
+  local width i row
+  for width in 36 26; do
+    t resize-pane -t "$button" -x "$width"
+    for ((i = 0; i < 50; i++)); do
+      [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] &&
+        row="$(steady | sed -n "$(steady | tabs bar)p")" && [[ "$row" =~ 🌱(\ Evolve)?\ ?$1$2([^0-9!]|$) ]] && break
+      sleep 0.2
+    done
+    ((i < 50)) || fail "$3 at $width columns: no 🌱$1$2 on the tab bar: $(view)"
+  done
+  t resize-pane -t "$button" -x 36
+}
+t set-environment -g NO_COLOR 1
+msg sidebar work:0
+msg sidebar work:0
+button="$(sidebar)"
+wait_sidebar '[👥'
+bar_mark 2 '' "nothing harmful or expired"
+ev status R2 harmful
+bar_mark 3 '!' "a harmful rule without colors"
+ev status R2 revoked
+bar_mark 2 '' "the harmful rule gone"
 t set-environment -gu NO_COLOR
 msg sidebar work:0
 msg sidebar work:0
