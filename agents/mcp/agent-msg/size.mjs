@@ -21,6 +21,7 @@
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { file, readJson } from "./common.mjs";
 
 export const SQUEEZED_WIDTH = 12; // a sidebar narrower than this was squeezed by a narrow window
 export const MIN_WIDTH = 60; // each member at least, in a session without a terminal
@@ -188,6 +189,30 @@ export async function followClients(tmux) {
   }
 }
 
+// Team windows opened by an older version have no @agent_msg_team_window, so neither the
+// window-resized hook nor arrangeTeams arranges them: a window with a member of a team that the
+// archive (teams.json) knows gets the mark. Its panes stay as they are: what is there now is
+// recorded as arranged (see @agent_msg_arranged in arrangeTeam), so the next new size arranges it.
+async function markTeamWindows(tmux) {
+  const known = readJson(file("teams.json"), []);
+  const ids = new Set(known.map(({ id }) => id));
+  const names = new Set(known.map(({ team }) => team));
+  const panes = await tmux("list-panes", "-a", "-F", "#{window_id}\t#{@agent_msg_team_window}\t#{@team_name}\t#{@team_id}");
+  const windows = new Set();
+  for (const line of panes.split("\n")) {
+    const [window, marked, team, id] = line.split("\t");
+    if (marked !== "1" && team && (ids.has(id) || names.has(team))) windows.add(window);
+  }
+  for (const window of windows) {
+    const size = await tmux("display-message", "-p", "-t", window, "#{window_width}x#{window_height}");
+    const list = (await tmux("list-panes", "-t", window, "-F", "#{pane_id}\t#{@agent_msg_sidebar}\t#{pane_width}\t#{pane_left},#{pane_top},#{pane_width}x#{pane_height}")).split("\n").map((line) => line.split("\t"));
+    const sidebar = list.find(([, flag]) => flag === "1");
+    const situation = `${size} ${list.map(([pane]) => pane).join(",")}`;
+    await tmux("set-option", "-w", "-t", window, "@agent_msg_arranged", `${situation} sidebar=${sidebar ? sidebar[2] : "-"} ${list.map((item) => item[3]).join(";")}`);
+    await tmux("set-option", "-w", "-t", window, "@agent_msg_team_window", "1");
+  }
+}
+
 // Arrange the team windows again where their size or panes changed.
 async function arrangeTeams(tmux) {
   const windows = await tmux("list-windows", "-a", "-F", "#{window_id} #{@agent_msg_team_window}");
@@ -206,6 +231,7 @@ export function followServers(servers) {
   for (const server of servers) {
     const tmux = tmuxAt(server);
     followClients(tmux)
+      .then(() => markTeamWindows(tmux))
       .then(() => arrangeTeams(tmux))
       .catch(() => {});
   }
