@@ -43,12 +43,14 @@ if (table) {
     check(widthOf([["text", icon]]) === 2, `ICONS.${name} is not 2 columns wide: ${icon}`);
   }
   // Outside the table there are no emoji, and none of the old symbols of one column, in what
-  // is drawn; comments may name a tab by its icon, such as 🌱 Evolve.
+  // is drawn; comments may name a tab by its icon, such as 🌱 Evolve: a line that is one, or the
+  // end of a line after " // " with no quote after it, so that a string with "//" is still read.
   const first = source.slice(0, table.index).split("\n").length;
   const last = first + table[0].split("\n").length - 1;
   for (const [index, text] of source.split("\n").entries()) {
     if ((index + 1 >= first && index + 1 <= last) || /^\s*\/\//.test(text)) continue;
-    const found = text.match(/\p{Emoji_Presentation}|[🏛⚙✎♛⚠✋\uf233]/u);
+    const code = text.replace(/\s\/\/ [^"'`]*$/u, "");
+    const found = code.match(/\p{Emoji_Presentation}|[🏛⚙✎♛⚠✋\uf233]/u);
     check(!found, `sidebar.mjs:${index + 1}: ${found?.[0]} outside ICONS: ${text.trim()}`);
   }
 }

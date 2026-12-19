@@ -136,10 +136,10 @@ aligned() { # aligned <what> [edges]: with "edges", what is at the right side of
     fail "$1 is misaligned: ${problems}"$'\n'"$(t capture-pane -p -t "$pane")"
 }
 # Click on a text in the first row of the sidebar that has another one, too.
-# Messages, waiting, teams to resume and 🌱 Evolve are tabs: 📜, ❓, 🔁 and 🌱 in one row, the current one after
-# ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
+# The agent tree, messages, waiting, teams to resume and 🌱 Evolve are tabs: 👥, 📜, ❓, 🔁 and 🌱 in
+# one row, the current one after ▌ (or [ without colors); see docs/sidebar-design.md §12.
 active_tab() { steady "$(sidebar_pane)" | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
-open_tab() { # <📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
+open_tab() { # <👥|📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
   local pane place at i j
   for ((i = 0; i < 5; i++)); do
     [[ "$(active_tab)" != "$1" ]] || return 0
@@ -785,6 +785,7 @@ click_in_row '! Delete' 'Resume'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 expect "resumed by a click" "$(msg list --all)" 'team: 资料 (lead)'
 sleep 1
+open_tab 👥 # the tree is in 👥, and the sidebar is still on 🔁
 click_in_row '资料' 'Pause'
 click '! Pause'
 paused_to_resume

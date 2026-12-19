@@ -19,32 +19,59 @@ button="$(t new-window -dP -F '#{pane_id}' -t work: 'exec cat')"
 t set-option -pt "$button" @agent_msg_sidebar 1
 wait_for_leader() { t capture-pane -pt %0 | grep '›' >/dev/null; }
 for _ in $(seq 50); do wait_for_leader && break; sleep 0.1; done
+# Opened in a session without a terminal, a team window has the session's default-size, which
+# agent-msg sets first: that of the terminal used last on the server, 200x50 without one, or
+# larger where each member needs 60x20 (sessionSize in size.mjs). It is not fixed, and its members
+# share it in an even grid.
 open_team three 3
-check_grid work:three 3 194x43 detached
+check_grid work:three 3 200x50 detached
 open_team four 4
-check_grid work:four 4 194x43 detached
+check_grid work:four 4 200x50 detached
+expect "the session's default-size" "$(default_size work:four)" 200x50
 
-# The first attach must also release fixed windows in the background.
+# Once a terminal is attached, each window gets its size when the terminal shows it (window-size
+# latest), and the members are arranged again in it.
 t select-window -t work:0
 client -f /dev/null new-session -d -x 200 -y 50 "unset TMUX; exec tmux -u -S '$TEST_DIR/socket' attach -t work"
+t select-window -t work:three
 wait_grid work:three 3 200x50 attached
+t select-window -t work:four
 wait_grid work:four 4 200x50 attached
-for _ in $(seq 60); do
-  if node -e 'const {width,height}=require(process.argv[1]);process.exit(width===200 && height===50 ? 0 : 1)' "$AGENT_MSG_STATE_DIR/window-size.json" 2>/dev/null; then break; fi
-  sleep 0.1
-done
-[[ -f "$AGENT_MSG_STATE_DIR/window-size.json" ]] || fail "missing saved window size"
 client kill-server
 for _ in $(seq 40); do [[ "$(t display-message -pt %0 '#{session_attached}')" == 0 ]] && break; sleep 0.1; done
+# Nothing remembers the size of the last terminal: a new window without one gets the size tmux gives
+# it, also with a window-size.json from an older version, which is no longer read.
+sleep 4 # longer than FOLLOW_MS of size.mjs, so that the daemon has looked at the windows
+[[ ! -e "$AGENT_MSG_STATE_DIR/window-size.json" ]] || fail "a window size was saved: $(cat "$AGENT_MSG_STATE_DIR/window-size.json")"
+printf '{"width":300,"height":90}\n' >"$AGENT_MSG_STATE_DIR/window-size.json"
 open_team remembered 3
 check_grid work:remembered 3 200x50 detached
+# New members for a team whose window is too small, in a session without a terminal: the window
+# grows to that size first, and is not left "manual".
+open_team grow 3
+t resize-window -t work:grow -x 100 -y 30
+t set-option -wu -t work:grow window-size
+[[ "$(t display-message -p -t work:grow '#{window_width}x#{window_height}')" == 100x30 ]] || fail "could not make the window small: $(t display-message -p -t work:grow '#{window_width}x#{window_height}')"
+newcomer='{"name":"新人","type":"claude","role":"帮忙"}'
+added="$(printf '{"team":"grow","goal":"加人","members":[%s]}' "$newcomer" | msg propose --from %0)"
+[[ $added =~ Proposal\ #([0-9]+) ]] || fail "no proposal to add a member: $added"
+printf '{"team":"grow","members":[%s]}' "$newcomer" | msg team --from "$button" open "${BASH_REMATCH[1]}" >/dev/null
+for _ in $(seq 100); do [[ "$(t list-panes -t work:grow -F x | grep -c x)" == 4 ]] && break; sleep 0.2; done
+[[ "$(t list-panes -t work:grow -F x | grep -c x)" == 4 ]] || fail "the member did not join: $(t list-panes -t work:grow -F '#{@pane_name}')"
+wait_grid work:grow 4 200x50 detached
+t kill-window -t work:grow
+# A terminal attached to another session counts as the one used last: 120x40 is narrower than
+# 3 members of 60 columns need (182), and higher than one row of them (21).
+t new-session -d -s other -x 80 -y 24 'exec cat'
+client -f /dev/null new-session -d -s elsewhere -x 120 -y 40 "unset TMUX; exec tmux -u -S '$TEST_DIR/socket' attach -t other"
+for _ in $(seq 40); do [[ "$(t list-clients | wc -l | tr -d ' ')" == 1 ]] && break; sleep 0.1; done
+open_team elsewhere 3
+check_grid work:elsewhere 3 182x40 detached
+client kill-server
+for _ in $(seq 40); do [[ -z "$(t list-clients)" ]] && break; sleep 0.1; done
+t kill-session -t other
 
-# Even a saved size that cannot contain the grid must leave usable member panes.
-printf '{"width":80,"height":24}\n' >"$AGENT_MSG_STATE_DIR/window-size.json"
-open_team tiny 4
-tiny="$(t display-message -pt work:tiny '#{window_width}x#{window_height}')"
-check_grid work:tiny 4 "$tiny" detached
-
+t select-window -t work:remembered
 client -f /dev/null new-session -d -x 120 -y 40 "unset TMUX; exec tmux -u -S '$TEST_DIR/socket' attach -t work"
 wait_grid work:remembered 3 120x40 attached
 open_team small 4
