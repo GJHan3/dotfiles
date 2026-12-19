@@ -927,7 +927,7 @@ function buildTeam(proposal, height, width) {
   const status = teamStatus || missing || `点名字选择或取消，点 ${ICONS.remove} 删除。每个成员都会消耗额度`;
   const ready = chosen.length && !missing;
   const bottom = [
-    ...wrapText(status, noteWidth(width) - 2).slice(0, 3).map((text) => ({ parts: [[busy || missing ? "wait" : teamStatus ? "bad" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
+    ...wrapText(status, noteWidth(width) - 2).slice(0, 3).map((text) => ({ parts: [[busy ? "wait" : teamStatus ? "bad" : missing ? "wait" : "dim", `  ${text}`]], act: !teamStatus && correct ? correct : undefined })),
     busy
       ? {}
       : {
