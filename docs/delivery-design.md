@@ -818,3 +818,4 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
   - 之后所有 git 调用都带 `--git-dir=<admin> --work-tree=<top>`（GIT_* 已清掉），不再依赖 cwd 的发现；第 1 项的 show-toplevel 核对改为这个；
   - 另外检查 `<top>/.git` 的内容是否仍指向该 admin 目录，不一致就拒绝（“工作区的 .git 被改过”），并在 notes 记录沙箱里 `<top>/.git` 文件能不能写。
 - 必须改 2：git commit 失败时用 `git restore --staged -- <files>` 把刚才 add 的退回暂存区之前的状态（第 5 项已保证暂存区里只有这些文件），错误信息照常转出；不用 reset。
+- 修改 3（测试 #1483 发现）：失败时不能用 `git restore --staged`，它会把调用者事先暂存的内容（与 HEAD、工作区都不同的中间版本）退回 HEAD 而丢掉。改为：`git add` 前用 `git ls-files -s -z -- <files>` 记下这些路径原来的暂存条目；失败时用 `git update-index --index-info` 原样写回（原来不在暂存区的路径写 mode 0 条目将其移除），路径以外的条目不动。期望：hook 拒绝后，暂存区与调用前逐条相同。
