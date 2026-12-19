@@ -718,3 +718,13 @@ Claude 2.1.352：
 - notes 里的表全部有结果；需要放开的项通过，需要拒绝的项被拒。
 - 真实 Codex 跑 layout.sh 无 `require_escalated`、无 Reviewing，有日志证据。
 - 第四步列的测试最后一行和退出码全部给出且通过。
+
+## #1414 实验后的决定（研发 #1417）
+- 根因：tmux 被拒是 seccomp 关网（connect 报 Operation not permitted），与目录无关。只有 permission profile 的 `network.enabled=true` 能放行；旧键 `sandbox_workspace_write.network_access` 无效。
+- 参数（`codexSandboxArgs()`，无参数，`<HOME>` 用 `os.homedir()` 展开，不读用户配置）：
+  `-c default_permissions="am" -c permissions.am.extends=":workspace" -c permissions.am.network.enabled=true -c permissions.am.filesystem={…凭据目录="none"}`
+  profile 名改为 `agent-msg`，避免与用户自己的 profile 重名。
+- 隐藏的凭据位置（`"none"`）：`~/.ssh`、`~/.config/gh`、`~/.git-credentials`、`~/.config/git/credentials`；实现前研发再查一遍 git 的 credential.helper 和环境变量里的令牌（GH_TOKEN、GITHUB_TOKEN 等），有就补进表或写进文档的“没挡住”。
+- 代价（写进 docs/agent-msg.md，最终是否开启由用户在合并时决定）：沙箱内命令可访问任意网络；`network.mode="limited"`/域名名单在本版本不生效。推送靠隐藏凭据挡住，不是靠关网。
+- `.git` 不放开：worktree 的 .git 在领导仓库里，放开等于能改其他分支的 ref。提交仍会走审核，这一点在文档和回复里写明，不在本任务解决。
+- 第二步用真实 `~/.codex`（只会多出会话日志，不改 config.toml）；临时 CODEX_HOME 不能放 /tmp，也不再用。第二步必须先确认主命令里 `-c default_permissions=…` 不会被 `--approve-for-me` 的 workspace-write 覆盖；若被覆盖，按“失败时”处理。
