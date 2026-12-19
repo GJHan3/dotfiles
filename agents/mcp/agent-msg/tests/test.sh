@@ -291,14 +291,14 @@ tmux resize-window -t one: -y 24 # room for a few messages only
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 open_tab 📜
 wait_for "$sidebar" '✅ #7 📢 notice'
-! steady | grep -qE '\^ [0-9]+ new' || fail "the wheel paged the messages in another tab"
+! steady | grep -qE '\^ [0-9]+ above' || fail "the wheel paged the messages in another tab"
 [[ "$(steady)" != *'#1 ❓ question'* ]] || fail "the list is not longer than the pane"
 wait_for "$sidebar" ' more'
 for _ in 1 2 3 4 5 6 7; do mouse 65; done
 wait_for "$sidebar" '#1 ❓ question'
-wait_for "$sidebar" ' new'
-newer="$(steady | grep -oE '\^ [0-9]+ new' | head -n 1)"
-[[ -n "$newer" ]] || fail "no count of newer messages: $(tmux capture-pane -p -t "$sidebar")"
+wait_for "$sidebar" ' above'
+newer="$(steady | grep -oE '\^ [0-9]+ above' | head -n 1)"
+[[ -n "$newer" ]] || fail "no count of the messages above: $(tmux capture-pane -p -t "$sidebar")"
 click '#1 ❓ question'
 wait_for "$sidebar" '🔙 Back'
 # The keys of the tabs do nothing outside the main page.
