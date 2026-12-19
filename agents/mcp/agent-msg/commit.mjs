@@ -9,9 +9,9 @@
 //
 // agent-msg.sh finds the pane from the processes (find_ancestor_pane), never from the caller.
 // Exits 0 with "Committed <short> on <branch>" and the stat, or 1 with "NOT COMMITTED: <why>",
-// and then has changed nothing, except that the files stay added when git commit itself fails. Git runs without a shell, its arguments in an array.
+// and then has changed nothing: when git commit itself fails, the files are taken out of the index again. Git runs without a shell, its arguments in an array.
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 
 const TREE = "‖"; // as in team.mjs: "<repository>‖<work tree>‖<branch>", and "repo" for a repo workspace
@@ -39,8 +39,12 @@ const git = (cwd, args, input) =>
     child.stdin.on("error", () => {});
     child.stdin.end(input ?? "");
   });
-const gitOk = async (cwd, args, why) => {
-  const result = await git(cwd, args);
+// Git for the work tree, with the admin directory that the repository keeps for it, never the .git
+// file of the work tree: the sandbox may let the member change that file, and point it at a git
+// directory of its own, whose config could run commands (core.fsmonitor, hooks) out here.
+const gitAt = ({ top, admin }) => (args, input) => git(top, [`--git-dir=${admin}`, `--work-tree=${top}`, ...args], input);
+const gitOk = async (run, args, why) => {
+  const result = await run(args);
   if (result.code) refuse(`${why}：${(result.stderr || result.stdout).trim().split("\n")[0]}`);
   return result.stdout;
 };
@@ -48,24 +52,61 @@ const tmux = (args) => new Promise((done) => execFile("tmux", args, { timeout: 1
 const inside = (path, root) => path === root || path.startsWith(`${root}/`);
 const isDirectory = (path) => Boolean(path && statSync(path, { throwIfNoEntry: false })?.isDirectory());
 
+// The admin directory of the work tree at top: the one in <common>/worktrees/ whose gitdir names
+// top/.git. Only what the repository says, which the sandbox cannot write.
+function adminOf(root, top) {
+  if (!root || !isAbsolute(root) || !isDirectory(root)) refuse(`团队记录的仓库不在了：${root || "（没有记录）"}`);
+  const dot = join(root, ".git");
+  if (!isDirectory(dot)) refuse(`团队记录的仓库 ${root} 没有 .git 目录`);
+  const common = realpathSync(dot);
+  const own = join(top, ".git");
+  const real = (path) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return "";
+    }
+  };
+  let admin = "";
+  for (const name of existsSync(join(common, "worktrees")) ? readdirSync(join(common, "worktrees")) : []) {
+    const dir = join(common, "worktrees", name);
+    let named;
+    try {
+      named = readFileSync(join(dir, "gitdir"), "utf8").trim();
+    } catch {
+      continue;
+    }
+    if (named && real(resolve(dir, named)) === own) admin = realpathSync(dir);
+  }
+  if (!admin) refuse(`仓库 ${root} 里找不到这个工作区（${top}）的记录`);
+  // The .git file of the work tree must still lead there, as a plain file.
+  const stat = lstatSync(own, { throwIfNoEntry: false });
+  let points = "";
+  if (stat?.isFile()) points = readFileSync(own, "utf8").match(/^gitdir: (.+)$/m)?.[1]?.trim() ?? "";
+  if (!points || real(resolve(top, points)) !== admin) refuse("工作区的 .git 被改过，不再指向仓库里的记录，先由人检查");
+  return admin;
+}
+
 // 1. The team's own work tree of the pane, a git one, not a repo workspace.
 async function workTree(pane) {
   if (!/^%\d+$/.test(pane ?? "")) refuse("调用者的 pane 不对");
   const spec = await tmux(["display-message", "-p", "-t", pane, "#{@team_worktree}"]);
   if (!spec) refuse("你不在有独立 git 工作区的团队里（pane 没有 @team_worktree），commit 只能提交到团队自己的分支");
-  const [, path, branch, kind] = spec.split(TREE);
+  const [root, path, branch, kind] = spec.split(TREE);
   if (kind === KIND) refuse("repo 工作区（多个项目）还不支持 commit 工具，请按原来的方式提交");
   if (!path || !isAbsolute(path) || !isDirectory(path)) refuse(`团队工作区不在了：${path || "（没有记录）"}`);
   if (!branch) refuse("团队工作区没有记录分支");
   const top = realpathSync(path);
-  const shown = (await gitOk(top, ["rev-parse", "--show-toplevel"], "这不是 git 工作区")).trim();
+  const admin = adminOf(root, top);
+  const run = gitAt({ top, admin });
+  const shown = (await gitOk(run, ["rev-parse", "--show-toplevel"], "这不是 git 工作区")).trim();
   if (realpathSync(shown) !== top) refuse(`团队工作区 ${top} 不是 git 工作区的顶层（git 说是 ${shown}）`);
-  return { top, branch };
+  return { top, branch, run };
 }
 
 // 2. On the branch of the team, which is a team branch.
-async function checkBranch(top, branch) {
-  const head = await git(top, ["symbolic-ref", "-q", "HEAD"]);
+async function checkBranch(run, branch) {
+  const head = await run(["symbolic-ref", "-q", "HEAD"]);
   if (head.code) refuse("HEAD 不在任何分支上（detached HEAD）");
   const ref = head.stdout.trim();
   if (ref !== `refs/heads/${branch}`) refuse(`当前分支 ${ref.replace(/^refs\/heads\//, "")} 不是团队记录的分支 ${branch}`);
@@ -73,18 +114,18 @@ async function checkBranch(top, branch) {
 }
 
 // 3. Nothing half done: a merge, rebase, cherry-pick or revert, or files with conflicts.
-async function checkNothingInProgress(top) {
+async function checkNothingInProgress(top, run) {
   for (const name of IN_PROGRESS) {
-    const path = (await gitOk(top, ["rev-parse", "--git-path", name], "读不出 git 目录")).trim();
+    const path = (await gitOk(run, ["rev-parse", "--git-path", name], "读不出 git 目录")).trim();
     if (existsSync(resolve(top, path))) refuse(`有进行中的 git 操作（${name}），先由人处理完`);
   }
-  const conflicts = (await gitOk(top, ["diff", "--name-only", "--diff-filter=U", "-z"], "读不出冲突文件")).split("\0").filter(Boolean);
+  const conflicts = (await gitOk(run, ["diff", "--name-only", "--diff-filter=U", "-z"], "读不出冲突文件")).split("\0").filter(Boolean);
   if (conflicts.length) refuse(`有冲突没解决的文件：${conflicts.join("、")}`);
 }
 
 // 4. Each file: a plain path in the work tree, with changes, not in .git and not through a link
 // that leads outside of it. Returns the normalized paths.
-async function checkFiles(top, files) {
+async function checkFiles(top, run, files) {
   if (!Array.isArray(files) || !files.length) refuse("files 要列出至少一个文件");
   if (files.length > MAX_FILES) refuse(`files 最多 ${MAX_FILES} 个`);
   const paths = [];
@@ -104,7 +145,7 @@ async function checkFiles(top, files) {
     const real = realpathSync(parent);
     if (!inside(real, top)) refuse(`${shown} 所在的目录经符号链接指向了工作区外（${real}）`);
     if (lstatSync(join(top, path), { throwIfNoEntry: false })?.isDirectory()) refuse(`${shown} 是目录，请列出其中的文件`);
-    const status = await gitOk(top, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path], "读不出文件状态");
+    const status = await gitOk(run, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", path], "读不出文件状态");
     if (!status) refuse(`${shown} 没有改动`);
     if (!paths.includes(path)) paths.push(path);
   }
@@ -112,16 +153,16 @@ async function checkFiles(top, files) {
 }
 
 // 5. Nothing staged that is not in the list: someone else may have added it.
-async function checkStaged(top, paths) {
-  const staged = (await gitOk(top, ["diff", "--cached", "--name-only", "-z"], "读不出暂存区")).split("\0").filter(Boolean);
+async function checkStaged(run, paths) {
+  const staged = (await gitOk(run, ["diff", "--cached", "--name-only", "-z"], "读不出暂存区")).split("\0").filter(Boolean);
   const others = staged.filter((path) => !paths.includes(path));
   if (others.length) refuse(`暂存区里有别人加的文件，不在 files 里：${others.join("、")}`);
 }
 
 // 6. Hooks that the member could have written: core.hooksPath inside the work tree. The usual
 // hooks are in .git, which the sandbox cannot write, and run as with git commit.
-async function checkHooks(top) {
-  const result = await git(top, ["config", "--get", "core.hooksPath"]);
+async function checkHooks(top, run) {
+  const result = await run(["config", "--get", "core.hooksPath"]);
   const value = result.code ? "" : result.stdout.trim();
   if (!value) return;
   const expanded = value.startsWith("~/") ? join(process.env.HOME ?? "", value.slice(2)) : value;
@@ -139,19 +180,27 @@ function checkMessage(message) {
 }
 
 async function commit(pane, { files, message } = {}) {
-  const { top, branch } = await workTree(pane);
-  await checkBranch(top, branch);
-  await checkNothingInProgress(top);
-  const paths = await checkFiles(top, files);
-  await checkStaged(top, paths);
-  await checkHooks(top);
+  const { top, branch, run } = await workTree(pane);
+  await checkBranch(run, branch);
+  await checkNothingInProgress(top, run);
+  const paths = await checkFiles(top, run, files);
+  await checkStaged(run, paths);
+  await checkHooks(top, run);
   checkMessage(message);
-  const added = await git(top, ["add", "--", ...paths]);
-  if (added.code) refuse(`git add 失败：\n${`${added.stdout}${added.stderr}`.trim()}`);
-  const made = await git(top, ["commit", "-F", "-", "--no-edit", "--", ...paths], message);
-  if (made.code) refuse(`git commit 失败（这些文件已经 git add，留在暂存区里）：\n${`${made.stdout}${made.stderr}`.trim()}`);
-  const short = (await git(top, ["rev-parse", "--short", "HEAD"])).stdout.trim();
-  const stat = (await git(top, ["show", "--stat", "--format=%h %s%n%an <%ae>", "HEAD"])).stdout.trim();
+  // Check 5 made sure that only these files can be staged, so restoring them leaves the index as it was.
+  const unstage = () => run(["restore", "--staged", "--", ...paths]);
+  const added = await run(["add", "--", ...paths]);
+  if (added.code) {
+    await unstage();
+    refuse(`git add 失败：\n${`${added.stdout}${added.stderr}`.trim()}`);
+  }
+  const made = await run(["commit", "-F", "-", "--no-edit", "--", ...paths], message);
+  if (made.code) {
+    const restored = await unstage();
+    refuse(`git commit 失败${restored.code ? "（暂存区没能还原，这些文件还在暂存区里）" : "，暂存区已还原"}：\n${`${made.stdout}${made.stderr}`.trim()}`);
+  }
+  const short = (await run(["rev-parse", "--short", "HEAD"])).stdout.trim();
+  const stat = (await run(["show", "--stat", "--format=%h %s%n%an <%ae>", "HEAD"])).stdout.trim();
   return `Committed ${short} on ${branch}\n${stat}`;
 }
 

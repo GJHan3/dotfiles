@@ -423,7 +423,8 @@
   - 环境里的 `GIT_*` 全部去掉，再加 `GIT_LITERAL_PATHSPECS=1`，所以文件名不会被当成通配或特殊写法。
   - 执行 `git add -- <文件>` 和 `git commit -F - --no-edit -- <文件>`，不经 shell，不加 `-a`、`--amend`、`--author`、`--no-verify`。
   - hook 照常运行。作者是 git 配置里的用户（因为 `GIT_AUTHOR_*` 也去掉了）。
-  - hook 拒绝等原因导致 `git commit` 失败时，原样转出 git 的输出；这时列出的文件已经 `git add`，留在暂存区里。
+  - 不信任工作区里的 `.git` 文件：从团队记录的仓库找到 `<仓库>/.git/worktrees/` 下属于这个工作区的目录，之后每次 git 都带 `--git-dir=<那个目录> --work-tree=<工作区>`。工作区的 `.git` 不再指向那里时拒绝（“工作区的 .git 被改过”）。
+  - hook 拒绝等原因导致 `git commit` 失败时，用 `git restore --staged` 把这些文件退出暂存区，再原样转出 git 的输出。
   - 它从不推送、合并、rebase、amend 或 reset。
 - 注意：MCP 服务在沙箱外，有你的全部权限，所以上面这些检查是唯一的防线。
 
