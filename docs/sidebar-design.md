@@ -676,7 +676,7 @@ export function evolveLink(width, open: () => void): Row[]
   - 要跑的：sidebar.sh、retro.sh、skills.sh、syntax.sh、git diff --check。改了 tabs.mjs，所以还要跑用到它的 test.sh、team.sh、waiting.sh。
 - 界面审美：开发完成后看实际屏幕，26、36、60 列和 NO_COLOR 都要看。
 
-## 12. agent 树也做成一个标签：👥 Agents（领导任务 #1608，草图待确认）
+## 12. agent 树也做成一个标签：👥 Agents（领导任务 #1608，用户 #1609 让直接实现）
 
 ### 目标和不做的事
 - 把主页上的 agent 树（▌Agent 标题行、各会话和团队、▌Machines）放进新的第一个标签 👥 Agents。五个标签共用标签栏下面的全部高度。
