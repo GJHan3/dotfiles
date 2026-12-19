@@ -1,24 +1,24 @@
-// The size and the layout of team windows.
-// Without a terminal, tmux gives a new window 80x24, so each member gets about 40x10, too small
-// for the input box of an agent, and messages stay in it. Such a window gets the size of the
-// last terminal instead, made larger where needed so that each member has at least
-// MIN_WIDTH x MIN_HEIGHT, and follows the terminals again once one is attached.
+// The layout of team windows.
+// A team window has the size that tmux gives it: with window-size "latest", that of the terminal
+// in use, so that it follows the computer the user works on, also when two are attached to the
+// session with screens of different sizes. agent-msg never fixes its size, so that it never
+// gets larger than the screen; when the size changes, the members are arranged again: by the
+// window-resized hook of tmux.conf, which runs "size.mjs arrange", and by the daemon.
 // The members of a team window are kept the same size, in a grid that depends only on their
 // number, with the AI Hub pane at the right as it is. Once the user drags a border or splits
 // a pane there, the window is left as it is.
 // A sidebar narrower than SQUEEZED_WIDTH was squeezed by a narrow window: that width is never
 // given back to it, as the sidebar widens itself again once there is room (restoreWidth).
+// Older versions fixed the size of team windows (window-size "manual", @agent_msg_fixed_size)
+// and kept the last size in window-size.json: followClients undoes the first, the second is no
+// longer read.
 
 import { execFile } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { file, readJson } from "./common.mjs";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 
-export const MIN_WIDTH = 60;
-export const MIN_HEIGHT = 20;
 export const SQUEEZED_WIDTH = 12; // a sidebar narrower than this was squeezed by a narrow window
-const DEFAULT_SIZE = { width: 194, height: 43 }; // until a terminal was seen
 const FOLLOW_MS = 3000; // how often the daemon looks at the windows
-const SIZE_FILE = "window-size.json"; // the size of the window that a terminal showed last
 
 // Runs tmux on the server that a $TMUX value names, as the daemon keeps them.
 const tmuxAt = (server) => (...args) =>
@@ -89,35 +89,6 @@ export function teamLayout(width, height, members, sidebar) {
   return `${checksum(body)},${body}`;
 }
 
-// The window size that gives each of "count" members at least the smallest size, also with a
-// label line above each pane and the sidebar of the window.
-function neededSize(count, sidebarWidth, labels) {
-  const cols = columns(count);
-  const rows = Math.ceil(count / cols);
-  return {
-    width: cols * MIN_WIDTH + (cols - 1) + (sidebarWidth ? sidebarWidth + 1 : 0),
-    height: rows * MIN_HEIGHT + (rows - 1) + (labels ? 1 : 0), // the line between two rows holds the label of the lower one
-  };
-}
-
-// Before members are opened in a window whose session has no client: give it the size of the
-// last terminal, or larger for "count" members. resize-window also sets the window-size option
-// of that window to "manual", which followClients removes again. Only a help: a failure leaves
-// the window as it is.
-export async function fitTeamWindow(tmux, pane, count) {
-  try {
-    const [attached, labels] = (await tmux("display-message", "-p", "-t", pane, "#{session_attached}\t#{pane-border-status}")).split("\t");
-    if (attached.trim() !== "0") return;
-    const sidebar = (await tmux("list-panes", "-t", pane, "-F", "#{@agent_msg_sidebar} #{pane_width}")).split("\n").find((line) => line.startsWith("1 "));
-    const last = { ...DEFAULT_SIZE, ...readJson(file(SIZE_FILE), {}) };
-    const need = neededSize(count, sidebar ? Number(sidebar.split(" ")[1]) : 0, labels && labels !== "off");
-    const width = Math.max(Number(last.width) || DEFAULT_SIZE.width, need.width);
-    const height = Math.max(Number(last.height) || DEFAULT_SIZE.height, need.height);
-    await tmux("resize-window", "-t", pane, "-x", String(width), "-y", String(height));
-    await tmux("set-option", "-w", "-t", pane, "@agent_msg_fixed_size", "1");
-  } catch {}
-}
-
 // Arrange the members of a team window in their grid, see the top of this file. "force" when
 // members were added, also after the user changed the window. Remembers what it arranged, so
 // that a later call can tell a change by the user from a new size or other panes.
@@ -167,9 +138,9 @@ export async function arrangeTeam(tmux, window, { force = false } = {}) {
   await tmux("set-option", "-wu", "-t", window, "@agent_msg_user_layout");
 }
 
-// Let fixed windows follow their clients again once their session has one. Unsetting
-// window-size resizes only the window that a client shows, so resize-window -A first sizes
-// the others to the clients too; it sets "manual" once more, which is unset after it.
+// Windows that an older version fixed follow their clients again once their session has one.
+// Unsetting window-size resizes only the window that a client shows, so resize-window -A first
+// sizes the others to the clients too; it sets "manual" once more, which is unset after it.
 export async function followClients(tmux) {
   const windows = await tmux("list-windows", "-a", "-F", "#{window_id} #{session_attached} #{@agent_msg_fixed_size}");
   for (const line of windows.split("\n")) {
@@ -179,18 +150,6 @@ export async function followClients(tmux) {
     await tmux("set-option", "-wu", "-t", window, "window-size");
     await tmux("set-option", "-wu", "-t", window, "@agent_msg_fixed_size");
   }
-}
-
-// Keep the size of the window that a terminal shows, for team windows opened without one.
-let lastSize = "";
-async function rememberSize(tmux) {
-  const windows = await tmux("list-windows", "-a", "-F", "#{session_attached} #{window_active} #{@agent_msg_fixed_size} #{window_width} #{window_height}");
-  const shown = windows.split("\n").map((line) => line.split(" ")).find(([attached, active, fixed]) => Number(attached) > 0 && active === "1" && fixed !== "1");
-  if (!shown) return;
-  const [width, height] = shown.slice(3).map(Number);
-  if (`${width}x${height}` === lastSize || !(width > 0 && height > 0)) return;
-  lastSize = `${width}x${height}`;
-  writeFileSync(file(SIZE_FILE), JSON.stringify({ width, height }));
 }
 
 // Arrange the team windows again where their size or panes changed.
@@ -211,8 +170,24 @@ export function followServers(servers) {
   for (const server of servers) {
     const tmux = tmuxAt(server);
     followClients(tmux)
-      .then(() => rememberSize(tmux))
       .then(() => arrangeTeams(tmux))
       .catch(() => {});
   }
+}
+
+// From the window-resized hook of tmux.conf: "size.mjs arrange <$TMUX value> <window>". Only
+// team windows; any error is ignored, the daemon arranges them again in a few seconds.
+const run = () => {
+  try {
+    return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); // not when imported
+  } catch {
+    return false;
+  }
+};
+if (process.argv[2] === "arrange" && run()) {
+  const [server, window] = process.argv.slice(3);
+  const tmux = tmuxAt(server);
+  tmux("display-message", "-p", "-t", window, "#{@agent_msg_team_window}")
+    .then((team) => team === "1" && arrangeTeam(tmux, window))
+    .catch(() => {});
 }

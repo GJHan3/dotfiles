@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, saveTeamsLocked, withArchiveLock, writeArchive, writePlans } from "./archive.mjs";
 import { file, readJson, request, requestOrStart, sleep, SYSTEM_SENDER } from "./common.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
-import { arrangeTeam, fitTeamWindow } from "./size.mjs";
+import { arrangeTeam } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
 import { KIND, alive, checkMirror, findWorkspace, leaderWorkspaces, loadJob, readWorkspace, removeJob, syncWorkspace, teamSlug, workspacePath, workspaceSpec, writeJob } from "./repo.mjs";
 import { buildrootEnv } from "./repo-settings.mjs";
@@ -491,9 +491,6 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
 // size.mjs.
 async function openMembers({ id, team, leader, beside }, members, text, opened) {
   const session = await show(leader, "#{session_id}");
-  const there = beside ? (await tmux("list-panes", "-t", beside, "-F", "#{@team_name}")).split("\n").filter(Boolean).length : 0;
-  const count = there + members.length;
-  if (beside) await fitTeamWindow(tmux, beside, count);
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
     delete member.rules;
@@ -508,7 +505,6 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
     });
     if (!beside) {
       await tmux("set-option", "-w", "-t", pane, "@agent_msg_team_window", "1");
-      await fitTeamWindow(tmux, pane, count); // before the others are opened beside it
     }
     beside ??= pane;
     opened(member, pane);
@@ -773,7 +769,6 @@ async function restore(id, width, height) {
     const size = width > 0 && height > 0 ? ["-x", width, "-y", height] : [];
     const place = exists ? ["new-window", "-t", `=${head.session}:`] : ["new-session", "-s", head.session, ...size];
     leader = await openAgent(head, news, place, { "@pane_name": head.name, "@agent_role": head.role, "@leader_id": head.id });
-    await fitTeamWindow(tmux, leader, 1);
   }
   const text = (member) => {
     if (!member.conversation) {
