@@ -2,7 +2,8 @@
 # A model reviewing a command can leave a perfectly empty input box on screen.
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
-# Advance the fake clock instead of overriding the user's notification setting.
+# Move the start of the review back (age) instead of overriding the user's notification setting.
+# The time on the status line is that of the whole turn, so it must not count (#1577).
 unset AGENT_MSG_REVIEW_NOTIFY
 export AGENT_MSG_REVIEW_TICK=0.5
 printf 'codex() { FAKE_KEYLOG=%q FAKE_REVIEW=%q FAKE_EVENTS=%q DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' \
@@ -32,6 +33,25 @@ const row = fs.existsSync(file) && JSON.parse(fs.readFileSync(file)).find(r => r
 console.log(row ? row.since + "/" + row.notified : "none");
 JS
 }
+seen() {
+  local i
+  for ((i=0; i<40; i++)); do
+    [[ "$(record)" == none ]] || return 0
+    sleep 0.2
+  done
+  fail "no record for $target"
+}
+# Pretends that the review began $1 seconds ago: the daemon writes the file only when it changes.
+age() {
+  node - "$target" "$1" <<'JS'
+const fs = require("node:fs");
+const file = process.env.AGENT_MSG_STATE_DIR + "/reviewing.json";
+const list = JSON.parse(fs.readFileSync(file));
+list.find(r => r.pane === process.argv[2]).since = Date.now() - Number(process.argv[3]) * 1000;
+fs.writeFileSync(file + ".test", JSON.stringify(list));
+fs.renameSync(file + ".test", file);
+JS
+}
 wait_record() {
   local i
   for ((i=0; i<40; i++)); do
@@ -59,19 +79,34 @@ click() {
 
 # Three distinct recipients: a question sender, the leader (also queued), and another sender.
 question_number "$(msg ask --from "$sender" "$target" progress)" >/dev/null
-scene 270 reviewing:4m
+# The screen says 12 minutes, but the review has only just begun: no alert, and no time in list.
+started=$(($(date +%s) * 1000))
+scene 720 reviewing
 : >"$TEST_DIR/keys"
 expect ready "$(msg ready "$target")" 'not-ready reviewing'
 expect queue "$(msg tell --from %0 "$target" after-review)" queued
 expect queue "$(msg tell --from "$leader" "$target" from-leader)" queued
-expect scan "$(msg reviewing)" "$target"$'\t270\ttouch review-demo.txt'
-sleep 1
-[[ "$(record)" == */0 ]] || fail "early or missing record: $(record)"
-scene 302 reviewing:5m
-expect command "$(msg list --all)" 'reviewing: touch review-demo.txt'
+expect scan "$(msg reviewing)" "$target"$'\t720\ttouch review-demo.txt'
+seen
+sleep 2
+first="$(record)"
+[[ "$first" == */0 ]] || fail "alert at once for the screen's time: $first"
+(( ${first%/*} >= started - 2000 )) || fail "since taken from the screen: $first, began $started"
+for pane in "$sender" "$leader" %0; do
+  [[ ! -f "$TEST_DIR/$pane" ]] || ! grep -Fq 'Reviewing approval request' "$TEST_DIR/$pane" || fail "early alert for $pane"
+done
+list="$(msg list --all)"
+expect command "$list" 'reviewing: touch review-demo.txt'
+[[ "$list" != *reviewing:[0-9]* ]] || fail "time in list: $list"
 mcp="$( { printf '%s\n' '{"id":1,"method":"initialize"}' '{"id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{"from":"%0"}}}'; sleep 2; } | msg mcp)"
-expect list_agents "$mcp" 'reviewing:5m'
+expect list_agents "$mcp" "$target"
 expect list_agents "$mcp" 'reviewing: touch review-demo.txt'
+[[ "$mcp" != *reviewing:[0-9]* ]] || fail "time in list_agents: $mcp"
+# Under the threshold: still nothing. Over it: one alert.
+age 240
+sleep 2
+[[ "$(record)" == */0 ]] || fail "alert before 5 minutes: $(record)"
+age 301
 for pane in "$sender" "$leader" %0; do
   for ((i=0; i<60; i++)); do
     if [[ -f "$TEST_DIR/$pane" ]] && grep -Fq 'Reviewing approval request' "$TEST_DIR/$pane"; then break; fi
@@ -82,8 +117,8 @@ notices
 no_input
 saved="$(record)"
 [[ "$saved" == */* && "$saved" != */0 ]] || fail "not marked notified: $saved"
-wait_sidebar 'reviewing 5m'
-# A render can show the new duration before the daemon records the alert.
+wait_sidebar 'reviewing'
+# A render can show the alert before the daemon records it.
 for ((i=0; i<50; i++)); do
   row="$(t capture-pane -ept "$button" | grep '开发.*reviewing' || true)"
   [[ "$row" != *'48;2;58;49;40'* || "$row" != *'38;2;255;117;127'* ]] || break
@@ -93,17 +128,12 @@ expect highlight "$row" '48;2;58;49;40'
 expect red "$row" '38;2;255;117;127'
 scene narrow reviewing
 expect 'no clock' "$(msg reviewing)" "$target"$'\t-\t'
-# The last readable scan may update since while switching to the narrow view.
 sleep 2
-hidden="$(record)"
-[[ "${hidden#*/}" == "${saved#*/}" ]] || fail "lost notification: $hidden"
-(( ${hidden%/*} < ${saved#*/} - 270000 )) || fail "clock restarted: $hidden"
-sleep 1
-wait_record "$hidden"
-scene 312 reviewing:5m
+[[ "$(record)" == "$saved" ]] || fail "record changed without a clock: $(record), was $saved"
+# A smaller time on the screen is the same review: no new record, no second alert.
+scene 30 reviewing
 sleep 2
-current="$(record)"
-[[ "${current#*/}" == "${saved#*/}" ]] || fail "second notification: $current"
+[[ "$(record)" == "$saved" ]] || fail "smaller time counted as another review: $(record), was $saved"
 notices
 no_input
 scene ready ready
@@ -128,8 +158,11 @@ click off
 wait_sidebar "Only shows the state"
 node -e 'if(require(process.env.XDG_CONFIG_HOME+"/agent-msg/team.json").reviewNotify!==0)process.exit(1)' || fail 'off not saved'
 t send-keys -t "$button" -l $'\e[<0;2;1M\e[<0;2;1m'
-scene 3723 reviewing:1h2m
+scene 3723 reviewing
 expect hour "$(msg reviewing)" "$target"$'\t3723\t'
+seen
+age 3600
+sleep 2
 for mode in color NO_COLOR; do
   if [[ $mode == NO_COLOR ]]; then
     msg sidebar work:0

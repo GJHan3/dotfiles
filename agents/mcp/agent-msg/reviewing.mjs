@@ -22,9 +22,11 @@ export const reviewNotifyMs = () => {
   return (typeof minutes === "number" && minutes >= 0 ? minutes : DEFAULT_MINUTES) * 60000;
 };
 
-// The records: [{ tmux, pane, since, secs, command, notified, misses }]. "since" comes from the
-// time that the screen shows, so a restarted daemon does not count again. A narrow pane shows no
-// time ("-" from agent-msg.sh, secs null): then since stays, or is when the pane was first seen.
+// The records: [{ tmux, pane, since, secs, command, notified, misses }]. "since" is when the review
+// was first seen, not the time on the screen: Codex shows there how long the whole turn has taken,
+// as with "Working", so a review of 6 seconds can show "12m 39s" (#1577). The records are kept in
+// reviewing.json, so a restarted daemon does not count again. "secs" is only what the screen showed.
+// Between two reviews the status line turns back to "Working", and the record goes after MISSES scans.
 const records = () => readJson(file("reviewing.json"), []);
 function saveRecords(list) {
   writeFileSync(file("reviewing.json.tmp"), JSON.stringify(list));
@@ -84,15 +86,10 @@ async function scan(server, list, state, submit, event, now) {
   );
   for (const [pane, { secs, command }] of found) {
     let record = list.find((other) => other.tmux === server && other.pane === pane);
-    if (record && secs !== null && record.secs !== null && secs < record.secs) {
-      list.splice(list.indexOf(record), 1); // another review
-      record = undefined;
-    }
     if (!record) {
-      record = { tmux: server, pane, since: now - (secs ?? 0) * 1000, secs, command, notified: 0, misses: 0 };
+      record = { tmux: server, pane, since: now, secs, command, notified: 0, misses: 0 };
       list.push(record);
     }
-    if (secs !== null && record.secs === null) record.since = now - secs * 1000; // the time shows again
     if (secs !== null) record.secs = secs;
     Object.assign(record, { misses: 0, command: command || record.command });
     const limit = reviewNotifyMs();
