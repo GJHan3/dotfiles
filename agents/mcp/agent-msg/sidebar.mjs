@@ -45,8 +45,8 @@ const ICONS = {
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
 // its prompt while commands run in the background, such as tests; it takes messages.
 // "browsing" shows a read-only view over its input box, such as the transcript of Codex: it takes
-// no messages until the user leaves it. "reviewing:5m" waits that long for the review of a command
-// in Codex, see reviewing.mjs.
+// no messages until the user leaves it. "reviewing" waits for the review of a command in Codex,
+// with no time: the one that Codex shows is that of the whole turn (#1577), see reviewing.mjs.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"], browsing: ["bad", ICONS.browsing, "bad", "browse"], reviewing: ["wait", ICONS.reviewing, "wait", "reviewing"] };
 // Why a pane cannot take messages, see "undeliverable" in daemon.mjs.
 const BLOCKED_WORDS = { browsing: "browsing", asks: "prompt" };
