@@ -130,7 +130,7 @@ for team in 移走 损坏; do
   # lands on the screen drawn before the mirror broke and team open has to refuse it (§22).
   wait_for '🚀 Open 2'
   pid="$(t display-message -p -t "$sidebar" '#{pane_pid}')"
-  [[ "$(ps -o comm= -p "$pid")" == *node* ]] || fail "the sidebar is not node: $(ps -o comm= -p "$pid")"
+  [[ "$(ps -o args= -p "$pid")" == *sidebar.mjs* ]] || fail "the pane does not run the sidebar: $(ps -o args= -p "$pid")"
   kill -STOP "$pid"
   mv "$origin" "$TEST_DIR/away"
   (approve) || { kill -CONT "$pid"; exit 1; }
