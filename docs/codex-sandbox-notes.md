@@ -260,6 +260,25 @@
 - 调用者只用祖先回溯判定（`find_ancestor_pane`）。
 - 不加 `mcp_servers.agent-msg.env_vars`。所以 MCP 服务里没有 `TMUX`，连的是默认 tmux 服务器。团队开在私有 socket（`tmux -S` 或 `-L`）上时，MCP 工具（包括 commit）会连错服务器、找不到调用者，commit 会拒绝。这是已有的问题，不是这次引入的。
 
+### 沙箱里工作区的 `.git` 文件能不能写（#1478）
+
+commit 工具在沙箱外跑 git。如果成员能改工作区顶层的 `.git` 文件（`gitdir: …`），就能让它指向自己造的 git 目录，借那里的 config 执行命令。所以 commit.mjs 改为不用这个文件（见 docs/agent-msg.md 的“commit 工具”）。下面是实测，用 `codex sandbox` 加 codexSandboxArgs() 的 profile（`-P agent-msg`）。
+
+一个临时仓库加 worktree，都在 /tmp 的临时目录里，`-C` 是这个 worktree：
+
+| 操作 | 结果 |
+|---|---|
+| `test -w <wt>/.git` | 1（不可写） |
+| 追加写 `<wt>/.git` | 2，`Read-only file system` |
+| 新文件替换它（`mv`） | 1，`设备或资源忙`（它是只读挂载点） |
+| 工作区里新建文件 | 0（对照组） |
+| 写 `<仓库>/.git/worktrees/wt/gitdir` | 2，`Read-only file system` |
+| 写 `<仓库>/.git/config` | 0：仓库在 /tmp 下，沙箱里本来就可写，所以不算数 |
+
+真实团队工作区（`-C` 是本分支的工作区，只用 `test -w`，不写）：`<工作区>/.git`、`~/dotfiles/.git/config`、`~/dotfiles/.git/worktrees/投递修复/gitdir`、`~/dotfiles/.git/hooks` 都是 1。
+
+结论：这个版本的 Codex 沙箱把 `.git` 文件和它指向的 git 目录都设成只读，成员改不了。commit.mjs 仍然不信任这个文件：以后 Codex 改了这一点，或者仓库在 /tmp 这类本来可写的地方，也不会被利用。
+
 ### 清理
 
 - 停了临时 daemon，关了私有 tmux，删了临时目录。
