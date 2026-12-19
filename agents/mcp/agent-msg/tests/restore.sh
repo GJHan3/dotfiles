@@ -8,12 +8,18 @@ set -euo pipefail
 "$(dirname "$0")/plans.sh"
 "$(dirname "$0")/background.sh"
 source "$(dirname "$0")/team-fixture.bash"
+# What agent-msg asks claude and codex about models, see fake-model-cli.sh.
+"${PROGRAM_DIR}/tests/fake-model-cli.sh" "${TEST_DIR}/cli"
+export PATH="${TEST_DIR}/cli:${PATH}"
 
 # The program behind a pane, and its arguments.
 process_of() { pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1; }
 arguments_of() { command_line "$(process_of "$1")"; }
 pane_named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
 
+# #1079: a Codex developer gets its model from Settings.
+mkdir -p "${XDG_CONFIG_HOME}/agent-msg"
+printf '{"models":{"developer":{"codex":{"model":"gpt-6.2-astra","effort":"high"}}}}' >"${XDG_CONFIG_HOME}/agent-msg/team.json"
 start_tmux 工作
 sleep 1
 # The sidebar is only allowed to do this, so a pane stands in for it.
@@ -50,6 +56,19 @@ t set-option -p -t "$(pane_named 贪吃蛇:开发)" @agent_role 只写核心代�
 for _ in $(seq 50); do ! grep -q 只写核心代码 "${AGENT_MSG_STATE_DIR}/teams.json" 2>/dev/null || ! grep -q "$codex" "${AGENT_MSG_STATE_DIR}/teams.json" || break; sleep 0.2; done
 archive="$(cat "${AGENT_MSG_STATE_DIR}/teams.json")"
 for text in "$leader" "$lead" "$codex" 只写核心代码 做游戏; do expect "archive" "$archive" "$text"; done
+source "$PROGRAM_DIR/tests/codex-sandbox.bash"
+model_args='-m gpt-6.2-astra -c model_reasoning_effort="high"'
+auto_args="--approve-for-me -c check_for_update_on_startup=false $model_args $(expected_codex_sandbox "$HOME")"
+expect "auto Codex with the model by Settings" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "$auto_args 你是"
+expect "the archive keeps the model" "$archive" 'gpt-6.2-astra'
+# A member with the agent's own model says so: "Default", which an archive of an older version
+# does not have.
+for name in 架构 测试; do
+  expect "$name is Default" "$(t display-message -p -t "$(pane_named "贪吃蛇:${name}")" '#{@agent_model} #{@agent_effort}')" 'Default Default'
+done
+# Settings change while the team is closed, also for the roles that were Default; it goes on with
+# the models it had.
+printf '{"models":{"developer":{"codex":{"model":"gpt-6-luna","effort":"low"}},"architect":{"claude":{"model":"opus","effort":"high"}},"tester":{"codex":{"model":"gpt-6-luna","effort":"low"}}}}' >"${XDG_CONFIG_HOME}/agent-msg/team.json"
 
 # Everything stops, and only an unrelated session is there afterwards.
 t kill-server
@@ -72,7 +91,24 @@ check_grid "$(pane_named 贪吃蛇:架构)" 3 194x43 detached
 expect "the leader goes on" "$(arguments_of "$restored")" "--resume ${leader}"
 expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--resume ${lead}"
 expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"
-expect "with the access it had" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "--approve-for-me -c check_for_update_on_startup=false resume"
+# Both the model and the sandbox must precede resume, see TYPES in team.mjs.
+restored_args="$(arguments_of "$(pane_named 贪吃蛇:开发)")"
+expect "restored auto Codex" "$restored_args" "$auto_args resume $codex"
+expect_no_codex_sandbox "restored Claude" "$(arguments_of "$(pane_named 贪吃蛇:架构)")"
+[[ "$(arguments_of "$(pane_named 贪吃蛇:开发)")" != *gpt-6-luna* ]] || fail "restored with the new setting: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
+archived() { # <id>: "<paused> <members>" of that team in teams.json
+  ID="$1" node -p 'const team = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")).find(({ id }) => id === process.env.ID); team ? team.paused + " " + team.members.length : "no team"' 2>&1
+}
+wait_paused() { # <id>: until the archive has it paused, at most 20 seconds
+  for _ in $(seq 100); do [[ "$(archived "$1")" != "true "* ]] || return 0; sleep 0.2; done
+}
+still_default() { # <name>: no model and no effort, whatever Settings say now
+  local args
+  args="$(arguments_of "$(pane_named "贪吃蛇:$1")")"
+  [[ "$args" != *--model* && "$args" != *--effort* && "$args" != *' -m '* && "$args" != *model_reasoning_effort* ]] || fail "$1 was Default, but restored with: $args"
+}
+still_default 架构
+still_default 测试
 new="$(arguments_of "$(pane_named 贪吃蛇:测试)")"
 [[ "$new" != *--resume* ]] || fail "a conversation that does not exist was resumed: $new"
 expect "a new conversation" "$new" '你是「贪吃蛇」团队的组员「测试」'
@@ -95,12 +131,22 @@ expect "the leader stays" "$(t display-message -p -t "$restored" '#{session_name
 [[ "$(node -p 'Boolean(require(process.argv[1])[process.argv[2]].stale)' "$AGENT_MSG_STATE_DIR/plans.json" "$id")" == false ]] ||
   fail "pause kept the task marker"
 expect "no open question" "$(msg status)" '0 question(s) waiting'
-sleep 3 # the daemon saves meanwhile
-expect "the archive is complete" "$(node -p 'const [team] = JSON.parse(require("fs").readFileSync(process.env.AGENT_MSG_STATE_DIR + "/teams.json")); team.paused + " " + team.members.length')" 'true 3'
+wait_paused "$id"
+expect "the archive is complete" "$(archived "$id")" 'true 3'
 expect "the leader is told" "$(t capture-pane -p -J -S - -t "$restored")" '暂停了「贪吃蛇」团队'
-expect "resuming" "$(msg team --from "$button" restore "$id" 200 50)" "$restored"
+# A model that is no longer there: the current setting instead, and the restore says so.
+ID="$id" node -e '
+  const fs = require("fs"), file = process.env.AGENT_MSG_STATE_DIR + "/teams.json", teams = JSON.parse(fs.readFileSync(file, "utf8"));
+  const member = teams.find(({ id }) => id === process.env.ID).members.find(({ name }) => name === "开发");
+  member.model = "gpt-unknown-x";
+  fs.writeFileSync(file, JSON.stringify(teams));'
+resumed="$(msg team --from "$button" restore "$id" 200 50)"
+expect "resuming" "$resumed" "$restored"
 wait_list 'team: 贪吃蛇 (lead)'
 sleep 1
+expect "an unknown model gives way to Settings" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" '-m gpt-6-luna'
+expect "and the restore says so" "${resumed} $(t capture-pane -p -J -S - -t "$restored")" 'gpt-unknown-x'
+still_default 架构 # after a pause, too
 expect "the lead goes on after a pause" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "resume ${lead}"
 expect "the reason" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" '团队之前被用户暂停了'
 expect "the plan stays" "$(msg list --all)" 'plan: 1/2 steps done; blocked: 写蛇'
@@ -108,7 +154,13 @@ again="$(msg ask --from "$restored" 贪吃蛇 恢复后的任务)"
 wait_list "planning a new task (#$(question_number "$again"))"
 expect "the architect stays" "$(t display-message -p -t "$(pane_named 贪吃蛇:架构)" '#{@team_architect}')" 1
 
+# The daemon saves the teams again and again meanwhile: none of these saves may undo the pause.
+(for _ in $(seq 10); do msg save-teams >/dev/null; sleep 0.1; done) &
+saving=$!
 msg team --from "$button" pause "$(pane_named 贪吃蛇:测试)"
+wait "$saving"
+wait_paused "$id"
+expect "paused while saving" "$(archived "$id")" 'true 3'
 msg team --from "$button" forget "$id"
 t kill-session -t 工作
 sleep 1

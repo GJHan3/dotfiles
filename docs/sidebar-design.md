@@ -558,3 +558,120 @@ ICONS 新增：
 - 记住的标签和颜色模式无关：NO_COLOR 下重开侧边栏也停在原来的标签。
 - `1` `2` `3`、`Tab`、`Shift-Tab` 在设置页、全文页、目录页等非主页面不起作用。
 - `! Clear` 的行为照 dotfiles开发 分支原样，等它进 main 后再定测试断言。
+
+## 11. 第 4 个标签“📝 进化”：复盘自进化（领导任务 #961）
+
+> 已被 docs/evolve-tab-design.md 取代（领导 #962：先由界面审美牵头出设计稿）。下面是初稿，只留作记录；有冲突时以 evolve-tab-design.md 为准。
+
+用户问“自进化是否有展示的页面，是不是可以做个标签”。目标：把待批准的规则和技能、生效中的规则和技能、最近的复盘集中到一个标签里。
+
+**不做的事**：
+- 不改规则和技能的数据、命令和护栏（rules.mjs、skills.mjs、retro.mjs 不动）；
+- 不改批准、编辑、拒绝的安全要求：每条命令完整显示、危险命令标红、只有用户点按钮才生效；
+- 不在界面上写复盘或提议。
+
+### 11.1 标签条
+
+`TABS` 加第 4 项 `evolve: [ICONS.retro, "进化"]`，图标就是现有的 📝。顺序是 📜 消息 / ❓ 等待 / 🔁 恢复 / 📝 进化。
+- **角标**：待你决定的条数，也就是提议中的规则、提议中的技能、建议撤掉的（含技能过期）三项之和，和原来 retroCards 显示的那些一致。0 时用 dim 色写 0，规则同等待和恢复。
+- **按键**：`1`–`4` 直接选标签，`Tab`、`Shift-Tab` 在 4 个标签里循环，仍然只在主页面生效。sidebar.json 的 `tab` 可以是 `evolve`。
+- **变窄**：沿用第 7–9 步。4 个标签比 3 个宽，26 列（layoutWidth 25）下第 9 步之后可能还放不下，所以加两步：
+  - 第 10 步：非当前标签只留图标（` 📜 `），去掉数字和 ❌。当前标签的数字保留，这样用户还能看到自己在看什么；
+  - 第 11 步：还放不下时，去掉标签之间的空列，第 1 列的空格保留。
+  - 验收条件：26 列下 4 个图标都看得见、都能点，当前标签的数字完整，不出现被截断的 emoji。最坏情况是当前标签为 `📜9+❌9+`，开发要实际验证。
+- 测试找标签条，改成找“同时含 📜 ❓ 🔁 📝 的行”。
+
+### 11.2 标签内容（从上到下）
+
+工具行左边写 `  复盘自进化 N`，N 是待你决定的条数，右边不放操作。下面是三组内容，每组前有一行 dim 小标题，写法同等待页的小标题：
+
+**a. `📝 待你决定 N`**：只在 N>0 时显示。
+- 内容就是现在 `retroCards()` 的卡片，原样搬过来：提议规则卡、提议技能卡、建议撤掉卡、过期卡，以及刚处理完的状态行（leftOver）。
+- 卡片的样子、按钮、命令完整显示、危险标红都不变。
+- 一张卡片算一页里的一个单位，滚轮一次翻一张。
+
+**b. `✅ 生效中 N`**：规则是 IN_FORCE 的，技能是 SKILL_IN_FORCE 加 expired。
+- 每条一行：`  R1 组长 试用中 2/3  12-18`；右边在 layoutWidth ≥50 时写名字或目标（同现在设置页的 ruleRows），窄时省略。
+- 状态的中文：
+  - trial 写成 `试用中 seen/window`（question 色）；
+  - effective 写 `有效`（good）；ineffective 写 `无效`（wait）；harmful 写 `有害`（bad）；
+  - dormant 写 `休眠`（dim）；expired 写 `过期`（bad）。
+- 生效时间：history 里第一次变成 trial 的时间，没有就用 `added`，格式 `MM-DD`。
+- 点一行展开或收起，同一时间只展开一条。展开后显示：
+  - 正文或技能描述；
+  - `目标 X  不变差 …`（技能不写这一项）；
+  - `依据 <round> <refs>`；
+  - 有证据时写 `证据 …`；
+  - 最后一行右边是 `! Revoke`，要点两次：第一次变成 `! Revoke?`，第二次才执行，点别处或 8 秒后复原。写法照恢复页的 `! Delete?`。
+- N=0 时写一行 dim 文字“还没有生效的规则和技能。组长复盘后提议，你批准后才生效”。
+
+**c. `📋 最近的复盘 N`**：用 `allRounds()` 里有 `end` 的轮次，按 end 从新到旧取最近 10 个，N 是实际显示的条数。
+- 每份一张卡片。layoutWidth ≥50 时一行：`  界面重设计 #915 12-18 23:50  查根因时我自己…`。窄时两行：
+  - 第一行 `  界面重设计 #915` 加右边的时间；
+  - 第二行是一句话摘要，dim 色，在宽度内截断。
+  - （任务说“每份一行”，36 列放不下团队名、编号、时间和一句话，所以窄时用两行。）
+- 摘要取第一个 category 不是 other 的条目的 text，没有就取第一条；还没写复盘时写“还没写复盘”。
+- 点开或收起，同一时间只展开一份。展开后显示：
+  - 事实清单里非 0 的项，一行，在宽度内换行，例如 `耗时 24.3 分 · 消息 5 · 提醒 1`；
+  - 每条复盘一段：`[卡住] 文字 #922 E27`。category 的中文：stuck 卡住、prompt 确认框、rerun 重跑、rework 返工、manual 手动、slow 慢、repeat 重复、rule 规则不好使、other 其他。rule 类就是“不好使的规则”，用 wait 色；
+  - `当轮生效 R1 S2`，没有就省略；
+  - `提议 R3（proposed）`，取轮次文件里的 proposals，没有就省略。
+- N=0 时写一行 dim 文字“还没有复盘”。
+
+三组都没有内容时，仍然显示 b 和 c 的空文字，所以这一页不会全空。
+
+### 11.3 主页面的提示
+
+`build()` 里原来放 `retroCards(width)` 的地方，也就是组队申请卡片下面、Agent 树上面，改成一张提示卡片，只在待你决定的条数大于 0 时出现：
+```
+▎📝 2 条待你决定              Open ▎      frame，wait 色；有 harmful 或 expired 时用 bad 色
+```
+- 写法用 `frame([...], style, "card", act)`。右边是主按钮 `Open`，带 ICONS.retro 图标，窄时只留图标（第 7 步）。
+- 点卡片任何地方都会切到“📝 进化”标签，并把它的 offset 设为 0。
+- 主页面不再显示规则和技能的卡片本身。
+
+### 11.4 设置页
+
+“规则和技能”一节改成一行入口：`  📝 规则和技能 N`，右边是次要按钮 `Open`。点它会关掉设置页，切到“📝 进化”。N 是生效中的条数。
+- 理由：查看和撤掉只放在一个地方，避免两处状态不同步（比如展开状态和 Revoke 确认）。设置页是调偏好的地方，规则和技能本身是自进化的产物，归到进化标签里。
+- 原来的 `ruleRows` 删掉；它的展开和 Revoke 逻辑搬到 b 组。
+
+### 11.5 接口（retro-view.mjs，开发写）
+
+```js
+export function evolveCount(): { pending: number, danger: boolean, inForce: number }
+// pending：待你决定的条数；danger：其中有 harmful 或 expired
+export function evolveCards(width): Row[][]
+// 标签内容：小标题、卡片、行，每个元素是一张卡片的行数组；行末的空行 {} 算卡片间距（同其他标签）
+export function evolveNotice(width, open: () => void): Row[]
+// 主页面的提示卡片；pending 为 0 时返回 []
+export function evolveLink(width, open: () => void): Row[]
+// 设置页的一行入口，前面带一个空行
+```
+- `retroCards`、`ruleRows` 不再导出；内部的卡片函数（proposalCard、skillCard、suggestionCard、leftOver）照旧使用。
+- sidebar.mjs 的改动：
+  - TABS；
+  - tabBar 的第 10、11 步；
+  - build 的 evolve 分支：`cards = evolveCards(width)`，工具行 `复盘自进化`；
+  - 主页面的 `evolveNotice`；
+  - 设置页的 `evolveLink`；
+  - 按键 `[1-4]`；
+  - `open = () => { configuring = false; chooseTab("evolve"); offsets.evolve = 0; }`。
+- 读轮次文件只在当前标签是 evolve 时做（每次画都读，最多读 10 份的内容）。角标只读 rules.json 和 skills.json。
+
+### 11.6 分工和完成标准
+
+- 开发：sidebar.mjs、retro-view.mjs、docs/agent-msg.md（AI中心一节：第 4 个标签、主页提示、设置页入口、按键 1–4）。
+- 架构：本节，以及 docs/retro-design.md §7 指到这里。
+- 测试：tests/ 下。
+  - 新用例：
+    - 标签存在，而且计数正确；
+    - 待决定的卡片在新标签里，主页面只有提示，点提示会切到新标签；
+    - 生效规则和复盘列表能显示、能展开，Revoke 要点两次；
+    - 设置页入口能切到新标签；
+    - 26、36、60 列和 NO_COLOR 下对齐；
+    - 按键 4。
+  - 新用例先在旧代码 be91edd 上跑，确认会失败。
+  - retro.sh、skills.sh 里原来在主页面找卡片的断言，要先切到 📝 标签。tabs.mjs 认标签条时要加上 📝。
+  - 要跑的：sidebar.sh、retro.sh、skills.sh、syntax.sh、git diff --check。改了 tabs.mjs，所以还要跑用到它的 test.sh、team.sh、waiting.sh。
+- 界面审美：开发完成后看实际屏幕，26、36、60 列和 NO_COLOR 都要看。

@@ -16,8 +16,9 @@ sidebar="$(t list-panes -t "$head" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '
 t resize-pane -t "$sidebar" -x 112
 click 'Review' right
 expect_repo_default
-wait_for 'boards/foo.xml @ main'
+wait_for '🪞 none'
 click '🪞'
+click '🔼 ..'
 click '📁 mirror'
 click 'Use this' right
 wait_for 'Clear'
@@ -35,7 +36,9 @@ wait_for '(0/13)'
 grep -Fq 'repo list -p' "$(job_field log)" || fail "project list not logged"
 rm "$TEST_DIR/hold"
 wait_team 集成
-check_projects "$tree" 集成 mirror "${REPO_PROJECTS/buildroot/board\/buildroot}"
+# The replacement in a variable: bash 3.2 keeps the backslash of "\/" in it inside double quotes.
+to=board/buildroot
+check_projects "$tree" 集成 mirror "${REPO_PROJECTS/buildroot/$to}"
 grep -Fq 'boards/foo.xml' "$tree/.repo/manifest.xml" || fail "manifest changed"
 check_dir 集成:架构 "$tree/kernel/src"
 check_dir 集成:开发 "$tree/board/buildroot/src"
@@ -45,7 +48,7 @@ for member in 架构 开发 测试; do
   args="$TEST_DIR/args-$(named "集成:$member")"
   for ((i=0; i<50; i++)); do [[ ! -s "$args" ]] || break; sleep 0.1; done
   for cache in dl ccache; do
-    path="$XDG_CACHE_HOME/buildroot/$cache"
+    path="$AGENT_MSG_STATE_DIR/workspaces/buildroot/$cache"
     [[ -d "$path" ]] && grep -Fxq "$path" "$args" || fail "$member missing shared $cache"
   done
 done

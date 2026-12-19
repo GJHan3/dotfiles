@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, watchFile } from "node:fs";
 
 // Stand-in for an AI agent: an input box with bracketed paste, and a permission dialog.
 // Submitting "work" shows the line of a working agent until the next message.
@@ -169,14 +169,54 @@ function promptKey(key) {
   if (key === "\x1b") return closePrompt("CANCELLED");
 }
 
+// Set the screen independently of stdin so even an unexpected Escape is observable.
+// The fixture controls the review clock in seconds, including a narrow pane with no time.
+if (process.env.FAKE_REVIEW) {
+  const file = process.env.FAKE_REVIEW;
+  watchFile(file, { interval: 100 }, () => {
+    if (!existsSync(file)) return;
+    const scene = readFileSync(file, "utf8").trim();
+    if (!scene) return;
+    const secs = Number(scene);
+    const duration = [
+      secs >= 3600 && Math.floor(secs / 3600) + "h",
+      secs >= 60 && Math.floor((secs % 3600) / 60) + "m",
+      String(secs % 60).padStart(secs >= 60 ? 2 : 1, "0") + "s",
+    ].filter(Boolean).join(" ");
+    const line = scene === "narrow" ? "◦ Reviewing approval request …"
+      : scene === "working" ? "• Working (8m 00s • esc to interrupt)"
+      : `• Reviewing approval request (${duration} • esc to interrupt)`;
+    const command = scene === "working" ? "" : "\r\n  └ /usr/bin/zsh -lc 'touch review-demo.txt'";
+    const busy = scene !== "ready";
+    process.stdout.write(`\x1b]2;${busy ? "⠇ Test" : "Test"}\x07\x1b[2J\x1b[H` +
+      (busy ? line + command + "\r\n\r\n" : "") + inputPrompt());
+  });
+}
+
+// A model whose name has "missing" (--model or -m) is not there: like a real agent, it prints an
+// error and quits, and the pane is back at the shell.
+const args = process.argv.slice(2);
+const model = args.find((_, at) => ["--model", "-m"].includes(args[at - 1]));
+if (model?.includes("missing")) {
+  process.stdout.write(`Error: model "${model}" not found\r\n`);
+  process.exit(1);
+}
+
 process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdout.write("\x1b[?2004h" + inputPrompt());
 const asks = process.env.FAKE_ASKS;
 if (asks === "1") setTimeout(() => process.stdout.write("\x1b[2J\x1b[HHooks need review\r\n› 1. Review hooks\r\n  2. Trust all"), 2000);
 else if (asks) setTimeout(() => openPrompt(asks), 2000);
+let pastePrefix = "";
 process.stdin.on("data", (data) => {
   if (process.env.FAKE_KEYLOG) appendFileSync(process.env.FAKE_KEYLOG, data);
+  // A pty read can end anywhere in a bracketed paste marker. In prompts and
+  // read-only views a lone Escape is a key and must take effect immediately.
+  data = pastePrefix + data;
+  pastePrefix = data.match(/\x1b(?:\[|\[2|\[20|\[20[01])?$/)?.[0] ?? "";
+  if (pastePrefix === "\x1b" && (prompt || view)) pastePrefix = "";
+  if (pastePrefix) data = data.slice(0, -pastePrefix.length);
   for (const part of data.split(/(\x1b\[20[01]~|\x1b\[[AB])/)) {
     if (part === "\x1b[200~") {
       pasting = true;

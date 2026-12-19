@@ -11,13 +11,14 @@ import { execFile } from "node:child_process";
 import { createServer } from "node:net";
 import { chmodSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { BLOCK_NOTIFY_MS, BROWSE_PRESS_MS, cleanBody, compose, EXPIRE_MS, file, NOT_READY, readJson, readSettings, request, requestOrStart, sleep, socketPath, start, USER_IDLE_MS, watchProgram } from "./common.mjs";
+import { BLOCK_NOTIFY_MS, BROWSE_PRESS_MS, cleanBody, compose, EXPIRE_MS, file, SYSTEM_SENDER, NOT_READY, readJson, readSettings, request, requestOrStart, sleep, socketPath, start, USER_IDLE_MS, watchProgram } from "./common.mjs";
 import { canConnect, problems, runBridge } from "./ssh.mjs";
 import { createRemote } from "./remote.mjs";
 import { createStore, isOpen } from "./store.mjs";
 import { followServers } from "./size.mjs";
 import { dropGone } from "./waiting.mjs";
 import { watchPrompts } from "./prompts.mjs";
+import { watchReviewing } from "./reviewing.mjs";
 import { createRounds } from "./retro.mjs";
 import { checkRound } from "./rules.mjs";
 import { checkSkillsRound } from "./skills.mjs";
@@ -53,9 +54,9 @@ const viewOf = ({ agent }) => VIEWS[agent] ?? "只读的记录界面";
 const keyName = ({ key }) => KEY_NAMES[key] ?? key;
 // What the pane does, after "它", for the notices; and in English for the history.
 const whyText = (blocked) =>
-  ({ browsing: `停在 ${viewOf(blocked)}`, asks: "停在确认框或菜单上", typed: "的输入框里有没发出的文字", ssh: "所在的 ssh 面板不在 agent 的输入框里" })[blocked.reason] ?? "一直没有空的输入框（可能一直在忙）";
+  ({ browsing: `停在 ${viewOf(blocked)}`, reviewing: "卡在 Codex 的权限审核里", asks: "停在确认框或菜单上", typed: "的输入框里有没发出的文字", ssh: "所在的 ssh 面板不在 agent 的输入框里" })[blocked.reason] ?? "一直没有空的输入框（可能一直在忙）";
 const whyDetail = (blocked, minutes) =>
-  ({ browsing: `the agent stayed in a read-only view for ${minutes} min`, asks: `the agent asked the user something for ${minutes} min`, typed: `the input box of the agent had text in it for ${minutes} min`, ssh: `the ssh pane was not at the input box of an agent for ${minutes} min` })[blocked.reason] ?? "the agent never had an empty input box";
+  ({ browsing: `the agent stayed in a read-only view for ${minutes} min`, reviewing: `the agent was reviewing an approval request for ${minutes} min`, asks: `the agent asked the user something for ${minutes} min`, typed: `the input box of the agent had text in it for ${minutes} min`, ssh: `the ssh pane was not at the input box of an agent for ${minutes} min` })[blocked.reason] ?? "the agent never had an empty input box";
 // Whether the daemon may leave a read-only view for the user, see the settings of the sidebar.
 const leaveBrowse = () => readSettings().leaveBrowse !== false;
 
@@ -272,7 +273,7 @@ function createDelivery({ state, waiting, save, record, event, runScript, finish
     const expired = state.proposals.filter((proposal) => now - proposal.time >= KEEP_QUESTIONS_MS);
     state.proposals = state.proposals.filter((proposal) => !expired.includes(proposal));
     for (const { tmux, lead, from, team, id } of expired)
-      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: "AI中心", to: from, route: `AI中心 → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
+      notify({ action: "submit", type: "notice", system: true, sender: "", target: lead, from: SYSTEM_SENDER, to: from, route: `${SYSTEM_SENDER} → ${from}`, body: `「${team}」的组队申请（#${id}）放了 24 小时没有处理，已作废；需要就重新申请或问用户。`, tmux });
   };
   return { tick, remind, busy };
 }
@@ -378,6 +379,7 @@ async function runDaemon() {
     await checkSkillsRound(round, membersOf(round.team).find(({ dir }) => dir)?.dir);
   };
   watchPrompts(store, submit); // confirmation boxes that members wait at
+  watchReviewing(store, submit); // Codex waiting for the review of a command, see reviewing.mjs
   let socketInode;
 
   const stop = () => {

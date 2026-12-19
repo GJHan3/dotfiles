@@ -16,6 +16,8 @@ cleanup() {
   rm -rf "$TEST_DIR"
 }
 trap cleanup EXIT
+# When set -e ends a test, say at which line.
+trap 'echo "${0##*/}: line $LINENO: exit $?" >&2' ERR
 fail() {
   echo "${0##*/} failed: $*" >&2
   [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::error title=agent-msg team test::%s\n' "${*//$'\n'/%0A}"
@@ -101,7 +103,7 @@ question_number() {
 
 # The plans and background status tests need a visible team and a real sidebar.
 sidebar() { t list-panes -t work:0 -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }'; }
-member() { t list-panes -t "work:$team_name" -F '#{pane_id} #{@pane_name}' | awk -v name="$1" '$2 == name { print $1 }'; }
+member() { t list-panes -t "work:$team_name" -F '#{pane_id} #{@pane_name}' | LC_ALL=C awk -v name="$1" '$2 == name { print $1 }'; }
 start_sidebar_team() {
   team_name=$1
   unset NO_COLOR

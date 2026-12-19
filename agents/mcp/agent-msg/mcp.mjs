@@ -18,7 +18,7 @@ const from = {
 const tools = [
   {
     name: "list_agents",
-    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; bg:N, idle at its prompt while N background commands run, which takes messages; browsing: shows a read-only view of the conversation, such as Codex's transcript; it takes no messages until it leaves it; or busy), and name. Names are unique in a team, and otherwise in a session. Teams have a lead who takes the tasks for the team, and keeps its plan: its progress is listed below the lead and the leader. Agents marked \"on <machine> through ssh\" run on another machine inside a pane here; message them by name or pane ID like the others.",
+    description: "List the AI agents open in your tmux session: pane ID, type, state (ready; working, which can still take messages; bg:N, idle at its prompt while N background commands run, which takes messages; browsing: shows a read-only view of the conversation, such as Codex's transcript; it takes no messages until it leaves it; reviewing:<time>: Codex has waited that long for the review of a command it wants to run; it takes no messages meanwhile, and only pressing Esc in its pane ends it early (plain reviewing when a narrow pane hides the time); or busy), and name. Names are unique in a team, and otherwise in a session. Teams have a lead who takes the tasks for the team, and keeps its plan: its progress is listed below the lead and the leader. Agents marked \"on <machine> through ssh\" run on another machine inside a pane here; message them by name or pane ID like the others.",
     inputSchema: { type: "object", properties: { from, all: { type: "boolean", description: "Also list agents in other tmux sessions. Default: only yours." }, hosts: { type: "boolean", description: "List the agents on the other machines the user allowed (over SSH) instead." } }, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -115,7 +115,7 @@ const tools = [
   {
     name: "propose_rule",
     description:
-      "Only for a team lead, and only after write_retro said that rules may be proposed for that round (at most 3 for it): propose a rule for the team members, one short sentence that would have helped in this round. The user accepts, changes or rejects it in AI中心; only members opened after that get it, below their rules of permission. A rule can never widen permissions, skip the user's approval, or touch secrets: such rules are refused. agent-msg then checks whether it helps by its target metric, and suggests to the user to revoke it when it does not.",
+      "Only for a team lead, and only after write_retro said that rules may be proposed for that round (at most 3 for it): propose a rule for the team members, one short sentence that would have helped in this round. The user accepts, changes or rejects it in AI Hub; only members opened after that get it, below their rules of permission. A rule can never widen permissions, skip the user's approval, or touch secrets: such rules are refused. agent-msg then checks whether it helps by its target metric, and suggests to the user to revoke it when it does not.",
     inputSchema: {
       type: "object",
       properties: {
@@ -135,7 +135,7 @@ const tools = [
   {
     name: "propose_skill",
     description:
-      "Only for a team lead, and only after write_retro said that proposals may be made for that round (at most 3 rules and skills together): turn commands that members repeated into a skill, which members opened later can follow. Its commands must be among the repeated ones of the list of facts, or, for a Codex member, cited by a repeat item of your retrospective. Never put a credential in it: name an SSH alias from ~/.ssh/config, or an environment variable such as $API_TOKEN; a step that needs the user to type something is marked user_input, and members do not try it. Skills with a credential, or that would skip the user's approval, are refused. The user sees every command in full and accepts, changes or rejects it in AI中心.",
+      "Only for a team lead, and only after write_retro said that proposals may be made for that round (at most 3 rules and skills together): turn commands that members repeated into a skill, which members opened later can follow. Its commands must be among the repeated ones of the list of facts, or, for a Codex member, cited by a repeat item of your retrospective. Never put a credential in it: name an SSH alias from ~/.ssh/config, or an environment variable such as $API_TOKEN; a step that needs the user to type something is marked user_input, and members do not try it. Skills with a credential, or that would skip the user's approval, are refused. The user sees every command in full and accepts, changes or rejects it in AI Hub.",
     inputSchema: {
       type: "object",
       properties: {
@@ -176,6 +176,7 @@ const tools = [
       "Use it when the user asks for a team, or when the work clearly has separate parts or needs an independent check. Each member uses the quota of the user: do small work yourself, and propose 1 to 3 members, as a team has at most 4 with the architect. agent-msg adds an architect (架构) to every new team: it designs the work, the interfaces, and who changes which files, and it is also the team lead. For a large team, set lead=true to add a dedicated team lead (组长) that only coordinates; it then leads instead. List only the members who do the work; the architect and the lead count toward the limit. Use one team for each independent project or part, at most 10. Look at the project first, so that the roles fit it. " +
       "Types: the architect and developers (开发, 研发) are claude; testers, reviewers, 界面审美, the team lead (组长) and other roles are codex, since an agent of the other type finds more problems when it checks the work. Leave type out and agent-msg chooses so, and claude when codex is not installed. " +
       "Members open in the current directory of your pane unless you give another one. They cannot propose others. Use the name of an existing team to add members to it. " +
+        "The model and reasoning effort of each member are set by the user in the sidebar (by role, such as a cheaper model for testers); you cannot choose them. The result lists the model each member will use. " +
       "When two or more isolated teams' branches in the same repository wait to be merged, propose the team 集成验证 with members [{expert: \"验证员\"}]: agent-msg makes 集成负责人 its architect, and it verifies and test-merges the branches and reports to you; you and the user merge. With only one branch, merge it yourself. agent-msg proposes it by itself once, with your first isolated team.",
     inputSchema: {
       type: "object",
@@ -209,7 +210,7 @@ const tools = [
   {
     name: "answer_prompt",
     description:
-      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI中心 when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
+      "Answer a confirmation box that a member of your team waits at, such as \"Hooks need review\" or \"Trust this folder?\". You get a notice from AI Hub when a member waits at one for a few seconds, with the number of the box and its options. Only the leader that opened the team may answer, and only as far as the user allows: by default only the user answers, so tell the user, who answers it in that pane (see 待处理 in the sidebar). If the user allows low risks, you may answer only trusting the team's own work tree and trusting hooks whose content is trusted already; if the user allows all, any box. Choose what the user would choose; when in doubt, ask the user. agent-msg checks that the box is still the same, moves to the option with the arrow keys and confirms it, and tells the user.",
     inputSchema: {
       type: "object",
       properties: {
@@ -219,6 +220,25 @@ const tools = [
         from,
       },
       required: ["member", "prompt", "choice"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    // See commit.mjs: it runs outside of the sandbox of Codex, for the caller's own pane only, so it takes no "from".
+    // Codex did not review a call of a tool with these annotations (docs/codex-sandbox-notes.md): keep them.
+    name: "commit",
+    description:
+      "Commit only the listed files to your own team's branch. It runs outside your sandbox: Codex members use it instead of git commit in the shell, which would need an approval each time. " +
+      "List every file you changed for this commit, as paths relative to the team's work tree; files that are not listed are not committed. The message is used as it is, so write your own sign-off lines. " +
+      "It refuses, and changes nothing, when you are not in a team with a git work tree of its own (a repo workspace is not supported), HEAD is not on the team's branch, a merge or rebase is in progress, a file has no changes or lies outside the work tree, or something else is staged. It never pushes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        files: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200, description: "The files to commit, relative to the work tree, such as src/main.js. No patterns, no absolute paths, nothing in .git." },
+        message: { type: "string", minLength: 1, description: "The commit message, used as it is." },
+      },
+      required: ["files", "message"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
@@ -248,6 +268,7 @@ async function call(name, args = {}) {
   if (name === "propose_rule") return run(["rules", ...self, "propose"], JSON.stringify({ round: args.round, roles: args.roles, text: args.text, target: args.target, refs: args.refs, replaces: args.replaces }));
   if (name === "propose_skill") return run(["skills", ...self, "propose"], JSON.stringify({ round: args.round, name: args.name, description: args.description, roles: args.roles, steps: args.steps, selfcheck: args.selfcheck, refs: args.refs, extends: args.extends, replaces: args.replaces }));
   if (name === "write_retro") return run(["retro", ...self, "write"], JSON.stringify({ round: args.round, items: args.items }));
+  if (name === "commit") return args.from === undefined ? run(["commit"], JSON.stringify({ files: args.files, message: args.message })) : invalid("NOT COMMITTED: commit takes no from: it commits for your own pane only"); // see commit.mjs
   if (name === "answer_prompt") {
     if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");
     return run(["answer-prompt", ...self, args.member, args.prompt, String(args.choice)]);

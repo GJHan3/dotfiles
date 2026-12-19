@@ -192,8 +192,13 @@ wait_set "$newer" answered
 [[ "$(question "$older" superseded)" =~ ^[0-9]+$ ]] || fail "the older question is not replaced: $(question "$older" superseded)"
 ! has "$(open_questions)" "$older" || fail "a replaced question is open: $(open_questions)"
 [[ "$(msg status)" != *"#${older} "* ]] || fail "status shows a replaced question: $(msg status)"
+# It may have been reminded before it was replaced, on a slow machine (REMIND is 3 seconds), but
+# never after: an earlier reminder stays as it was.
+superseded="$(question "$older" superseded)"
+reminded="$(question "$older" reminded)"
 sleep 5 # longer than the time of a reminder
-[[ -z "$(question "$older" reminded)" ]] || fail "a replaced question was reminded"
+[[ "$(question "$older" reminded)" == "$reminded" ]] || fail "a replaced question was reminded: $(question "$older" reminded), replaced at $superseded"
+[[ -z "$reminded" || "$reminded" -le "$superseded" ]] || fail "a replaced question was reminded at $reminded, after it was replaced at $superseded"
 later="$(msg reply --from "$answerer" "$older" 也回答旧的)"
 expect "an answer to the replaced question" "$later" 'Reply #'
 wait_for "$asker" 也回答旧的
@@ -231,7 +236,7 @@ click() { # <text>: press and release on its first character
   tmux send-keys -t "$sidebar" -l $'\e[<0;'"${column};${row}m"
   sleep 0.5
 }
-# The waiting messages are a tab: 📜, ❓ and 🔁 in one row, the current one after ▌ (or [).
+# The waiting messages are a tab: 📜, ❓, 🔁 and 🌱 in one row, the current one after ▌ (or [).
 steady() { # the sidebar once two captures in a row are the same
   local before now i
   now="$(tmux capture-pane -p -t "$sidebar")"
@@ -252,7 +257,7 @@ for ((i = 0; i < 5; i++)); do
 done
 [[ "$(active_tab)" == ❓ ]] || fail "the tab of waiting messages did not open: $(tmux capture-pane -p -t "$sidebar")"
 wait_for "$sidebar" '! Clear'
-[[ "$(steady | grep -F '! Clear')" == *' 等待回复'* ]] || fail "the button is not on the tool row of the tab: $(tmux capture-pane -p -t "$sidebar")"
+[[ "$(steady | grep -F '! Clear')" == *' Waiting'* ]] || fail "the button is not on the tool row of the tab: $(tmux capture-pane -p -t "$sidebar")"
 click '! Clear'
 wait_for "$sidebar" '! Clear?'
 has "$(open_questions)" "$last" || fail "one click cleared the list"

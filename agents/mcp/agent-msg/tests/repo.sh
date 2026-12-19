@@ -17,28 +17,50 @@ assert.equal(ws.branch, "main");
 assert.equal(ws.manifest, "default.xml");
 assert.deepEqual(ws.localManifests, ["extra.xml"]);
 assert.equal(checkMirror(root, url).ok, false);
+assert.match(checkMirror(root, url).note, /普通 repo 工作区/);
+assert.equal(checkMirror(mirror, url).kind, "mirror");
 assert.equal(checkMirror(mirror, url).ok, true);
 const other = checkMirror(mirror, url + ".other");
 assert.equal(other.ok, true);
 assert.match(other.note, /同名项目/);
 JS
 
+# A valid manifest alone does not mean any project objects are available.
+mkdir "$TEST_DIR/unsynced"
+(
+  cd "$TEST_DIR/unsynced"
+  repo init -q --mirror --repo-url="$source_dir" --repo-rev="$revision" --no-repo-verify -u "$url" -b main </dev/null
+)
 before="$(snapshot)"
 proposal 内核 %0
-select_mirror leader
-wait_for '普通 repo 工作区'
-[[ "$(view)" != *'🚀 Open 2'* ]] || fail "ordinary workspace can be used as a mirror"
-select_mirror empty
-wait_for '不像 repo 镜像'
-[[ "$(view)" != *'🚀 Open 2'* ]] || fail "empty mirror accepted"
-select_mirror mirror
+click '🪞'
+wait_for 'Use this'
+click 'Leader dir'
+click '🔼 ..'
+expect "synced mirror marked" "$(view | grep -E ' mirror *$')" '🪞'
+for name in leader empty unsynced; do
+  expect "ordinary directory" "$(view | grep -E " $name *$")" "📁 $name"
+  [[ "$(view | grep -E " $name *$")" != *'🪞'* ]] || fail "unsynced reference marked"
+done
+click '📁 unsynced'
+click 'Use this' right
+expect "init without sync" "$(view)" '镜像里还没有项目，请先 repo sync'
+expect "unsynced not chosen" "$(view)" 'Use this'
+click '🔼 ..'
+click '📁 empty'
+click 'Use this' right
+expect "empty directory rejected" "$(view)" '不是 repo 镜像'
+expect "still browsing" "$(view)" 'Use this'
+click '🔼 ..'
+click '📁 mirror'
+click 'Use this' right
 wait_for "$mirror"
 wait_for 'Clear'
 at_widths "a proposal in a repo workspace"
 node -e '
 const [file, url, dir] = process.argv.slice(1);
 const s = require(file);
-if (s.repoMirror !== dir || s.repoMirrors?.[url] !== dir) throw Error(JSON.stringify(s));
+if (s.repo?.last !== dir || s.repo.mirrors?.[url]?.path !== dir || "kind" in s.repo.mirrors[url]) throw Error(JSON.stringify(s));
 ' "$XDG_CONFIG_HOME/agent-msg/team.json" "$url" "$mirror"
 
 hold_sync 内核
@@ -57,7 +79,7 @@ check_dir 内核:开发 "$tree/kernel/src"
 check_dir 内核:架构 "$tree"
 developer="$(named 内核:开发)"
 [[ "$(t display-message -p -t "$developer" '#{@team_id}')" == "$id" ]] || fail "sync job id changed"
-[[ "$(t display-message -p -t "$developer" '#{@team_worktree}')" == "$leader‖$tree‖team/内核‖repo" ]] || fail "wrong worktree spec"
+[[ "$(t display-message -p -t "$developer" '#{@team_worktree}')" == "${leader}‖${tree}‖team/内核‖repo" ]] || fail "wrong worktree spec"
 args="$(cat "$TEST_DIR/args-$developer")"
 for word in 'repo 工作区' team/内核 'repo sync' 'repo upload' BR2_CCACHE_USE_BASEDIR 'make O=' local.mk; do
   expect "briefing" "$args" "$word"
@@ -71,7 +93,7 @@ expect "member test scope" "$args" '只跑和本次改动相关的测试'
 expect "lead test scope" "$lead_args" '只跑和本次改动相关的测试'
 expect "lead full suite" "$lead_args" '全套测试只在集成合并后跑一次'
 for cache in dl ccache; do
-  path="$XDG_CACHE_HOME/buildroot/$cache"
+  path="$AGENT_MSG_STATE_DIR/workspaces/buildroot/$cache"
   [[ -d "$path" ]] && grep -Fxq "$path" "$TEST_DIR/args-$developer" || fail "missing Buildroot $path"
 done
 [[ "$(snapshot)" == "$before" && ! -e "$tree/extra/private" ]] || fail "leader changed or local files copied"
@@ -100,13 +122,13 @@ check_restored_briefing() {
   restored="$(cat "$TEST_DIR/args-$(named "内核:$1")")"
   expect 'restore warning' "$restored" '先不要改文件'
   [[ "$restored" != *'独立的 repo 工作区'* ]] || fail "briefing still claims isolation"
-  roster="$(awk -v heading="$2：" '$0 == heading { found=1; next } found && !/^- / { exit } found { print }' <<<"$restored")"
+  roster="$(LC_ALL=C awk -v heading="$2：" '$0 == heading { found=1; next } found && !/^- / { exit } found { print }' <<<"$restored")"
   expect "$1: $2" "$roster" "- $3"
   [[ "$roster" != *"- $1"* ]] || fail "$1 listed as own teammate: $roster"
 }
 check_restored_briefing 开发 团队其他人 架构
 check_restored_briefing 架构 你的组员 开发
-expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "$tree‖team/内核‖repo"
+expect 'retained spec' "$(t display-message -p -t "$(named 内核:开发)" '#{@team_worktree}')" "${tree}‖team/内核‖repo"
 [[ ! -e "$tree" && -z "$(find "$base" -mindepth 1 -type d)" ]] || fail "workspace recreated"
 msg team --from "$sidebar" pause "$(named 内核:开发)"
 
@@ -115,14 +137,14 @@ proposal 失败组 %0
 expect "saved mirror on first draw" "$(view | grep -F '🪞')" "$mirror"
 wait_for "$mirror"
 click 'Clear' right
-wait_for '镜像 none'
+wait_for '🪞 none'
 # Choosing the starting directory explicitly is different from going back.
 click '🪞'
 wait_for "$mirror"
 click 'Use this' right
 wait_for 'Clear'
 click 'Clear' right
-wait_for '镜像 none'
+wait_for '🪞 none'
 mv "$remotes/extra.git" "$remotes/hidden.git"
 click '🚀 Open 2' right
 wait_for ' failed'
@@ -153,14 +175,14 @@ proposal 取消组 %0
 wait_for '[🟢 on]'
 wait_for '[Clear]' # the mirror chosen before
 click '🪞' right
-wait_for '镜像 none'
+wait_for '🪞 none'
 [[ "$(view | grep -F '🪞')" == *'[Pick]'* ]] || fail "no [Pick] for the mirror: $(view)"
 [[ "$(t capture-pane -e -p -t "$sidebar")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$sidebar" | head -n 5 | cat -v)"
 aligned "a proposal without colors"
-click '🪞' right # the Pick of the mirror; members have one, too
-wait_for '🪞 选 repo 镜像'
+click_action '🪞' Pick
+wait_for 'Use this'
 click '🔙 Back'
-wait_for '镜像 none'
+wait_for '🪞 none'
 hold_sync 取消组
 wait_for '[Cancel]'
 aligned "a sync card without colors"
@@ -178,14 +200,15 @@ msg team --from "$sidebar" cancel "$second_id"
 msg team --from "$sidebar" cancel "$second_id"
 job="$first_job"
 for ((i=0; i<100; i++)); do
-  [[ "$(cards)" == *已取消* ]] || break
+  [[ "$(cards)" == *canceled* ]] || break
   sleep 0.1
 done
 worker="$(job_field pid)"
 child="$first_child"
 kill -0 "$worker" && kill -0 "$child" || fail "no active sync"
 click 'Cancel' right
-wait_for '🚫 已取消'
+wait_for '🚫 canceled'
+[[ "$(cards)" != *'working…'* ]] || fail "canceled card still shows working…: $(view)"
 [[ "$(job_field status)" == canceled ]] || fail "cancel not persisted"
 for pid in "$worker" "$child"; do
   for ((i=0; i<50; i++)); do
@@ -196,7 +219,7 @@ for pid in "$worker" "$child"; do
 done
 rm "$TEST_DIR/hold"
 [[ -z "$(named 取消组:架构)$(named 取消组:开发)" ]] || fail "canceled team opened"
-close_job '已取消'
+close_job 'canceled'
 t set-environment -gu NO_COLOR
 
 # Old repo releases linked directly to a manifest. Only boards/foo.xml checks
@@ -210,7 +233,7 @@ sub="$(t new-window -P -F '#{pane_id}' -t work: -c "$leader/kernel/src" 'exec /b
 sleep 1
 proposal 全量 "$sub"
 if [[ "$(view)" == *Clear* ]]; then click 'Clear' right; fi
-wait_for '镜像 none'
+wait_for '🪞 none'
 click '🚀 Open 2' right
 wait_team 全量
 check_projects "$base/全量" 全量 none "kernel board/buildroot"

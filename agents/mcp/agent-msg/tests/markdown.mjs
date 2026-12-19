@@ -42,11 +42,12 @@ if (table) {
     check(/^\p{Emoji_Presentation}$/u.test(icon), `ICONS.${name} is not one emoji with Emoji_Presentation: ${JSON.stringify(icon)}`);
     check(widthOf([["text", icon]]) === 2, `ICONS.${name} is not 2 columns wide: ${icon}`);
   }
-  // Outside the table there are no emoji, and none of the old symbols of one column.
+  // Outside the table there are no emoji, and none of the old symbols of one column, in what
+  // is drawn; comments may name a tab by its icon, such as 🌱 Evolve.
   const first = source.slice(0, table.index).split("\n").length;
   const last = first + table[0].split("\n").length - 1;
   for (const [index, text] of source.split("\n").entries()) {
-    if (index + 1 >= first && index + 1 <= last) continue;
+    if ((index + 1 >= first && index + 1 <= last) || /^\s*\/\//.test(text)) continue;
     const found = text.match(/\p{Emoji_Presentation}|[🏛⚙✎♛⚠✋\uf233]/u);
     check(!found, `sidebar.mjs:${index + 1}: ${found?.[0]} outside ICONS: ${text.trim()}`);
   }

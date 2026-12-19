@@ -2,7 +2,7 @@
 // them, and the conversation of each agent. The daemon saves this every minute while the teams
 // are open; team.mjs opens them again when the user asks for it in the sidebar.
 import { execFile } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,33 @@ const list = (dir) => {
 };
 
 export const loadArchive = () => readJson(file("teams.json"), []);
+
+// Runs fn while no other process changes teams.json: whoever reads, changes and writes it does so
+// in here, so that one never writes back what it read before another one wrote (the daemon saves
+// every minute while a team is paused, for one). The lock is a directory, as mkdir is atomic; one
+// older than 30 seconds was left by a process that ended, and goes. Waits 10 seconds at most.
+const LOCK_STALE_MS = 30000;
+const LOCK_WAIT_MS = 10000;
+export async function withArchiveLock(fn) {
+  const lock = `${file("teams.json")}.lock`;
+  for (const start = Date.now(); ; ) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const since = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
+      if (since !== undefined && Date.now() - since > LOCK_STALE_MS) rmSync(lock, { recursive: true, force: true });
+      else if (Date.now() - start > LOCK_WAIT_MS) throw new Error("the archive of the teams is locked by another process");
+      else await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
 export function writeArchive(teams) {
   const path = file("teams.json");
   writeFileSync(`${path}.tmp`, JSON.stringify(teams), { mode: 0o600 });
@@ -103,7 +130,7 @@ function findConversation({ type, pid }, processes, briefing) {
 // --- saving ---
 
 const typeOf = (command) => (/^codex/.test(command) ? "codex" : /^(agy|antigravity)$/.test(command) ? "agy" : /^(claude|\d+\.\d+\.\d+)$/.test(command) ? "claude" : "");
-const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert", "@team_architect", "@team_worktree"];
+const options = ["@agent_lead", "@team_name", "@team_lead", "@pane_name", "@agent_role", "@team_id", "@leader_id", "@agent_type", "@agent_name", "@agent_conversation", "@agent_access", "@agent_expert", "@team_architect", "@team_worktree", "@agent_model", "@agent_effort"];
 
 // All panes with what the teams need to know: pane, pid, dir, type, session, and the options.
 export async function panes() {
@@ -121,7 +148,9 @@ export async function panes() {
 export const firstLine = (team, lead, name) => `你是「${team}」团队的${lead ? "组长" : "组员"}「${name}」`;
 
 // Save the teams that are open in this tmux. A team that is gone stays in the archive.
-export async function saveTeams(server, goals = {}) {
+export const saveTeams = (server, goals = {}) => withArchiveLock(() => saveTeamsLocked(server, goals));
+// The same, for a caller that holds the lock already; it reads the archive in there.
+export async function saveTeamsLocked(server, goals = {}) {
   const all = await panes();
   const members = all.filter(({ agent_lead, team_name }) => agent_lead && team_name);
   const old = loadArchive();
@@ -144,7 +173,10 @@ export async function saveTeams(server, goals = {}) {
         // The search is slow, so a conversation that was found stays with its pane.
         const { conversation, dir } = same && known.conversation && pane.type !== "claude" ? known : pane.agent_conversation && pane.type !== "claude" ? { conversation: pane.agent_conversation } : findConversation(pane, processes, briefing);
         // Claude needs a moment after it was resumed until it tells the conversation itself.
-        return { access: pane.agent_access || "ask", expert: pane.agent_expert || undefined, name: pane.pane_name, type: pane.type || (same && known.type) || "claude", role: pane.agent_role, worktree: pane.team_worktree || undefined, dir: dir || pane.dir, conversation: conversation ?? ((same && known.conversation) || pane.agent_conversation || undefined), pane: pane.pane, server };
+        // The model and effort it was started with, see openAgent: "Default" for the agent's own;
+        // nothing for a pane of an older version, which then gets the current settings.
+        const started = (value) => (value === "Default" ? "" : value || undefined);
+        return { model: started(pane.agent_model), effort: pane.agent_model ? started(pane.agent_effort) ?? "" : undefined, access: pane.agent_access || "ask", expert: pane.agent_expert || undefined, name: pane.pane_name, type: pane.type || (same && known.type) || "claude", role: pane.agent_role, worktree: pane.team_worktree || undefined, dir: dir || pane.dir, conversation: conversation ?? ((same && known.conversation) || pane.agent_conversation || undefined), pane: pane.pane, server };
       };
       const head = all.find(({ pane }) => pane === agent_lead);
       let leader = before?.leader;

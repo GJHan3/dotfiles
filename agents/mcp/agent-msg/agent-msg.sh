@@ -89,15 +89,22 @@ check_tmux() {
 # The pane this command belongs to. Some agents drop the tmux variables from the
 # environment, so fall back to the pane whose process is an ancestor of this one.
 find_self() {
-  local panes pid=$$ pane
+  local pane
   if [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then echo "$TMUX_PANE"; return; fi
-  panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}')
+  pane=$(find_ancestor_pane)
+  if [[ -n "$pane" ]]; then echo "$pane"; return; fi
+  [[ -z "$FROM" ]] || tmux list-panes -a -F '#{pane_id}' | LC_ALL=C awk -v p="$FROM" '$1 == p { print $1 }'
+}
+# The pane whose process this one descends from, or nothing: only the processes, never what the
+# caller says. Codex starts its MCP servers outside of the sandbox, without TMUX_PANE, as a child.
+find_ancestor_pane() {
+  local panes pid=$$ pane
+  panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}') || return 0
   while [[ -n "$pid" ]] && ((pid > 1)); do
-    pane=$(awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
+    pane=$(LC_ALL=C awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
     if [[ -n "$pane" ]]; then echo "$pane"; return; fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   done
-  [[ -z "$FROM" ]] || awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
 }
 
 # An ssh pane counts as the agent that was opened through it. The daemon learns from the
@@ -175,11 +182,11 @@ read_screen() {
   parse_screen < <(tmux display-message -p -t "$1" "$SCREEN_FORMAT" \; capture-pane -p -t "$1")
 }
 parse_screen() {
-  local y line i=0
-  SESSION='' TITLE='' CURSOR_X='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
-  IFS='|' read -r CURSOR_X y CURSOR_ON IN_MODE SESSION TITLE
+  local line i=0
+  SESSION='' TITLE='' CURSOR_X='' CURSOR_Y='' CURSOR_ON='' IN_MODE='' BOX='' ABOVE='' BELOW=''
+  IFS='|' read -r CURSOR_X CURSOR_Y CURSOR_ON IN_MODE SESSION TITLE
   while IFS= read -r line; do
-    if ((i < y)); then ABOVE+=$'\n'$line; elif ((i == y)); then BOX=$line; else BELOW+=$'\n'$line; fi
+    if ((i < CURSOR_Y)); then ABOVE+=$'\n'$line; elif ((i == CURSOR_Y)); then BOX=$line; else BELOW+=$'\n'$line; fi
     i=$((i + 1))
   done
 }
@@ -214,12 +221,71 @@ screen_working() {
   [[ "$ABOVE" == *$'\n'[•◦]' Working ('*'esc to interrupt)'* ]]
 }
 
+# Waiting for an approval request to be reviewed: in auto mode Codex has a model review a command
+# before it runs it, and that can take half an hour. Meanwhile it takes no messages, and only Esc
+# in its pane ends it early; agent-msg never presses it. See "任务 #1093" in docs/delivery-design.md.
+# One in a line: a pattern that the status line matches as a whole, without its bullet ("• " or
+# "◦ ", which blink); then what it is. A narrow pane cuts the line with "…" and does not wrap it:
+# "(12s • esc…" at 40 columns, and no time at all at 30 (tests/screens/codex-review-*).
+# The same words alone, or with other words in parentheses, are in the conversation, not the status.
+REVIEW_LINES='Reviewing approval request ([0-9]*	Codex has a model review a command that it wants to run; the time must follow
+Reviewing approval request …	the same, cut before the time
+Reviewing approval request…	the same, cut right after the words'
+# After read_screen: returns 0 when the last line of ABOVE that starts with a bullet, the status line
+# of Codex, is such a line. Sets REVIEW_SECS to the time that it shows in seconds, or to nothing when
+# it shows none, and REVIEW_CMD to the command on the line "└ ..." right below it, without the shell
+# that runs it, in 80 characters at most; a cut one keeps its "…".
+screen_reviewing() {
+  local found status command pattern _ word secs=0 n
+  REVIEW_SECS='' REVIEW_CMD=''
+  found=$(printf '%s\n' "${ABOVE#$'\n'}" | awk '
+    /^(•|◦) / { status = $0; command = ""; next_line = 1; next }
+    next_line { next_line = 0; line = $0; sub(/^[ \t]+/, "", line); if (index(line, "└ ") == 1) command = substr(line, index(line, " ") + 1) }
+    END { if (status != "") printf "%s\t%s\n", status, command }')
+  [[ -n "$found" ]] || return 1
+  status=${found%%$'\t'*} command=${found#*$'\t'}
+  case "$status" in '• '*) status=${status#• } ;; '◦ '*) status=${status#◦ } ;; *) return 1 ;; esac
+  status=${status%"${status##*[![:space:]]}"}
+  while IFS=$'\t' read -r pattern _; do
+    # shellcheck disable=SC2053 # a pattern
+    [[ -n "$pattern" && "$status" == $pattern ]] && break
+    pattern=''
+  done <<<"$REVIEW_LINES"
+  [[ -n "$pattern" ]] || return 1
+  # The time: "45s", "27m 06s", "1h 02m 03s" right after the parenthesis; without it, no review.
+  if [[ "$status" == *'('* ]]; then
+    for word in ${status#*(}; do
+      [[ "$word" =~ ^([0-9]+)([hms])$ ]] || break
+      n=$((10#${BASH_REMATCH[1]}))
+      case ${BASH_REMATCH[2]} in h) secs=$((secs + n * 3600)) ;; m) secs=$((secs + n * 60)) ;; s) secs=$((secs + n)) ;; esac
+      REVIEW_SECS=$secs
+    done
+    [[ -n "$REVIEW_SECS" ]] || return 1
+  fi
+  # The command without "<shell> -lc " and the quote that opens it; the closing one may be cut.
+  if [[ "$command" =~ ^[^[:space:]]*sh\ -l?c\ (.*)$ ]]; then
+    command=${BASH_REMATCH[1]}
+    case "$command" in
+      \'*) command=${command#\'}; command=${command%\'} ;;
+      \"*) command=${command#\"}; command=${command%\"} ;;
+    esac
+  fi
+  command=${command%"${command##*[![:space:]]}"}
+  ((${#command} <= 80)) || command="${command:0:80}…"
+  REVIEW_CMD=$command
+  return 0
+}
+# A number of seconds in short: 45s, 5m, 1h2m.
+short_time() {
+  if (($1 < 60)); then echo "${1}s"; elif (($1 < 3600)); then echo "$(($1 / 60))m"; else echo "$(($1 / 3600))h$(($1 % 3600 / 60))m"; fi
+}
+
 screen_state() {
   read_screen "$1"
   judge_screen
 }
 # A read-only view over the input box, such as the transcript of Codex, comes before working: it
-# takes no messages, and only the user can leave it.
+# takes no messages, and only the user can leave it. Reviewing comes between them.
 judge_screen() {
   STATE=busy
   if screen_ready; then
@@ -227,6 +293,7 @@ judge_screen() {
     ! screen_background || STATE=bg
   fi
   ! screen_working || STATE=working
+  ! screen_reviewing || STATE=reviewing
   ! screen_browsing || STATE=browsing
 }
 
@@ -268,6 +335,8 @@ not_ready_reason() {
   rest=${rest//$'\xc2\xa0'/ }
   if screen_browsing; then
     echo "browsing $(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)") ${LEAVE_KEY}"
+  elif screen_reviewing; then
+    echo reviewing
   elif screen_asks; then
     echo asks
   elif [[ "$CURSOR_ON" == 1 && "$IN_MODE" == 0 && "$CURSOR_X" -gt 2 && "$rest" == *[![:space:]]* ]]; then # an empty box may show a suggestion
@@ -519,7 +588,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs models.mjs models.json sidebar-models.mjs codex-sandbox.mjs commit.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -762,7 +831,7 @@ count_message() {
 # tmux session only when it is a different one.
 name_of() {
   local name
-  name=$(agents all | awk -v p="$1" '$1 == p { sub(/^[^ ]+ [^ ]+ /, ""); print }')
+  name=$(agents all | LC_ALL=C awk -v p="$1" '$1 == p { sub(/^[^ ]+ [^ ]+ /, ""); print }')
   [[ -n "$name" ]] || name=$(show "$1" '#{@pane_name}') # not an agent
   echo "$name"
 }
@@ -864,8 +933,9 @@ check_ready() {
   # Pane IDs start over with a new tmux server, and the agent may have quit to a shell.
   same_server || die "tmux was restarted"
   [[ -n "$(agent_kind "$(show "$1" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "the agent in $1 is gone"
-  # The daemon reads why from the line "not-ready <reason>": browsing, asks, typed, busy or ssh.
-  if ! is_ready "$1"; then
+  # The daemon reads why from the line "not-ready <reason>": browsing, reviewing, asks, typed, busy
+  # or ssh. Codex keeps an empty input box while an approval request is reviewed.
+  if ! read_screen "$1" || screen_reviewing || ! screen_ready; then
     echo "not-ready $(not_ready_reason "$1")"
     exit "$NOT_READY"
   fi
@@ -963,8 +1033,11 @@ submitted() {
 # that wrapped lines and indents do not matter: the lines between the borders above and below
 # the cursor; without them, the line of the cursor and the lines next to it up to an empty one.
 box_text() {
-  local rest=${ABOVE//[!$'\n']/} text
-  text=$(printf '%s\n%s%s\n' "$ABOVE" "$BOX" "$BELOW" | awk -v cursor=$((${#rest} + 2)) '
+  local text
+  # ABOVE has one line per row above the cursor, so the cursor is on line CURSOR_Y + 2 here
+  # (after the empty first line). Counting the newlines of ABOVE with ${ABOVE//[!$'\n']/} takes
+  # time that grows with the square of the screen when it holds multibyte text: seconds per call.
+  text=$(printf '%s\n%s%s\n' "$ABOVE" "$BOX" "$BELOW" | awk -v cursor=$((CURSOR_Y + 2)) '
     { line[NR] = $0 }
     END {
       for (i = cursor - 1; i >= 2; i--) if (index(line[i], "────")) { top = i; break }
@@ -1039,7 +1112,7 @@ open_sidebar() {
   if [[ -z "$(sidebar_pane "$window")" ]]; then
     layout=$(show "$window" '#{window_panes} #{window_layout}')
     if pane=$(tmux split-window -d -h -f -l "$SIDEBAR_WIDTH" -t "$window" -P -F '#{pane_id}' "$node" "${PROGRAM_DIR}/sidebar.mjs" 2>/dev/null); then
-      tmux set-option -p -t "$pane" @agent_msg_sidebar 1 \; set-option -p -t "$pane" @pane_name "🤖 AI中心"
+      tmux set-option -p -t "$pane" @agent_msg_sidebar 1 \; set-option -p -t "$pane" @pane_name "🤖 AI Hub"
       # Should one have been opened anyway, keep the oldest.
       for extra in $(tmux list-panes -t "$window" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print substr($2, 2) }' | sort -n | sed '1d'); do
         tmux kill-pane -t "%$extra"
@@ -1129,6 +1202,14 @@ case ${1:-} in
       [[ -z "$(agent_kind "$kind")" ]] || echo "$pane"
     done <<<"$panes"
     exit ;;
+  reviewing) # for the daemon: each agent pane of this tmux server that waits for a review, see screen_reviewing
+    same_server || exit 1
+    panes=$(tmux list-panes -a -F "#{pane_id}"$'\t'"${KIND_FORMAT}") || exit 1
+    while IFS=$'\t' read -r pane kind; do
+      [[ -n "$(agent_kind "$kind")" ]] && read_screen "$pane" && screen_reviewing || continue
+      screen_browsing || printf '%s\t%s\t%s\n' "$pane" "${REVIEW_SECS:--}" "$REVIEW_CMD"
+    done <<<"$panes"
+    exit ;;
   visitors) visitors; exit ;;
   ssh-panes) shift; ssh_panes "$@"; exit ;;
   experts) exec node "${PROGRAM_DIR}/team.mjs" experts ;;
@@ -1168,6 +1249,15 @@ if [[ "${1:-}" == reply && -z "${TMUX:-}" && $# -ge 3 ]]; then
 fi
 check_tmux
 SERVER=$(tmux display-message -p '#{socket_path},#{pid},0')
+# The commit tool, see commit.mjs: it commits outside of the sandbox, so only for the pane that the
+# process descends from, never one that the caller names.
+if [[ "${1:-}" == commit ]]; then
+  [[ -z "$FROM" && $# == 1 ]] || die "NOT COMMITTED: commit 只能由调用者自己的 pane 发起，不接受 --from 或其他参数"
+  SELF=$(find_ancestor_pane)
+  [[ -n "$SELF" ]] || die "NOT COMMITTED: 找不到调用者的 pane"
+  [[ -z "${TMUX_PANE:-}" || "$TMUX_PANE" == "$SELF" ]] || die "NOT COMMITTED: TMUX_PANE（${TMUX_PANE}）和调用者的 pane（${SELF}）不一致"
+  exec node "${PROGRAM_DIR}/commit.mjs" "$SELF"
+fi
 if [[ "${1:-}" == address ]]; then address "$2"; exit; fi
 SELF=$(find_self)
 # A question records which pane it was sent to, so a reply does not need --from.
@@ -1189,7 +1279,7 @@ case ${1:-} in
     teams=$(tmux list-panes -a -F $'#{@agent_lead}\t#{@team_id}\t#{@team_name}' | grep -v '^\t' | sort -u)
     plans=''
     [[ -z "$teams" ]] || plans=$(AGENT_MSG_TMUX=$SERVER node "${PROGRAM_DIR}/team.mjs" plans 2>/dev/null)
-    plan_of() { awk -F '\t' -v id="$1" '$1 == id && id != "" { printf "          plan: %s\n", $2 }' <<<"$plans"; }
+    plan_of() { LC_ALL=C awk -F '\t' -v id="$1" '$1 == id && id != "" { printf "          plan: %s\n", $2 }' <<<"$plans"; }
     agents "$scope" | while read -r pane kind name; do
       screen_state "$pane"
       [[ "$SESSION" == "$last" ]] || echo "Session: $SESSION"
@@ -1201,7 +1291,9 @@ case ${1:-} in
       host=$(ssh_host "$pane")
       [[ -z "$host" ]] || note="  (on $host through ssh)"
       [[ "$STATE" != bg ]] || STATE="bg:$BG" # one word, with the number of commands
+      [[ "$STATE" != reviewing || -z "$REVIEW_SECS" ]] || STATE="reviewing:$(short_time "$REVIEW_SECS")" # without a time in a narrow pane
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
+      [[ "$STATE" != reviewing* || -z "$REVIEW_CMD" ]] || printf '        reviewing: %s\n' "$REVIEW_CMD"
       role=$(show "$pane" '#{@agent_role}')
       [[ -z "$role" ]] || printf '        role: %s\n' "$role"
       team=$(show "$pane" '#{?#{@team_name},#{@team_name}#{?#{@team_lead}, (lead),},}')
@@ -1236,7 +1328,7 @@ case ${1:-} in
         ;;
       accept | reject | revoke | keep | edit)
         # Only the user decides about rules and skills: in the sidebar, or in a shell. Never an agent.
-        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke $1, in AI中心 or with agent-msg $1 in a shell"
+        [[ -z "$(agent_kind "$(show "$SELF" "$KIND_FORMAT")")" ]] || die "only the user may accept, reject or revoke $1, in AI Hub or with agent-msg $1 in a shell"
         [[ -z "${TMUX_PANE:-}" || -z "$(agent_kind "$(show "$TMUX_PANE" "$KIND_FORMAT" 2>/dev/null)")" ]] || die "only the user may accept, reject or revoke $1"
         ;;
       *) die "usage: agent-msg $1 list | show <id> | accept <id> | reject <id> | revoke <id>" ;;
@@ -1258,7 +1350,7 @@ case ${1:-} in
     [[ "$(show "$SELF" '#{@agent_msg_sidebar}')" == 1 ]] || die "only the user can do this, in the sidebar"
     shift
     case ${1:-} in
-      open | refuse | types | pause | restore | forget | cancel) ;;
+      open | refuse | types | pause | restore | forget | cancel | model) ;;
       role) set -- role "${2:-}" "$(label "${2:-}")" ;;
       *) die "unknown action" ;;
     esac

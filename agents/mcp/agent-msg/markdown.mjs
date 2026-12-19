@@ -64,31 +64,56 @@ export function wrap(text, width) {
 }
 
 // Split [color, text] parts into lines that fit. Words stay whole, closing punctuation stays
-// with the character before it, and opening punctuation with the one after it. "hang" is the indentation of the second line and later ones.
-function wrapParts(parts, width, hang = 0) {
+// with the character before it, and opening punctuation with the one after it. A word longer
+// than a line, such as a path, breaks after a "/" where it can. Closing punctuation never starts
+// a line: the word before it goes down with it. "hang" is the indentation of the second line and
+// later ones.
+const CLOSING = /[，。、；：！？）》」』”’…]/;
+export function wrapParts(parts, width, hang = 0) {
   const units = [];
   let before = " ";
   for (const [style, text] of parts)
     for (const char of characters(text)) {
       // Opening brackets and quotes go with what follows them.
-      const joined = char !== " " && before !== " " && (/[，。、；：！？）》」』”’…]/.test(char) || /[（「『“‘《([{]/.test(before) || !(wide.test(char) || wide.test(before)));
+      const joined = char !== " " && before !== " " && (CLOSING.test(char) || /[（「『“‘《([{]/.test(before) || !(wide.test(char) || wide.test(before)));
       if (joined && widthOf(units.at(-1)) + cells(char) <= width - hang) units.at(-1).push([style, char]);
-      else units.push([[style, char]]);
+      else if (joined && !CLOSING.test(char) && units.at(-1).slice(0, -1).some(([, text]) => text === "/")) {
+        // Too long for a line: the part after its last "/" starts the next piece.
+        const last = units.at(-1);
+        const at = last.findLastIndex(([, text]) => text === "/") + 1;
+        units.push([...last.splice(at), [style, char]]); // whole, like a word of its own
+      } else units.push(Object.assign([[style, char]], { piece: joined })); // a piece of a word longer than a line
       before = char;
     }
-  const out = [[]];
+  const lines = [[]]; // the units of each line
   let used = 0;
   for (const unit of units) {
     const size = widthOf(unit);
     if (used + size > width) {
-      out.push([["text", " ".repeat(hang)]]);
-      used = hang;
-      if (unit[0][1] === " ") continue;
+      const current = lines.at(-1);
+      // A line does not start with closing punctuation: the unit before it comes along. When the
+      // two do not fit in a line together, the unit gives only its last characters, but only if
+      // it may be broken: a piece of a word that is longer than a line, or a group with Chinese
+      // in it such as "（+160%）". A word that fits in a line is never broken: then, and only
+      // then, the punctuation starts the line.
+      let carried = [];
+      if (CLOSING.test(unit[0][1]) && current.length > (lines.length > 1 ? 1 : 0)) {
+        const previous = current.at(-1);
+        if (widthOf(previous) + size <= width - hang) carried = [current.pop()];
+        else if (previous.piece || previous.some(([, text]) => wide.test(text))) {
+          let at = previous.length - 1;
+          while (at > 0 && CLOSING.test(previous[at][1])) at--;
+          if (at > 0) carried = [previous.splice(at)];
+        }
+      }
+      lines.push([[["text", " ".repeat(hang)]], ...carried]);
+      used = hang + carried.reduce((sum, item) => sum + widthOf(item), 0);
+      if (unit[0][1] === " " && !carried.length) continue;
     }
-    out.at(-1).push(...unit);
+    lines.at(-1).push(unit);
     used += size;
   }
-  return out;
+  return lines.map((line) => line.flat());
 }
 
 // A text as lines that fit, by the rules of wrapParts; "hang" spaces start the second line and later ones.
@@ -104,7 +129,7 @@ function inline(text, style = "text") {
     out.push([style, text.slice(end, match.index)]);
     if (match[1]) out.push(["code", match[1]]);
     else if (match[2]) out.push(...inline(match[2], "bold"));
-    else if (match[4]) out.push(["mark", "[图片] "], ["link", match[3] || match[4]], ["dim", match[3] ? ` (${match[4]})` : ""]);
+    else if (match[4]) out.push(["mark", "[image] "], ["link", match[3] || match[4]], ["dim", match[3] ? ` (${match[4]})` : ""]);
     else out.push(["link", match[5]], ["dim", ` (${match[6]})`]);
     end = match.index + match[0].length;
   }

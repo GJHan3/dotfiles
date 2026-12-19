@@ -38,6 +38,10 @@ for agent in claude codex agy; do
   cp "$NODE" "${TEST_DIR}/bin/${agent}"
   printf '%s() { DYLD_LIBRARY_PATH=%q %q %q "$@"; }\n' "$agent" "$NODE_LIB" "${TEST_DIR}/bin/${agent}" "${PROGRAM_DIR}/tests/fake-agent.mjs" >>"${TEST_DIR}/home/.bashrc"
 done
+# What agent-msg asks claude and codex about models (--version, --help, debug models) is answered
+# the same everywhere, see fake-model-cli.sh; the functions above still start the members.
+"${PROGRAM_DIR}/tests/fake-model-cli.sh" "${TEST_DIR}/cli"
+export PATH="${TEST_DIR}/cli:${PATH}"
 t -f "${REPO_DIR}/tmux/.tmux.conf" new-session -d -s work -x 200 -y 90 -c "${TEST_DIR}/项目 1" \
   "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/claude' '${PROGRAM_DIR}/tests/fake-agent.mjs'"
 t set-environment -g HOME "${TEST_DIR}/home"
@@ -55,13 +59,14 @@ msg() {
 }
 expect() { [[ "$2" == *"$3"* ]] || fail "$1: expected '$3', got: $2"; }
 view() { screen capture-pane -p -t screen; }
+last_click=none # what click_in_row clicked last, for the message of a failure
 wait_for() {
   local i
   for ((i = 0; i < 100; i++)); do
     [[ "$(view)" != *"$1"* ]] || return 0
     sleep 0.2
   done
-  fail "'$1' did not appear: $(view)"
+  fail "'$1' did not appear: $(view) (last click: $last_click)"
 }
 # What the sidebar shows once two captures in a row are the same. A click on a screen that is
 # still being drawn can land on another row: after a pause, the rows of the team leave the tree a
@@ -131,10 +136,10 @@ aligned() { # aligned <what> [edges]: with "edges", what is at the right side of
     fail "$1 is misaligned: ${problems}"$'\n'"$(t capture-pane -p -t "$pane")"
 }
 # Click on a text in the first row of the sidebar that has another one, too.
-# Messages, waiting and teams to resume are tabs: 📜, ❓ and 🔁 in one row, the current one after
+# Messages, waiting, teams to resume and 🌱 Evolve are tabs: 📜, ❓, 🔁 and 🌱 in one row, the current one after
 # ▌ (or [ without colors). The row moves with the tree, so it is found anew each time.
 active_tab() { steady "$(sidebar_pane)" | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
-open_tab() { # <📜|❓|🔁>: a click on it, unless it is the current tab already
+open_tab() { # <📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
   local pane place at i j
   for ((i = 0; i < 5; i++)); do
     [[ "$(active_tab)" != "$1" ]] || return 0
@@ -157,6 +162,8 @@ click_in_row() { # <text of the row> <text to click>
     sleep 0.2
   done
   [[ -n "$place" ]] || fail "no row with '$1' and '$2': $(view)"
+  last_click="'$2' at $place"
+  [[ "$1" == "$2" ]] || last_click+=" in the row of '$1'"
   screen send-keys -t screen -l $'\e[<0;'"${place}M"
   screen send-keys -t screen -l $'\e[<0;'"${place}m"
   sleep 0.5
@@ -194,8 +201,8 @@ expect "approving as an agent" "$(printf '[%s]' "$one" | msg team --from %0 open
 # The sidebar opens by itself. The name would run a command if tmux expanded it.
 expect "propose" "$(propose %0 "$(team 登录 "$(member "开发#(touch ${TEST_DIR}/ran)" claude 写登录接口)" "$(printf '{"name":"审查","type":"codex","role":"检查改动，不修改文件","access":"full"}')")")" 'Nothing is open yet'
 click 'Review'
-wait_for '组队申请'
-wait_for '3 / 3 人'
+wait_for 'New team'
+wait_for '3 / 3'
 # The architect comes first and leads; it cannot be left out.
 wait_for '架构 ⭐📐'
 wait_for '团队自带，不能删除'
@@ -208,39 +215,41 @@ wait_for '🔓 full'
 (( $(shown | awk '/^╭/ { inside = 1; rows = 0; next } /^╰/ { if (rows > most) most = rows; inside = 0 } inside { rows++ } END { print most + 0 }') <= 7 )) || fail "a card of a member has more than 7 rows: $(shown)"
 click '✅ 架构'
 sleep 0.5
-expect "the architect stays" "$(view)" '3 / 3 人'
+expect "the architect stays" "$(view)" '3 / 3'
 click '✅ 审查'
-wait_for '2 / 3 人'
+wait_for '2 / 3'
 click '⬜ 审查'
-wait_for '3 / 3 人'
+wait_for '3 / 3'
 # A role is changed in a box that closes with a click elsewhere.
 click '写登录接口'
 wait_box "写登录接口"
 screen send-keys -t screen -l '和页面'
-sleep 0.3
+# The keys go to the box and the click below to the sidebar, in two terminals that do not wait for
+# each other: close the box only once it shows the new text.
+wait_box '写登录接口和页面'
 screen send-keys -t screen -l $'\e[<0;20;40M'
 screen send-keys -t screen -l $'\e[<0;20;40m'
 wait_for '写登录接口和页面'
 # A member can be removed; the last card has the lowest button.
 click '➕ Member'
-wait_for '4 / 4 人'
+wait_for '4 / 4'
 wait_for '还没有职责'
 place="$(view | awk '/➖ ╮/ { line = NR } END { print line }')"
 click_row "$place" '➖'
-wait_for '3 / 3 人'
+wait_for '3 / 3'
 # A team lead that only coordinates can be added; it leads then, and the architect leads again
 # when it is removed.
 click '➕ Lead'
-wait_for '4 / 4 人'
+wait_for '4 / 4'
 wait_for '组长 ⭐'
 [[ "$(view)" != *'架构 ⭐'* ]] || fail "two leads"
 place="$(view | awk '/➖ ╮/ { line = NR } /组长 ⭐/ { print line; exit }')"
 click_row "$place" '➖'
-wait_for '3 / 3 人'
+wait_for '3 / 3'
 wait_for '架构 ⭐📐'
 # The directory is picked in a list, or typed. This one would run a command if tmux expanded it.
 click '│ 📂'
-wait_for '的工作目录'
+wait_for '📂 Folder ·'
 click '🔼 ..'
 click 'Leader dir'
 click '📝 Type path'
@@ -250,7 +259,7 @@ screen send-keys -t screen -l 没有这里
 screen send-keys -t screen Enter
 wait_for '没有这个目录'
 click '📁 接口#(touch ran)'
-wait_for '没有子目录'
+wait_for 'no subfolders'
 click 'Use this'
 wait_for '📝 Rename'
 # A long directory takes one row, shortened in the middle.
@@ -284,11 +293,11 @@ expect "architect" "$list" 'architect of the team'
 expect "leader" "$list" 'leader of: 登录组'
 wait_for '👥 1:登录组'
 wait_for '架构 ⭐📐'
-wait_for '💤 全队待命，等你派任务' # the simulated agents are all idle, and there is no plan
-[[ "$(shown)" != *'计划未完成'* ]] || fail "an unfinished plan without a plan: $(shown)"
+wait_for '💤 idle, needs a task' # the simulated agents are all idle, and there is no plan
+[[ "$(shown)" != *'plan open'* ]] || fail "an unfinished plan without a plan: $(shown)"
 aligned "the tree with a team at 36 columns"
 [[ "$(shown)" != *'⭐lead'* ]] || fail "titles in words in a narrow sidebar: $(shown)"
-(( $(row_of '全队待命') < $(row_of '开发-') )) || fail "全队待命 is not above the members: $(shown)"
+(( $(row_of 'idle, needs a task') < $(row_of '开发-') )) || fail "the idle hint is not above the members: $(shown)"
 # A wide sidebar has the titles in words, the role beside the name, and dots up to the state.
 t resize-pane -t "$(sidebar_pane)" -x 60
 wait_for '⭐lead'
@@ -323,17 +332,21 @@ command_line() {
   fi
 }
 arguments_of() { command_line "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
+source "$PROGRAM_DIR/tests/codex-sandbox.bash"
+sandbox="$(expected_codex_sandbox "$TEST_DIR/home")"
+expect_no_codex_sandbox "full Codex" "$(arguments_of "$reviewer")"
+expect_no_codex_sandbox "auto Claude" "$(arguments_of "$first")"
 expect "Codex with full access" "$(arguments_of "$reviewer")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
 [[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
 expect "the choice is kept" "$(t display-message -p -t "$reviewer" '#{@agent_access}')" full
 expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
 [[ "$(arguments_of "$reviewer")" != *approve-for-me* ]] || fail "Codex got two levels"
-expect "the architect as Codex" "$(arguments_of "$second")" '--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert'
+expect "the architect as auto Codex" "$(arguments_of "$second")" "--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert $sandbox 你是"
 expect "the architect knows its job" "$(arguments_of "$second")" '你是团队的架构'
 expect "the members know the architect" "$(arguments_of "$first")" '架构是架构'
 
 # The team lead keeps the plan of its team, which the user and the leader see.
-wait_for '组长还没写计划'
+wait_for 'no plan yet'
 plan() { printf '%s' "$2" | msg plan --from "$1"; }
 steps='{"now":"开发在写接口","steps":[{"step":"看现有的用户模块","owner":"开发","status":"done"},{"step":"写登录接口","owner":"开发","status":"doing"},{"step":"审查全部改动","owner":"审查","status":"todo"}]}'
 expect "plan of a member" "$(plan "$first" "$steps")" 'only a team lead'
@@ -359,7 +372,7 @@ expect "what happens now" "$list" 'now: 开发在写接口'
 wait_for '⏳ 写登录接口'
 click '1/3'
 wait_for '看现有的用户模块'
-expect "the goal" "$(view)" '目标 加上登录功能'
+expect "the goal" "$(view)" 'goal 加上登录功能'
 click '🔙 Back'
 wait_for '👥 1:登录组'
 # All members wait at their prompt: with steps of the plan left, they wait for something, so the
@@ -369,29 +382,28 @@ hint_is() { # <the hint, or nothing>: the one row under the team, between the pl
   for ((i = 0; i < 75; i++)); do
     shown_now="$(steady "$(sidebar_pane)" | sed -n '/👥 1:登录组/,/├ /p')"
     case "$1" in
-      '') [[ "$shown_now" == *'计划未完成'* || "$shown_now" == *'全队待命'* ]] || return 0 ;;
+      '') [[ "$shown_now" == *'plan open'* || "$shown_now" == *'idle, needs a task'* ]] || return 0 ;;
       *) [[ "$shown_now" != *"$1"* ]] || return 0 ;;
     esac
     sleep 0.2
   done
   fail "the hint of the team is not '$1': $(shown)"
 }
-hint_is '⏳ 计划未完成，成员都在等'
-[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'全队待命'* ]] || fail "two hints: $(shown)"
-(( $(row_of '计划未完成') > $(row_of '⏳ 写登录接口') && $(row_of '计划未完成') < $(row_of '架构 ⭐') )) ||
+hint_is '⏳ idle, plan open'
+[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'idle, needs a task'* ]] || fail "two hints: $(shown)"
+(( $(row_of 'plan open') > $(row_of '⏳ 写登录接口') && $(row_of 'plan open') < $(row_of '架构 ⭐') )) ||
   fail "the hint is not between the plan and the members: $(shown)"
 for width in 26 60 36; do
   t resize-pane -t "$(sidebar_pane)" -x "$width"
   aligned "an unfinished plan at $width columns"
-  [[ "$width" != 26 ]] || [[ "$(shown | grep -F '⏳ 计划未完成')" == *'…' ]] || fail "the hint is not cut at 26 columns: $(shown)"
-  [[ "$width" == 26 ]] || hint_is '⏳ 计划未完成，成员都在等'
+  hint_is '⏳ idle, plan open' # short enough for 26 columns too
 done
 # The same without colors.
 t set-environment -g NO_COLOR 1
 msg sidebar work: >/dev/null
 msg sidebar work: >/dev/null
 wait_for '[🔧 Settings]' # opened again without colors
-hint_is '⏳ 计划未完成，成员都在等'
+hint_is '⏳ idle, plan open'
 [[ "$(t capture-pane -e -p -t "$(sidebar_pane)")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$(sidebar_pane)" | head -n 5 | cat -v)"
 aligned "an unfinished plan without colors"
 t set-environment -gu NO_COLOR
@@ -399,21 +411,21 @@ msg sidebar work: >/dev/null
 msg sidebar work: >/dev/null
 wait_for ' 🔧 Settings'
 [[ "$(shown)" != *'[🔧 Settings]'* ]] || fail "still without colors: $(shown)"
-hint_is '⏳ 计划未完成，成员都在等'
+hint_is '⏳ idle, plan open'
 # A member at work: no hint. The next line typed ends its work.
 t send-keys -t "$first" work Enter
 hint_is ''
 t send-keys -t "$first" 好了 Enter
-hint_is '⏳ 计划未完成，成员都在等'
+hint_is '⏳ idle, plan open'
 # The plan done: the team waits for the user again.
 plan "$second" '{"now":"都做完了","steps":[{"step":"看现有的用户模块","owner":"开发","status":"done"},{"step":"写登录接口","owner":"开发","status":"done"}]}' >/dev/null
-hint_is '💤 全队待命，等你派任务'
-[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'计划未完成'* ]] || fail "two hints: $(shown)"
+hint_is '💤 idle, needs a task'
+[[ "$(shown | sed -n '/👥 1:登录组/,/├ /p')" != *'plan open'* ]] || fail "two hints: $(shown)"
 t resize-pane -t "$(sidebar_pane)" -x 26
 aligned "a finished plan at 26 columns"
 t resize-pane -t "$(sidebar_pane)" -x 36
 plan "$second" "$steps" >/dev/null # as it was
-hint_is '⏳ 计划未完成，成员都在等'
+hint_is '⏳ idle, plan open'
 
 # Members take tasks, but cannot ask for more of them, and the size of a team is limited.
 expect "task for the team" "$(msg ask --from %0 登录组 看一下改动)" "sent to 登录组:架构 (${second})"
@@ -441,7 +453,7 @@ decision() { # <leader pane> <team> <proposal number> <outcome>
 }
 # Refusing opens nothing, and the lead is told.
 refused="$(proposal_number "$(propose %0 "$(team 支付 "$one")")")"
-wait_for '组队申请 支付'
+wait_for 'New team 支付'
 click 'Review'
 click '🚫 Refuse'
 decision %0 支付 "$refused" '没有打开任何成员'
@@ -462,7 +474,7 @@ expect "the member is told" "$(t capture-pane -p -J -S - -t "$reviewer")" '用�
 # New members join the window of their team, and get a number when it has the name already.
 propose %0 "$(more 登录组 "$(member 审查 claude 写二)")" >/dev/null
 click 'Review'
-wait_for '团队加人申请'
+wait_for 'Add members'
 click '🚀 Open 1'
 for _ in $(seq 100); do [[ "$(t list-panes -t 登录组 -F x | grep -c x)" != 4 ]] || break; sleep 0.2; done
 sleep 1
@@ -475,8 +487,8 @@ expect "the team lead is told" "$(t capture-pane -p -J -S - -t "$second")" '来�
 propose %0 "$(team 支付 "$(printf '{"name":"审查","expert":"代码审查"}')" "$(member 甲 codex 写四)")" >/dev/null
 click 'Review'
 # The default changes from automatic to full access, and applies to this proposal, too.
-wait_for '默认'
-choose_after '组队申请' '🔓 full'
+wait_for '🤖 auto' # the row of access; its word Default is left out at 36 columns
+choose_after 'New team' '🔓 full'
 for _ in $(seq 50); do ! grep -q '"full"' "${XDG_CONFIG_HOME}/agent-msg/team.json" 2>/dev/null || break; sleep 0.1; done
 click '🚀 Open 3'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 支付 (lead)'* ]] || break; sleep 0.2; done
@@ -488,6 +500,7 @@ member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n
 # The reviewer is a Codex expert, the architect a Claude one.
 expect "Codex with full access" "$(arguments_of "$other")" '--dangerously-bypass-approvals-and-sandbox'
 expect "a Codex expert" "$(arguments_of "$other")" '--profile agent-msg-expert'
+expect_no_codex_sandbox "full Claude" "$(arguments_of "$(named 支付:架构)")"
 expect "Claude with full access" "$(arguments_of "$(named 支付:架构)")" '--dangerously-skip-permissions'
 expect "a Claude expert" "$(arguments_of "$(named 支付:架构)")" '--plugin-dir'
 expect "a Claude lead has the hook" "$(arguments_of "$(named 支付:架构)")" "plan-check"
@@ -509,10 +522,18 @@ printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" 
 [[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
 propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家"}]}' >/dev/null
 click 'Review'
+wait_for '库专家'
+choose_after '库专家' '🔒 ask'
+wait_for '照常询问'
+choose_after 'claude >' '🔒 ask'
 click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n 's/ 资料:库专家$//p')"
+for pane in "$database" "$(named 资料:架构)"; do
+  expect "ask access" "$(t display-message -pt "$pane" '#{@agent_access}')" ask
+  expect_no_codex_sandbox "ask member $pane" "$(arguments_of "$pane")"
+done
 expect "a Codex expert" "$(arguments_of "$database")" '--profile agent-msg-expert'
 # It has a Codex directory of its own: links to the real one, and the skills of the expert.
 home="$(dirname "$(grep -l 只用只读查询 "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml)")"
@@ -532,7 +553,8 @@ for _ in $(seq 12); do last="$(msg tell --from %0 支付:审查 x)"; done
 expect "no limit in a team" "$last" 'sent to'
 # Between other agents they are; the user changes the limit and clears the counts in the sidebar.
 click '🔧 Settings'
-wait_for '30 条'
+wait_for 'Others'
+[[ "$(shown | grep -F 'Others')" == *' 30 '* ]] || fail "the limit between other agents: $(shown)"
 aligned "the settings at 36 columns"
 # Narrow, the buttons keep only their icons, and the rows still fit.
 t resize-pane -t "$(sidebar_pane)" -x 26
@@ -540,7 +562,7 @@ aligned "the settings at 26 columns"
 [[ "$(shown)" != *Edit* ]] || fail "words on buttons in a narrow sidebar: $(shown)"
 t resize-pane -t "$(sidebar_pane)" -x 36
 wait_for '📝 Edit'
-click '30 条'
+click 'Others'
 wait_box '30'
 screen send-keys -t screen C-u
 screen send-keys -t screen -l 2
@@ -549,9 +571,131 @@ for _ in $(seq 50); do ! grep -q '"messages":2' "${XDG_CONFIG_HOME}/agent-msg/te
 expect "the new limit" "$(cat "${XDG_CONFIG_HOME}/agent-msg/team.json")" '"messages":2'
 for _ in 1 2 3; do last="$(msg tell --from "$member_of_team" 资料 x)"; done
 expect "limit between teams" "$last" 'limit of 2 messages in 30 minutes'
-wait_for '已到上限'
+wait_for 'hit msg' # "limit" may wrap to the next row
 click '🔄 Reset'
 expect "cleared" "$(msg tell --from "$member_of_team" 资料 x)" 'sent to'
+
+# #1079: models by role. Without a setting only the tester gets a cheaper model; all else is
+# Default, which adds no arguments.
+settings_file="${XDG_CONFIG_HOME}/agent-msg/team.json"
+model_row() { shown | grep -E "(^|[[:space:]])$1[[:space:]]" | head -n 1 || true; }
+wait_for '🤖 Models'
+[[ "$(model_row Test)" == *'6.2-sol·low'*Change* ]] || fail "the tester's model in Settings: $(shown)"
+for role in Review Design Lead Other; do
+  [[ "$(model_row "$role")" == *Default*Change* ]] || fail "$role is not Default in Settings: $(shown)"
+done
+aligned "the models at 36 columns"
+t resize-pane -t "$(sidebar_pane)" -x 26
+sleep 1
+[[ "$(model_row Test)" == *'6.2-sol·lo'*'›'* && "$(model_row Test)" != *Change* ]] || fail "the tester's model at 26 columns: $(shown)"
+aligned "the models at 26 columns"
+t resize-pane -t "$(sidebar_pane)" -x 36
+wait_for 'Change'
+# Change opens the choices: Default first, then by tier, each with its tier.
+click_in_row 'Test' 'Change'
+wait_for 'gpt-6-luna'
+[[ "$(shown)" == *Default* ]] || fail "no Default among the choices: $(shown)"
+[[ "$(shown | grep -F 'gpt-6.3-astra')" == *'$$$$'* ]] || fail "the tier of gpt-6.3-astra: $(shown)"
+[[ "$(shown | grep -F 'gpt-6-luna')" == *'$'* && "$(shown | grep -F 'gpt-6-luna')" != *'$$'* ]] || fail "the tier of gpt-6-luna: $(shown)"
+aligned "the choices of a model"
+click 'gpt-6-luna'
+[[ "$(shown)" != *Done* ]] || click 'Done'
+for _ in $(seq 50); do ! grep -q 'gpt-6-luna' "$settings_file" 2>/dev/null || break; sleep 0.1; done
+# The default of the other type stays when the first change is saved.
+expect "the tester's models saved" "$(node -p 'const { models } = require(process.argv[1]); [models.tester.codex.model, models.tester.claude.model].join(" ")' "$settings_file" 2>&1)" 'gpt-6-luna sonnet'
+
+# A new member gets the model of its role, as Settings says; the leader cannot choose one. The
+# user can change it in the proposal, this time only.
+settings_snapshot="$(cat "$settings_file")"
+# models <team>: "name=model/effort" of the members of a proposal of %0, from the queue.
+proposed_models() {
+  TEAM="$1" node -e '
+    const { proposals = [] } = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const proposal = proposals.find(({ team }) => team === process.env.TEAM);
+    if (proposal) console.log(proposal.members.map(({ name, model, effort }) => `${name}=${model ?? "?"}/${effort ?? "?"}`).join(" "));' "${AGENT_MSG_STATE_DIR}/queue.json"
+}
+# The Models section has a row "Review" too: the proposal's button is clicked outside Settings.
+review() {
+  [[ "$(shown)" != *'🤖 Models'* ]] || click 'Back'
+  for _ in $(seq 25); do [[ "$(shown)" == *'🤖 Models'* ]] || break; sleep 0.2; done
+  click 'Review'
+}
+default_model() { [[ "$1" == Default ]]; } # an option of a pane: "Default", never empty (see restore.sh)
+args_in() { arguments_of "$(named "$1")"; } # <team>:<name>
+# The leader asks for a model and an effort; neither counts.
+asked_model='{"name":"研发","type":"claude","role":"写代码","model":"fable","effort":"max"}'
+first_models="$(propose %0 "$(team 模型组 "$(member 测试 codex 检查改动)" "$asked_model" "$(member 审查 codex 看改动)")")"
+expect "a proposal with models" "$first_models" 'Nothing is open yet'
+models_id="$(proposal_number "$first_models")"
+shown_models=" $(proposed_models 模型组) "
+expect "the tester by Settings" "$shown_models" ' 测试=gpt-6-luna/'
+expect "the leader cannot choose a model" "$shown_models" ' 研发=/'
+expect "changing a model as an agent" "$(msg team --from %0 model "$models_id" 审查 gpt-6.2-astra high)" 'only the user can do this'
+# Kept apart from the proposal until it opens; the members' arguments below show it was used.
+# (The page shows what was chosen on it, so "只这一次" appears only after a click there.)
+expect "this time only" "$(msg team --from "$(sidebar_pane)" model "$models_id" 审查 gpt-6.2-astra high)" 'gpt-6.2-astra·high'
+review
+click '🚀 Open 4'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 模型组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "the tester's model" "$(args_in 模型组:测试)" '-m gpt-6-luna'
+[[ "$(args_in 模型组:研发)" != *--model* && "$(args_in 模型组:研发)" != *--effort* ]] || fail "Default added arguments: $(args_in 模型组:研发)"
+[[ "$(args_in 模型组:架构)" != *--model* ]] || fail "the architect is Default: $(args_in 模型组:架构)"
+expect "this time only, the model" "$(args_in 模型组:审查)" '-m gpt-6.2-astra'
+[[ "$(args_in 模型组:审查)" =~ model_reasoning_effort=\"?high ]] || fail "this time only, the effort: $(args_in 模型组:审查)"
+expect "its pane keeps the model" "$(t display-message -p -t "$(named 模型组:测试)" '#{@agent_model}')" gpt-6-luna
+default_model "$(t display-message -p -t "$(named 模型组:研发)" '#{@agent_model}')" || fail "a Default member's model option"
+expect "the leader sees the models" "$(t capture-pane -p -J -S - -t %0)" 'gpt-6.2-astra'
+expect "the leader sees Default" "$(t capture-pane -p -J -S - -t %0)" 'Default'
+[[ "$(cat "$settings_file")" == "$settings_snapshot" ]] || fail "a change for this time only changed Settings: $(cat "$settings_file")"
+
+# Settings of a role, and an expert's own model before them.
+SETTINGS="$settings_file" node -e '
+  const fs = require("fs"), file = process.env.SETTINGS, settings = JSON.parse(fs.readFileSync(file, "utf8"));
+  settings.models = { developer: { claude: { model: "opus", effort: "high" } }, tester: { claude: { model: "sonnet", effort: "medium" } } };
+  fs.writeFileSync(file, JSON.stringify(settings));'
+mkdir -p "${experts}/模型专家"
+printf '{"type":"claude","description":"测模型","role":"写代码","model":"sonnet","effort":"max"}' >"${experts}/模型专家/expert.json"
+printf '写代码。' >"${experts}/模型专家/instructions.md"
+model_expert='{"expert":"模型专家"}'
+propose %0 "$(team 设置组 "$(member 测试 claude 写测试)" "$(member 研发 claude 写代码)" "$model_expert")" >/dev/null
+review
+click '🚀 Open 4'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 设置组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "a tester as Claude, by Settings" "$(args_in 设置组:测试)" '--model sonnet --effort medium'
+expect "a developer, by Settings" "$(args_in 设置组:研发)" '--model opus --effort high'
+expect "the expert's own model" "$(args_in 设置组:模型专家)" '--model sonnet'
+expect "the expert's own effort" "$(args_in 设置组:模型专家)" '--effort max'
+[[ "$(args_in 设置组:模型专家)" != *'--model opus'* ]] || fail "the settings came before the expert: $(args_in 设置组:模型专家)"
+
+# Without a models setting, the tester's default. A model that the agent does not have: the
+# agent prints an error and quits, and the leader is told who, which model, and what it said.
+SETTINGS="$settings_file" node -e '
+  const fs = require("fs"), file = process.env.SETTINGS, { models, ...settings } = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify(settings));'
+broken="$(propose %0 "$(team 坏模型组 "$(member 测试 codex 检查改动)" "$(member 写手 claude 写文档)")")"
+msg team --from "$(sidebar_pane)" model "$(proposal_number "$broken")" 写手 claude-missing-model low >/dev/null
+review
+click '🚀 Open 3'
+for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 坏模型组 (lead)'* ]] || break; sleep 0.2; done
+sleep 1
+expect "a tester by default" "$(args_in 坏模型组:测试)" '-m gpt-6.2-sol'
+[[ "$(args_in 坏模型组:测试)" =~ model_reasoning_effort=\"?low ]] || fail "a tester's default effort: $(args_in 坏模型组:测试)"
+for _ in $(seq 180); do [[ "$(t capture-pane -p -J -S - -t %0)" != *'model "claude-missing-model" not found'* ]] || break; sleep 0.5; done
+told="$(t capture-pane -p -J -S - -t %0)"
+expect "the leader is told what the member said" "$told" 'model "claude-missing-model" not found'
+expect "the leader is told who" "$(grep -B 8 -F 'not found' <<<"$told" | tr -d '\n')" '写手'
+expect "a log of the launch" "$(cat "${AGENT_MSG_STATE_DIR}/model-launches.jsonl" 2>&1)" 'claude-missing-model'
+# The model teams go again, so that the tree below fits on the screen as before.
+model_teams=()
+for name in 模型组 设置组 坏模型组; do model_teams+=("$(t display-message -p -t "$(named "${name}:架构")" '#{@team_id}')"); done
+for name in 模型组 设置组 坏模型组; do t kill-window -t "$(t display-message -p -t "$(named "${name}:架构")" '#{window_id}')"; done
+sleep 3 # the daemon saves meanwhile
+for team_id in "${model_teams[@]}"; do msg team --from "$(sidebar_pane)" forget "$team_id" >/dev/null; done
+for team_id in "${model_teams[@]}"; do
+  [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *"$team_id"* ]] || fail "a model team is still in the archive"
+done
 # In a git repository the user can give a team a work tree and a branch of its own, with one click.
 repo="${TEST_DIR}/仓库"
 git init -q "$repo"
@@ -562,9 +706,9 @@ leader2="$(t new-window -P -F '#{pane_id}' -t work: -c "$repo" "DYLD_LIBRARY_PAT
 sleep 1
 propose "$leader2" "$(team 隔离组 "$(member 开发 claude 写代码)")" >/dev/null
 click 'Review'
-wait_for 'git 独立工作区'
-expect "isolation in an unshared git repository" "$(view | grep -F 'git 独立工作区')" '⚪ off'
-click 'git 独立工作区'
+wait_for 'git worktree'
+expect "isolation in an unshared git repository" "$(view | grep -F 'git worktree')" '⚪ off'
+click 'git worktree'
 wait_for '🟢 on'
 click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 隔离组 (lead)'* ]] || break; sleep 0.2; done
@@ -573,18 +717,18 @@ expect "the work tree of the team" "$(t display-message -p -t "$(named 隔离组
 expect "its branch" "$(git -C "$repo" branch --list 'team/*')" 'team/隔离组'
 [[ "$(t display-message -p -t "$leader2" '#{pane_current_path}')" == *仓库 ]] || fail "the leader was moved"
 # Dismiss the companion card before comparing the buttons in the pause dialog.
-wait_for '组队申请 集成验证'
+wait_for 'New team 集成验证'
 click 'Review'
 click '🚫 Refuse'
 wait_for '🔧 Settings'
-for _ in $(seq 50); do [[ "$(shown)" == *'组队申请 集成验证'* ]] || break; sleep 0.2; done
-[[ "$(shown)" != *'组队申请 集成验证'* ]] || fail "the refused companion is still visible: $(shown)"
+for _ in $(seq 50); do [[ "$(shown)" == *'New team 集成验证'* ]] || break; sleep 0.2; done
+[[ "$(shown)" != *'New team 集成验证'* ]] || fail "the refused companion is still visible: $(shown)"
 # A team in a work tree of its own does not get in the way, so the next one starts in the directory of
 # the leader. Once a team works there, isolating is suggested to the next.
 propose "$leader2" "$(team 第二组 "$(member 写手 claude 写文档)")" >/dev/null
-wait_for '组队申请 第二组'
+wait_for 'New team 第二组'
 click 'Review'
-wait_for 'git 独立工作区'
+wait_for 'git worktree'
 [[ "$(view)" != *'🟢 on'* ]] || fail "isolated although the other team is in a work tree of its own"
 click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 第二组 (lead)'* ]] || break; sleep 0.2; done
@@ -595,9 +739,9 @@ expect "the directory of the leader" "$(t display-message -p -t "$(named 第二�
 t set-environment -g NO_COLOR 1
 for pane in $(t list-panes -a -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1 == 1 { print $2 }'); do t kill-pane -t "$pane"; done
 propose "$leader2" "$(team 第三组 "$(member 甲 claude 写文档)")" >/dev/null
-wait_for '组队申请 第三组'
+wait_for 'New team 第三组'
 click '[Review]'
-wait_for 'git 独立工作区'
+wait_for 'git worktree'
 wait_for '[🟢 on]'
 wait_for '[🚀 Open 2]'
 [[ "$(t capture-pane -e -p -t "$(sidebar_pane)")" != *[34]8\;[25]\;* ]] || fail "colors with NO_COLOR: $(t capture-pane -e -p -t "$(sidebar_pane)" | head -n 5 | cat -v)"
@@ -630,7 +774,7 @@ expect "not paused by Cancel" "$(msg list --all)" 'team: 资料 (lead)'
 click_in_row '资料' 'Pause'
 click '! Pause'
 paused_to_resume
-[[ "$(shown | grep -F '👥 资料')" == *'👑 + 2 人'*Resume* ]] || fail "the paused team: $(shown)"
+[[ "$(shown | grep -F '👥 资料')" == *'👑+2'*Resume* ]] || fail "the paused team: $(shown)"
 aligned "a team to resume"
 # Resume on the folded row unfolds it; the one in the card opens the team.
 click_in_row '👥 资料' 'Resume'
@@ -645,7 +789,7 @@ click_in_row '资料' 'Pause'
 click '! Pause'
 paused_to_resume
 # Its card may be open still: a click on the row would close it.
-[[ "$(steady "$(sidebar_pane)")" == *'! Delete'* ]] || click_in_row '👑 + ' '资料'
+[[ "$(steady "$(sidebar_pane)")" == *'! Delete'* ]] || click_in_row '👑+' '资料'
 wait_for '! Delete'
 click '! Delete'
 wait_for '! Delete?'
@@ -653,7 +797,7 @@ expect "kept after one click" "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" '资�
 click '! Delete?'
 for _ in $(seq 50); do [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" == *'"资料"'* ]] || break; sleep 0.2; done
 [[ "$(cat "${AGENT_MSG_STATE_DIR}/teams.json")" != *'"资料"'* ]] || fail "the team was not deleted"
-wait_for '没有可恢复的团队'
+wait_for 'no paused teams'
 aligned "an empty tab of teams to resume"
 # Gemini can lead a team.
 gemini="$(t split-window -d -P -F '#{pane_id}' -t work:0 "DYLD_LIBRARY_PATH='${NODE_LIB}' exec '${TEST_DIR}/bin/agy' '${PROGRAM_DIR}/tests/fake-agent.mjs'")"
@@ -717,7 +861,7 @@ for want in 架构=claude 测试=codex 研发=claude 审查=claude; do expect "t
 replacement="$(PATH="$with_both" propose "$leader3" "{\"team\":\"组长组\",\"goal\":\"x\",\"lead\":true,\"members\":[$(untyped 研发 写代码)]}")"
 expect "a team lead" "$replacement" 'Nothing is open yet'
 expect "replacement" "$replacement" '替换'
-expect "replaced proposal" "$replacement" "「类型组」申请（#$previous）"
+expect "replaced proposal" "$replacement" "「类型组」申请（#${previous}）"
 shown="$(types 组长组)"
 for want in 架构=claude 组长=codex 研发=claude; do expect "types with a team lead" " $shown " " $want "; done
 # agent-msg.sh adds these folders to PATH, so Codex cannot be hidden when it is installed there;

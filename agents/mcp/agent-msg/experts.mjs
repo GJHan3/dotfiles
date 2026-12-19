@@ -1,7 +1,7 @@
 // Experts: members whose instructions, skills, MCP servers and model are set up before. Each is a
 // folder, in this repository (agents/experts) or only on this machine (~/.config/agent-msg/experts);
 // one on this machine wins when both have the same name:
-//   expert.json      { "type": "claude", "description", "role", "model", "access" }
+//   expert.json      { "type": "claude", "description", "role", "model", "effort", "access" }
 //   instructions.md  how it works, added to its system prompt
 //   skills/          skills only it uses
 //   mcp.json         MCP servers only it uses, as { "mcpServers": { ... } }; write secrets as ${NAME}
@@ -33,7 +33,7 @@ const list = (dir) => {
 };
 const text = (value, length) => String(value ?? "").replace(/[\p{C}\s]+/gu, " ").trim().slice(0, length);
 
-// Every expert: { name, dir, type, description, role, model, access }.
+// Every expert: { name, dir, type, description, role, model, effort, access }.
 export function experts() {
   const found = new Map();
   for (const place of places())
@@ -48,6 +48,7 @@ export function experts() {
         description: text(settings.description, 200),
         role: text(settings.role, 300),
         model: /^[\w.:\[\]-]{1,64}$/.test(settings.model ?? "") ? settings.model : "",
+        effort: /^[\w-]{1,20}$/.test(settings.effort ?? "") ? settings.effort : "",
         access: LEVELS.includes(settings.access) ? settings.access : "",
         architect: settings.architect === true,
       });
@@ -190,32 +191,55 @@ export function expertCodexHome(name) {
 
 // What an agent needs to start as the expert: { args, home }, where home is the CODEX_HOME of
 // a Codex expert. "type" may differ from the one of the expert, as for the architect; its model
-// is then left out, because it names one of the other kind.
-export function expertOptions(name, type) {
+// and effort are then left out, because they name one of the other kind. "chosen" is the model
+// and effort that the member gets, see modelFor in models.mjs, which may be the expert's own or
+// one that the user chose instead; "" is the agent's default. Without it, the expert's own.
+// "supports": which of them this CLI takes, see cliSupports.
+export function expertOptions(name, type, chosen, supports = { model: true, effort: true }) {
   const found = expert(name);
   if (!found) return { args: [] };
   const id = createHash("sha256").update(found.dir).digest("hex").slice(0, 12);
-  if (type && type !== found.type) found.model = "";
+  if (type && type !== found.type) Object.assign(found, { model: "", effort: "" });
+  if (chosen) Object.assign(found, { model: chosen.model ?? "", effort: chosen.effort ?? "" });
+  if (!supports.model) found.model = "";
+  if (!supports.effort) found.effort = "";
   if ((type ?? found.type) === "codex") {
     const home = codexHome(expertCodexHome(name), join(found.dir, "skills"));
     const profile = "agent-msg-expert";
-    const text = [`developer_instructions = ${JSON.stringify(expertText(name))}`, ...(found.model ? [`model = ${JSON.stringify(found.model)}`] : []), "", ...codexServers(found.dir)].join("\n");
+    const text = [`developer_instructions = ${JSON.stringify(expertText(name))}`, ...(found.model ? [`model = ${JSON.stringify(found.model)}`] : []), ...(found.effort ? [`model_reasoning_effort = ${JSON.stringify(found.effort)}`] : []), "", ...codexServers(found.dir)].join("\n");
     writeFileSync(join(home, `${profile}.config.toml.tmp`), text, { mode: 0o600 });
     renameSync(join(home, `${profile}.config.toml.tmp`), join(home, `${profile}.config.toml`));
     return { home, args: ["--profile", profile] };
   }
   const plugin = file(`experts/${id}`);
-  rmSync(plugin, { recursive: true, force: true });
-  mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
-  writeFileSync(join(plugin, ".claude-plugin/plugin.json"), JSON.stringify({ name: `expert-${id}`, version: "1.0.0", description: found.description || found.name }));
-  if (isDirectory(join(found.dir, "skills"))) cpSync(join(found.dir, "skills"), join(plugin, "skills"), { recursive: true, dereference: true });
-  if (existsSync(join(found.dir, "mcp.json"))) cpSync(join(found.dir, "mcp.json"), join(plugin, ".mcp.json"));
+  // Two teams may open the same expert at once: build aside, then rename into place, so that no two
+  // processes ever delete and write the same folder (see §18 of docs/repo-isolation-design.md).
+  const building = `${plugin}.${process.pid}.tmp`;
+  const old = `${plugin}.${process.pid}.old`;
+  rmSync(building, { recursive: true, force: true });
+  mkdirSync(join(building, ".claude-plugin"), { recursive: true });
+  writeFileSync(join(building, ".claude-plugin/plugin.json"), JSON.stringify({ name: `expert-${id}`, version: "1.0.0", description: found.description || found.name }));
+  if (isDirectory(join(found.dir, "skills"))) cpSync(join(found.dir, "skills"), join(building, "skills"), { recursive: true, dereference: true });
+  if (existsSync(join(found.dir, "mcp.json"))) cpSync(join(found.dir, "mcp.json"), join(building, ".mcp.json"));
+  try {
+    renameSync(plugin, old);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  try {
+    renameSync(building, plugin);
+  } catch (error) {
+    if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+    rmSync(building, { recursive: true, force: true }); // another process just put the same in place
+  }
+  rmSync(old, { recursive: true, force: true });
   const instructions = join(found.dir, "instructions.md");
   return {
     args: [
       "--plugin-dir", plugin,
     ...(existsSync(instructions) ? ["--append-system-prompt-file", instructions] : []),
       ...(found.model ? ["--model", found.model] : []),
+      ...(found.effort ? ["--effort", found.effort] : []),
     ],
   };
 }

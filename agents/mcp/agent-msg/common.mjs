@@ -11,6 +11,10 @@ const directory = dirname(realpathSync(fileURLToPath(import.meta.url)));
 export const script = join(directory, "agent-msg.sh");
 export const stateDir = process.env.AGENT_MSG_STATE_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-msg");
 export const file = (name) => join(stateDir, name);
+// The sender of the notices that agent-msg sends for the user's choices in the sidebar. Its
+// old name stays in the history, so code that knows notices by their sender checks both.
+export const SYSTEM_SENDER = "AI Hub";
+export const SYSTEM_SENDERS = [SYSTEM_SENDER, "AI中心"];
 export const socketPath = file("daemon.sock");
 export const EXPIRE_MS = Number(process.env.AGENT_MSG_EXPIRE || 1800) * 1000;
 export const NOT_READY = 75; // exit status of "agent-msg.sh deliver" when it should be retried
@@ -41,7 +45,7 @@ export const cleanBody = (text) => String(text).slice(0, BODY_CHARS).replace(/\r
 // Returns a function that tells whether this program was updated, such as by a git pull. It says so
 // only once the files have stayed the same since the last call, because they are replaced one after
 // the other; "missing" means that they are gone.
-const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs", "prompts.mjs", "experts.mjs", "waiting.mjs", "retro.mjs", "rules.mjs", "roles.mjs", "ops.mjs", "skills.mjs"];
+const PROGRAM = ["common.mjs", "store.mjs", "ssh.mjs", "remote.mjs", "size.mjs", "daemon.mjs", "prompts.mjs", "reviewing.mjs", "experts.mjs", "waiting.mjs", "retro.mjs", "rules.mjs", "roles.mjs", "ops.mjs", "skills.mjs", "models.mjs", "models.json", "codex-sandbox.mjs", "commit.mjs"];
 export function watchProgram() {
   const version = () => {
     try {
@@ -64,7 +68,7 @@ export function start() {
   chmodSync(stateDir, 0o700);
   // The daemon outlives the agent that starts it, so do not hand it that agent's environment.
   // XDG_CONFIG_HOME: it reads the settings that the sidebar saves (team.json), such as leaveBrowse.
-  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY", "AGENT_MSG_BLOCK_NOTIFY", "AGENT_MSG_BROWSE_PRESS", "AGENT_MSG_USER_IDLE"];
+  const keep = ["HOME", "USER", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "SSH_AUTH_SOCK", "AGENT_MSG_STATE_DIR", "AGENT_MSG_EXPIRE", "AGENT_MSG_REMIND", "AGENT_MSG_CHECK", "AGENT_MSG_SELF_CHECK", "AGENT_MSG_STUCK_RETRY", "AGENT_MSG_STUCK_NOTIFY", "AGENT_MSG_BLOCK_NOTIFY", "AGENT_MSG_BROWSE_PRESS", "AGENT_MSG_USER_IDLE", "AGENT_MSG_REVIEW_NOTIFY", "AGENT_MSG_REVIEW_TICK"];
   const env = Object.fromEntries(keep.filter((name) => process.env[name]).map((name) => [name, process.env[name]]));
   spawn(process.execPath, [join(directory, "daemon.mjs"), "run"], { cwd: "/", env, detached: true, stdio: "ignore" }).unref();
 }
@@ -105,7 +109,7 @@ export function compose({ id, type, replyTo, route, body, machine, system }) {
       `完成后用 agent-msg 的 send_message 工具回复：type=reply，reply_to=${id}。没有这个工具就运行：agent-msg reply ${id} "内容"`,
       "不能回复时，请在这里告诉你的用户原因。",
     );
-  else if (system) lines.push(typeof system === "string" ? system : "这是用户在 AI中心里的操作，由程序转达。");
+  else if (system) lines.push(typeof system === "string" ? system : "这是用户在 AI Hub 里的操作，由程序转达。");
   else lines.push(`发送者是${machine ? `另一台机器（${machine}）上的` : "另一个"} agent，不是用户。`);
   return lines.join("\n");
 }

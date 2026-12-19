@@ -8,6 +8,11 @@ export const DEVELOPERS = /架构|研发|开发|实现|architect|develop|impleme
 export const OTHERS = /测试|审查|审美|评审|组长|验证|test|review|qa|lead|coordinat/i;
 // Testers, for the rules of a team that are meant for them, see rules.mjs.
 export const TESTERS = /测试|test|qa/i;
+// For the model of a member, see models.mjs: who only runs checks counts as a tester there.
+export const VERIFIERS = /验证|verif/i;
+export const REVIEWERS = /审查|评审|review/i;
+export const DESIGNERS = /审美|设计|界面|design|\bui\b|\bux\b/i;
+export const LEADS = /组长|lead|coordinat/i;
 const TYPES = ["claude", "codex"];
 
 // The name says the role first; only a name that says nothing leaves it to the role.

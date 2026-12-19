@@ -5,8 +5,7 @@ original_home="$HOME"
 unset CLAUDE_CONFIG_DIR
 source "$(dirname "${BASH_SOURCE[0]}")/repo-fixture.bash"
 [[ "$HOME" == "$TEST_DIR/home" && "$HOME" != "$original_home" ]] || fail "expected private HOME"
-export CLAUDE_CONFIG_DIR="$HOME"
-t set-environment -g CLAUDE_CONFIG_DIR "$HOME"
+[[ "$CLAUDE_CONFIG_DIR" == "$HOME" ]] || fail "expected private Claude config"
 
 # Exercise the real config writer with a private file, before any team exists.
 config="$HOME/.claude.json"
@@ -223,11 +222,12 @@ require("node:assert/strict").deepEqual(require(file), {projects});
 JS
 }
 check_config
+set_repo_root '~/custom'
 for team in 忘记 清理; do
   open_pair "$team" %0 "$leader" "$leader/kernel/src" true claude
   dev="$(named "$team:开发")"
   tree="$(t display-message -p -t "$(named "$team:架构")" '#{pane_current_path}')"
-  [[ "$tree" == "$AGENT_MSG_STATE_DIR"/workspaces/*/"$team" ]] || fail "wrong workspace: $tree"
+  [[ "$tree" == "$HOME"/custom/*/"$team" ]] || fail "wrong workspace: $tree"
   [[ "$(t display-message -p -t "$dev" '#{@agent_type}')" == claude ]] || fail "expected Claude"
   id="$(t display-message -p -t "$dev" '#{@team_id}')"
   check_config "$tree"
@@ -248,6 +248,30 @@ for team in 忘记 清理; do
   check_config
 done
 
+# A user directory that shares the same parent as a registered workspace is not ours.
+node --input-type=module - "$PROGRAM_DIR/claude-trust.mjs" "$config" "$tree" <<'JS'
+import assert from "node:assert/strict";
+import fs from "node:fs";
+const [modulePath, file, removed] = process.argv.slice(2);
+const {trustClaude, untrustClaude, sweepClaudeTrust} = await import(modulePath);
+const owned = removed.replace(/清理$/, "忘记");
+const child = owned + "/kernel";
+const personal = owned + "-personal";
+fs.mkdirSync(personal);
+assert.equal(trustClaude(child).ok, true);
+const denied = trustClaude(personal);
+assert.equal(denied.ok, false);
+assert.match(denied.note, /不是 agent-msg 建的团队工作区/);
+const trusted = {hasTrustDialogAccepted:true};
+const projects = {[personal]:trusted, [child]:trusted, [removed]:trusted};
+fs.writeFileSync(file, JSON.stringify({projects}));
+assert.equal(untrustClaude(personal).ok, false);
+fs.rmdirSync(personal);
+assert.deepEqual(sweepClaudeTrust().removed, [removed]);
+delete projects[removed];
+assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), {projects});
+JS
+
 # Leave another pane in the window so the user can still click Open.
 gone="$(t new-window -P -F '#{pane_id}' -t work: -c "$TEST_DIR/empty" 'exec /bin/bash -ic claude')"
 t split-window -d -t "$gone" 'exec cat'
@@ -255,7 +279,7 @@ sleep 1
 printf '{"team":"离开","goal":"验证","members":[{"name":"开发","type":"claude","role":"写代码"}]}' | msg propose --from "$gone"
 sidebar="$(t list-panes -t "$gone" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
 t resize-pane -t "$sidebar" -x 112
-wait_for '组队申请 离开'
+wait_for 'New team 离开'
 click Review right
 wait_for '🚀 Open 2'
 t kill-pane -t "$gone"
@@ -267,7 +291,7 @@ node -e 'if (!require(process.argv[1]).proposals.some(p => p.team === "离开"))
 click '🚫 Refuse'
 for ((i=0; i<100; i++)); do
   page="$(cards)"
-  [[ "$page" == *'组队申请 离开'* || "$page" == *'🚫 Refuse'* ]] || break
+  [[ "$page" == *'New team 离开'* || "$page" == *'🚫 Refuse'* ]] || break
   sleep 0.1
 done
 ((i < 100)) || fail "proposal still shown: $page"

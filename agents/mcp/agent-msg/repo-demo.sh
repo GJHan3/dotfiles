@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A local repo demo for trying the team workspace isolation of AI中心 by hand: local bare
+# A local repo demo for trying the team workspace isolation of AI Hub by hand: local bare
 # "remotes", a manifest repository, a mirror and a synced leader workspace, all under
 # REPO_DEMO_DIR (default ~/repo-demo). Uses only the local git-repo clone of the tests; never
 # touches the network, the git global config, ~/.config/agent-msg or ~/.ssh.
@@ -11,7 +11,6 @@ DEMO_DIR="${REPO_DEMO_DIR:-$HOME/repo-demo}"
 DEMO_DIR="${DEMO_DIR%/}"
 MARKER="$DEMO_DIR/.repo-demo"
 GIT_REPO="${AGENT_MSG_GIT_REPO:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-msg-tests/git-repo}"
-STATE_DIR="${AGENT_MSG_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/agent-msg}"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 PROJECTS="buildroot-demo kernel-demo app lib boards/foo docs tools"
 # Only local file:// remotes, whatever the git config of the user says.
@@ -20,7 +19,7 @@ unset REPO_URL REPO_REV GIT_DIR GIT_WORK_TREE
 
 usage() {
   echo "用法：$(basename "$0") setup | status | clean [--yes]" >&2
-  echo "  演示目录：\$REPO_DEMO_DIR，默认 ~/repo-demo（现在是 $DEMO_DIR）" >&2
+  echo "  演示目录：\$REPO_DEMO_DIR，默认 ~/repo-demo（现在是 ${DEMO_DIR}）" >&2
   exit 2
 }
 
@@ -29,25 +28,16 @@ is_complete() { [[ -f "$MARKER" ]] && grep -q '^complete' "$MARKER" && [[ -f "$D
 # Refuse to remove anything but a marked demo directory.
 safe_dir() {
   [[ -n "$DEMO_DIR" && "$DEMO_DIR" == /* && "$DEMO_DIR" != / && "$DEMO_DIR" != "${HOME%/}" && -f "$MARKER" ]] || {
-    echo "拒绝删除 $DEMO_DIR：不是 repo-demo.sh 建的目录" >&2
+    echo "拒绝删除 ${DEMO_DIR}：不是 repo-demo.sh 建的目录" >&2
     exit 1
   }
 }
-sha1() {
-  if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi
-}
-# The team workspaces AI中心 made for this demo: see workspacePath in repo.mjs.
-team_base() {
-  local root
-  root="$(cd "$DEMO_DIR/workspace" 2>/dev/null && pwd -P)" || return 1
-  echo "$STATE_DIR/workspaces/workspace-$(printf %s "$root" | sha1 | cut -c1-8)"
-}
+# The team workspaces AI Hub made for this demo, wherever the settings put them: in the root now
+# in use, in the default one, or in the list of them; see leaderWorkspaces in repo.mjs.
 teams() {
-  local base dir
-  base="$(team_base)" || return 0
-  for dir in "$base"/*; do
-    [[ -d "$dir" ]] && echo "$dir"
-  done
+  local root
+  root="$(cd "$DEMO_DIR/workspace" 2>/dev/null && pwd -P)" || return 0
+  node "$(dirname "$SELF")/team.mjs" repo-workspaces "$root" || echo "没能列出团队工作区" >&2
   return 0
 }
 # Bare repositories under $1, .repo left out.
@@ -162,7 +152,7 @@ init_sync() {
   if ! (cd "$dir" && "$launcher" init -q --repo-url="$GIT_REPO" --repo-rev="$revision" --no-repo-verify \
     -u "file://$DEMO_DIR/remotes/manifest.git" -b main -m boards/foo.xml "$@" </dev/null >>"$log" 2>&1 &&
     "$launcher" sync -q -j4 --no-clone-bundle </dev/null >>"$log" 2>&1); then
-    echo "repo 失败（$dir），日志的最后几行：" >&2
+    echo "repo 失败（${dir}），日志的最后几行：" >&2
     tail -n 20 "$log" >&2
     echo "再运行 setup 会重建。" >&2
     exit 1
@@ -217,12 +207,12 @@ setup() {
   echo "complete $(date '+%Y-%m-%d %H:%M:%S')" >>"$MARKER"
 
   echo
-  echo "建好了：$DEMO_DIR，用时 $((SECONDS - start)) 秒，占用 $(size "$DEMO_DIR")"
+  echo "建好了：${DEMO_DIR}，用时 $((SECONDS - start)) 秒，占用 $(size "$DEMO_DIR")"
   echo
   echo "下一步："
   echo "  1. 在自己的 tmux 里新开一个窗口：cd $DEMO_DIR/workspace/kernel-demo"
   # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
-  echo "  2. 开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”；在 AI中心 的申请卡片上点 Review，"
+  echo "  2. 开 Claude 或 Codex，让它“提出一个两人团队改 kernel-demo”；在 AI Hub 的申请卡片上点 Review，"
   echo "     镜像选 $DEMO_DIR/mirror，再点 Open。"
   # shellcheck disable=SC1111 # Chinese quotation marks, part of the text
   echo "完整步骤见 docs/agent-msg.md 的“repo 工作区隔离 / 怎么试”。"
@@ -238,7 +228,7 @@ status() {
     echo "$DEMO_DIR 不是 repo-demo.sh 建的"
     return 0
   fi
-  if is_complete; then echo "演示环境：$DEMO_DIR（已经建好，$(size "$DEMO_DIR")）"; else echo "演示环境：$DEMO_DIR（没有建完，再运行 setup 会重建）"; fi
+  if is_complete; then echo "演示环境：${DEMO_DIR}（已经建好，$(size "$DEMO_DIR")）"; else echo "演示环境：${DEMO_DIR}（没有建完，再运行 setup 会重建）"; fi
   for part in remotes mirror workspace; do
     path="$DEMO_DIR/$part"
     if [[ ! -d "$path" ]]; then
@@ -286,12 +276,12 @@ status() {
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if [[ -z "$found" ]]; then
-      echo "AI中心 为这个演示建的团队工作区："
+      echo "AI Hub 为这个演示建的团队工作区："
       found=1
     fi
     printf '  %s（%s）\n' "$dir" "$(size "$dir")"
   done < <(teams)
-  [[ -n "$found" ]] || echo "AI中心 还没有为这个演示建团队工作区"
+  [[ -n "$found" ]] || echo "AI Hub 还没有为这个演示建团队工作区"
 }
 
 clean() {
@@ -311,19 +301,19 @@ clean() {
   while IFS= read -r dir; do
     [[ -n "$dir" ]] || continue
     if [[ -z "$listed" ]]; then
-      echo "AI中心 为这个演示建的团队工作区（不自动删：可能还有团队在用；它们借用演示镜像，删了演示目录就不能再同步）："
+      echo "AI Hub 为这个演示建的团队工作区（不自动删：可能还有团队在用；它们借用演示镜像，删了演示目录就不能再同步）："
       listed=1
     fi
     printf '  %s（%s）\n' "$dir" "$(size "$dir")"
   done < <(teams)
   if [[ -n "$listed" ]]; then
-    echo "先在 AI中心 里暂停或关掉这些团队，再自己删："
+    echo "先在 AI Hub 里暂停或关掉这些团队，再自己删："
     while IFS= read -r dir; do
       [[ -n "$dir" ]] && printf "  rm -rf -- '%s' '%s.sync.log'\n" "$dir" "$dir"
     done < <(teams)
     echo
   fi
-  echo "要删除的演示目录：$DEMO_DIR（$(size "$DEMO_DIR")）"
+  echo "要删除的演示目录：${DEMO_DIR}（$(size "$DEMO_DIR")）"
   # Everything at the top, so whatever the user put in there is seen before it goes.
   local entry name note
   for entry in "$DEMO_DIR"/* "$DEMO_DIR"/.[!.]* "$DEMO_DIR"/..?*; do
@@ -340,7 +330,7 @@ clean() {
       echo "不是在终端里运行：加 --yes 才删" >&2
       exit 1
     fi
-    read -r -p "删除 $DEMO_DIR？[y/N] " answer || answer=""
+    read -r -p "删除 ${DEMO_DIR}？[y/N] " answer || answer=""
     case "$answer" in
     y | Y | yes | YES) ;;
     *)

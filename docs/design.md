@@ -451,3 +451,100 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
 - 做法：测试成员用 bash 3.2（docker 官方 `bash:3.2` 镜像，只拉这一个小镜像，用完删容器）复现并找根因；不改断言，把 agent-msg 测试里同类写法（`$( )` 里带 `{… , …}` 或中文变量的表达式）改为先赋给变量再传。这是测试文件的问题，只改 tests/。
 - 若根因在被测程序（不是测试写法），停下告诉架构，转研发。
 - 相关检查：roles.sh（bash 5 和 bash 3.2 各一次）、bootstrap/tests/syntax.sh、git diff --check；改了别的测试文件就加跑那几个。
+
+# 设计：macOS 上 team.sh 失败（领导 #1098，run 50347504937）
+- 现象：日志里 `./agents/mcp/agent-msg/tests/team.sh: line 720: previous�: unbound variable`，随后清理时报 `can't find pane: %2`，exit 1。
+- 根因（产品无关，是 shell 写法在 macOS 上的问题）：macOS 的 bash 3.2 判断变量名用 libc 的 isalnum，macOS 的 libc 在 UTF-8 下把 0x80–0xFF 的单个字节当 Latin-1 字母（0xEF=ï、0xE2=â、0xE3=ã）。所以 `"#$previous）"` 里 `）` 的第一个字节 0xEF 被并进变量名，变成 `previous\xEF`，在 set -u 下报 unbound variable。Linux 的 glibc 不这样，所以本机和 Ubuntu CI 都通过。
+- 修法：bash 脚本里变量后面紧跟非 ASCII 字符时一律写 `${var}`。grep 出的位置：
+  - tests：team.sh:720、repo-cancel.sh:66/86/97、repo-fail.sh:52/66、repo.sh:60/109（测试成员）；
+  - 产品：agents/mcp/agent-msg/repo-demo.sh:23/32/165/220/241/326/343（研发；用户在 macOS 上运行时同样会出错）。
+- 防回归：bootstrap/tests/syntax.sh 增加一项检查——bash/sh 文件里 `$名字` 后面紧跟非 ASCII 字节就判失败，并打印文件:行（测试成员；这是收紧，不是放宽）。zsh 文件不在此列（zsh 有自己的多字节规则），但同样建议用 `${var}`。
+- 相关检查：syntax.sh（新检查在修前应报出上面这些行）、team.sh、restore.sh、repo.sh、repo-cancel.sh、repo-fail.sh、tests/repo-demo.sh、git diff --check。
+
+# 设计：macOS CI 的另外两处失败（领导 #1138，run 50352920648）
+1. repo 组 `board\/buildroot on wrong branch`：tests/repo-large.sh:38 `"${REPO_PROJECTS/buildroot/board\/buildroot}"`。bash 3.2 在双引号里做 `${var/模式/替换}` 时不去掉替换串里的反斜杠，得到 `board\/buildroot`；bash 4.3+ 会去掉。测试写法问题，不是产品（repo.mjs 不经过 shell 替换）。同类：tests/repo-demo.sh:110 `${project/boards\//board\/}`（替换串同样带 `\/`）。修法：替换串放进变量，如 `local to=board/buildroot; "${REPO_PROJECTS/buildroot/$to}"`。防回归：syntax.sh 再加一项：bash 脚本里 `${名字/…/…}` 的替换部分含 `\/` 就失败。全仓库 grep 只有这两处，产品脚本里没有。
+2. main 组 waiting.sh:196 “a replaced question was reminded”：AGENT_MSG_REMIND=3 秒，旧问题送达 3 秒后就到提醒时间；macOS 慢，回复新问题、把旧问题标 superseded 之前，提醒已经合理地发出。是时序问题，不是逻辑问题。修法：断言改为“标为 superseded 之后不再提醒”——`reminded` 为空，或早于 `superseded` 的时间；再等过一个提醒周期后，`reminded` 不变。这与产品承诺（被替换的问题不再提醒）等价，不是放宽；如果真有 superseded 之后的提醒，仍会失败。
+- 相关检查：syntax.sh、repo-large.sh、tests/repo-demo.sh、waiting.sh（经 test.sh 或单独）、git diff --check。
+
+# 设计：macOS 上 plans.sh 找不到 %2（领导 #1212，诊断 run 50365341181）
+- 现象（bash -x 跟踪）：`member 架构`、`member 开发`、`member 测试` 都返回 `%2\n%4\n%3`；随后 `t send-keys -t '%2\n%4\n%3'` 报 `can't find pane: %2`，set -e 退出。
+- 根因：tests/team-fixture.bash:104 `awk -v name="$1" '$2 == name'`。macOS 的 awk 比较字符串用 strcoll，测试设了 LC_ALL=en_US.UTF-8，而 macOS 的 UTF-8 排序规则把这些中文字符当成相等，所以三个中文名字互相“相等”，每个都匹配全部三行。Linux（C.UTF-8、gawk/mawk）不会。测试写法问题；产品里按名字比较的 awk 已经写了 `LC_ALL=C awk`（agent-msg.sh:168、402、403），不受影响。
+- 修法：按名字比较的 awk 一律加 `LC_ALL=C`：tests/team-fixture.bash:104、tests/integration.sh:54（同样拿中文名比较，会在 macOS 同样失败）。不放宽断言。
+- 防回归：syntax.sh 新增检查：agents/ 下的 bash 脚本里，`awk -v 变量=…` 且程序里有 `== 变量` 或 `!= 变量` 的行，必须带 `LC_ALL=C`。
+- 相关检查：syntax.sh、plans.sh、layout.sh、restore.sh、integration.sh、git diff --check。
+- 定案（测试 #1220 后）：检查不收窄。awk 用 `-v` 变量做 `==`/`!=` 比较的行一律加 `LC_ALL=C`，ASCII 值逐字节比较结果不变，而值会不会是中文从脚本上看不出来。所以另外 7 处也加：产品 agent-msg.sh:96、100、765、1192（研发）；tests/background.sh:8、browse.sh:15、repo-demo.sh:62（测试）。tests/repo.sh:125（中文标题）同类，接受。
+
+# 设计：macOS 上 restore.sh “the archive is complete: got undefined 3”（领导 #1249，run 50373528191）
+- 现象：restore.sh:127 暂停团队后 `sleep 3` 再读 teams.json，`paused` 没有，成员仍是 3 个。
+- 根因（产品，丢失更新）：teams.json 的读改写没有互斥。`saveTeams`（archive.mjs:124，daemon 每分钟经 `team.mjs save` 调用，开团队等也调用）先 `loadArchive()`，再花时间 `ps`、找对话，最后按当时看到的 pane 重建整条团队记录（不带 `paused`）并写回。`pause`（team.mjs:~800）的顺序是 saveTeams → 写 `paused: true` → kill 成员。一个在 pause 之前开始、在它之后写回的 saveTeams（或 pause 写完、kill 之前开始的那次）会用没有 `paused` 的记录覆盖它。macOS 慢，时间窗更大，所以只在 macOS 出现；Ubuntu 也可能偶发。和模型功能无关（模型只是在 describe 里多了两个字段）。
+- 修法（产品，研发）：
+  1. archive.mjs 加 `withArchiveLock(fn)`：用 `teams.json.lock` 目录（mkdir 原子；超过 30 秒的旧锁视为残留并清掉），等锁最多 10 秒，超时抛错。导出它。
+  2. `saveTeams` 的整个读、算、写放在锁里（锁内重新 `loadArchive()`，不用锁外读到的旧值）。
+  3. `pause`：锁内 saveTeams 的逻辑完成后**先 kill 成员**，再在锁内读 archive、给这条加 `paused: true` 写回。成员不在了，之后的 saveTeams 看不到这个团队的 pane，只会原样保留记录（old 里的条目），不会再丢掉 `paused`。保持“一次 tmux 命令 kill 全部成员”。
+     - 为避免 saveTeams 自己拿锁造成重入，抽出不加锁的内部函数 `saveTeamsLocked`，`saveTeams = () => withArchiveLock(saveTeamsLocked)`；pause 在一次 withArchiveLock 里调用 saveTeamsLocked 和检查，锁外 kill，再一次 withArchiveLock 写 `paused`。
+  4. `forget`、`restore` 里对 archive 的读改写同样放进 withArchiveLock。
+  - 告诉领导的消息、清掉计划标记、drop 请求的顺序不变。
+- 测试（测试成员）：
+  - restore.sh:127 的断言不放宽；把 `sleep 3` 换成按条件等待：等 teams.json 里 **id 为这个团队**的记录 `paused === true`（现在用 `const [team]` 取第一条，改成按 id 找），最多 20 秒。
+  - 新增回归用例：暂停的同时在后台反复跑 `team.mjs save`（如 10 次、每次间隔 0.1 秒），暂停后这条记录仍是 `paused: true` 且成员 3 个。先在旧代码上确认会失败（或至少能复现覆盖；Linux 上若复现不了，在 saveTeams 里不能加延迟——就照实说明）。
+- 相关检查：syntax.sh、restore.sh、team.sh、test.sh、git diff --check。
+
+# 设计：macOS 上 layout.sh 侧边栏只剩 1 列（领导 #1291，run 50385672762）
+- 现象：layout.sh:70 期望 204x50、侧边栏 10 列，实际侧边栏 1x49，成员占了其余 202 列。
+- 根因（产品）：size.mjs `arrangeTeam` 在窗口尺寸变了之后，会把侧边栏设回 `@agent_msg_arranged` 里记下的旧宽度 `before`，用来撤销 tmux 改窗口大小时分给或拿走侧边栏的那部分宽度。但窗口很窄（18 列）时，daemon 每 3 秒一次的排版正好碰上，记下的是被挤扁的宽度 `sidebar=1`。窗口再变宽后，侧边栏进程的 restoreWidth 先把宽度设回（真实情况是 36，测试里用 `resize-pane -x 10` 模拟）。daemon 下一次排版时看到宽度和 before=1 不同，就把侧边栏又设回 1。restoreWidth 已经清掉了 squeezed 标记，不会再设一次，侧边栏就一直是 1 列。macOS 慢，窄窗口这一段更容易碰上 daemon 的那次排版，所以只在 macOS 出现。在 Linux 上让测试先等 daemon 排过 18x50 的窗口，就 100% 复现，输出和 CI 完全一样。用户把终端拉得很窄，3 秒后再拉宽，也会碰到。
+- 修法（产品，研发）：
+  1. size.mjs 导出 `SQUEEZED_WIDTH = 12`：侧边栏窄于它，就是被窄窗口挤扁的。
+  2. `arrangeTeam` 只在 `before >= SQUEEZED_WIDTH` 时才设回 before；被挤扁的宽度不设回，宽度交给侧边栏自己的 restoreWidth。
+  3. sidebar.mjs `restoreWidth` 里的 `width < 12` 改用从 size.mjs 导入的 `SQUEEZED_WIDTH`，两处用同一个阈值。在 size.mjs 开头的说明和 `arrangeTeam` 的注释里写明原因。
+- 测试（测试成员，tests/layout.sh）：
+  - 断言不放宽。把窗口拉回 204 之前（`client resize-window -x 204 -y 50` 那行之前），先按条件等待 `@agent_msg_arranged` 以 `18x50` 开头，最多 8 秒。这样 daemon 一定排过挤扁的窗口，把原来偶发的情况变成每次都会发生。
+  - 在等到 `@agent_msg_arranged` 含 `204x50` 的循环之后、`resize-pane -x 36` 之前，再加一次 `check_grid work:small 4 204x50 attached 10`。daemon 排版之后侧边栏也必须仍是 10。
+  - 先在旧代码上确认新用例会失败。
+- 相关检查：syntax.sh、layout.sh 连跑 3 次、restore.sh（它先跑 layout.sh）、git diff --check。
+
+# 设计：第十四轮 CI 的两处失败（领导 #1333，run 50396506835）
+## 1. Real install (Ubuntu)：第二次 `--update` 后 agy 的 mtime 变了
+- 结论：不是产品问题，是两次运行之间官方正好发布了新版本。
+  - 第一次安装（21:56:07）下载了 123.7M 的包，装好后 `agy --version` 是 1.6.0（compare-versions 那张表里也是 1.6.0）。
+  - 第二次运行（22:02:12）下载了 124.9M。现在的官方清单（AGY_MANIFEST_URL，查了 12 次都一样）是 1.6.1，它的包正好 124.904 MiB；在不联网的容器里运行这个包里的程序，`--version` 输出 1.6.1。
+  - 所以第二次运行时清单已经是 1.6.1，release_is_current 拿 1.6.1 和已装的 1.6.0 比较，判为需要更新，这是对的。“健康且最新就跳过”没有被违反。
+- 不改产品，也不改比较断言。重跑一次就会通过：现在两次运行都会拿到 1.6.1。
+- 可选、需要领导或用户决定：把断言细化成“二进制变了，就必须是 `--version` 也变了”，以后正好碰上发布时不再误报。这会放松对“发布当天重复下载”的检查，所以先不做。
+
+## 2. macOS team 组：evolve.sh 没有任何 fail 消息就以 1 退出
+- 定位：CI 的 team 组按顺序跑 team、restore、integration、background、evolve。日志里 background 打印 passed 之后就没有 evolve 的输出，2 分钟后退出码 1。Ubuntu 上 evolve.sh 要跑 1 分 40 秒，所以是 evolve.sh 中途被 `set -e` 悄悄结束了。
+- 最可能的一行：evolve.sh:268 `styled="$(t capture-pane -ept "$button" | grep -F '🌱')"`。
+  - 前面 258–260 行关掉侧边栏再重开（`msg sidebar` 两次），然后 `button="$(sidebar)"`，没有等新侧边栏画出来。
+  - `gone 'pending'` 在屏幕还是空白时也会立即通过。
+  - 这时截屏里没有 🌱，grep 返回 1。这是一个赋值，所以 `set -e` 直接结束脚本，不打印任何东西。
+  - macOS 上侧边栏重启慢，所以只在 macOS 出现。
+- 修法（测试成员）：
+  1. evolve.sh 第 260 行 `button="$(sidebar)"` 之后加 `wait_sidebar '🌱'`，和 232–233 行一样，先等新侧边栏画出来，再拒绝规则和检查。
+  2. 第 268 行改成 `grep -F '🌱' || true`，没有匹配时由下一行的断言带着内容失败，不再悄悄退出。断言本身不变。
+  3. team-fixture.bash 加 `trap '...' ERR`：被 `set -e` 结束时打印“脚本名: line N: exit S”，所有用 fixture 的测试以后都不会再悄悄失败。只是诊断。
+- 相关检查：syntax.sh、evolve.sh 连跑 3 次、background.sh、git diff --check。
+
+# 设计：第十五轮 CI 的两处 macOS 失败（领导 #1355，run 50402364081）
+## 1. restore.sh:203 “the work tree was not made again”
+- 根因（产品，竞争）：team.mjs `restore` 对每个成员并行调用 `ensureWorktree`（`Promise.all(saved.members…)`）。隔离组的架构和开发共用同一个工作区，于是两份 `git worktree prune` 和 `git worktree add` 同时跑在同一个仓库、同一个路径上：一个的 prune 会删掉另一个刚登记、还没检出完的工作区，另一个的 add 又因为路径已登记而失败。两个错误都被 `.catch(() => {})` 吞掉，结果目录不完整或没有。在 Linux 上用纯 git 复现：两份 prune+add 并行跑 30 次，有 2 次文件缺失；macOS 慢，更容易碰上。
+- 修法（研发，team.mjs）：`restore` 先把成员的 worktree 规格去重，再用 `for … of` 依次 `await ensureWorktree(spec)`，不再并行。`ensureWorktree` 本身不变。
+- 测试：restore.sh:203 的断言不变。这个竞争在 restore.sh 里只是偶发，不加新用例；修复后它就是确定的了。
+
+## 2. sidebar.sh:255 “the sidebar process … is left after kill-session”
+- 现象：新会话 four 里刚打开的侧边栏，kill-session 之后 15 秒进程还在。前面同一脚本里 kill-window、close.sh、q 三种关法都通过了。
+- 侧边栏退出靠三条路：SIGHUP 时 paneGone() 为真就 quit；stdout 写失败时同样检查；refresh 每轮开头连续 3 轮 tmux 失败就检查。stdin 结束或出错没有处理。
+- 本机（Linux）试验：kill-session 时 SIGHUP 在 tmux 删掉窗格之后才到，paneGone() 为真，进程立即退出。本机把 CPU 占满跑 sidebar.sh，也没能复现。
+- 推断的 macOS 差别（没有 macOS 机器，未证实）：本机再试：忽略 SIGHUP 时，kill-session 后 stdin 触发 'end'，没有处理器，进程一直活着。所以侧边栏实际上只靠 SIGHUP 那一次检查退出。
+  - 如果 macOS 上 SIGHUP 到达时窗格还在（和 Linux 的顺序不同），paneGone() 为假，这次 SIGHUP 就被忽略。
+  - 剩下只有 refresh：刚启动的第一轮要跑 `agent-msg list --all`、loadMachines、daemon hosts，每个最长 20 秒，期间不会开始下一轮。所以 15 秒内没有任何路径让它退出。
+  - 真实用户关掉会话后，也会留下孤儿 node 进程。
+- 修法（产品，研发，sidebar.mjs）：
+  1. `process.stdin.on("end")` 和 `process.stdin.on("error")`：都执行 `if (await paneGone()) quit();`。终端不在了，读就会结束，这一条不依赖信号顺序。
+  2. SIGHUP：paneGone() 为假时，每 0.5 秒再查一次，最多 10 次（5 秒），窗格不在了就 quit。客户端离开时也会收到 SIGHUP，那时窗格一直在，多查几次也无妨。
+  3. 不改 refresh 的超时。
+- 测试（测试成员，sidebar.sh）：断言不变（15 秒内必须退出）。wait_ended 失败时多打印 `ps -o pid,ppid,stat,etime,args -p $pid`，下次 macOS 再失败时能看出进程状态。
+- 相关检查：syntax.sh、sidebar.sh 连跑 3 次、test.sh（它调用 sidebar.sh）、git diff --check。
+- 补充（本机满载跑 sidebar.sh 第 4 次失败在 152 行 “the sidebar ended after clients attached and detached”，pid 变了）：
+  - 本机试过，tmux 对不存在的窗格 `display-message -p -t %99` 返回空输出、退出码 0。所以 `run` 返回 null，说明的是 tmux 命令本身失败了（负载下超时或启动失败），不是窗格不在了。
+  - 现在 paneGone() 把 null 也当成“不在了”。客户端离开时的 SIGHUP 碰上一次失败的查询，侧边栏就会误退出。
+  - 因此 quitWhenGone 只在查询成功、且结果显示窗格不在或已不是这个进程时才 quit。查询失败（null）就继续按 0.5 秒重查，10 次都失败（tmux 服务器多半已经没了）才 quit。refresh 里连续 3 轮失败再查的逻辑不变。

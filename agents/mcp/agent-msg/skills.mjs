@@ -255,7 +255,7 @@ async function propose(pane) {
   round.proposals = [...(round.proposals ?? []), skill.id];
   saveRound(round);
   const hints = [skill.dangers.length && `the card shows ${skill.dangers.map(({ step }) => `step ${step}`).join(", ")} in red`, skill.similar.length && `it is much like ${skill.similar.join(", ")}; the user is told to consider extending it`].filter(Boolean);
-  console.log(`Skill ${skill.id} (${name}) proposed. The user decides in AI中心; only then is it written, and only members opened after that get it.${hints.length ? ` Note: ${hints.join("; ")}.` : ""} ${MAX_PROPOSALS - round.proposals.length} more may be proposed for this round.`);
+  console.log(`Skill ${skill.id} (${name}) proposed. The user decides in AI Hub; only then is it written, and only members opened after that get it.${hints.length ? ` Note: ${hints.join("; ")}.` : ""} ${MAX_PROPOSALS - round.proposals.length} more may be proposed for this round.`);
 }
 
 function overLimit(skills, skill) {

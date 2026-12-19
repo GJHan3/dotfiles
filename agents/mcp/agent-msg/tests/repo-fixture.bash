@@ -18,9 +18,11 @@ fi
 source_dir="$(cd "$source_dir" && pwd -P)"
 revision="$(git -C "$source_dir" symbolic-ref --short HEAD || git -C "$source_dir" rev-parse HEAD)"
 TEST_DIR="$(cd "$(mktemp -d /tmp/agent-repo.XXXXXX)" && pwd -P)"
+unset AGENT_MSG_REPO_WORKSPACES AGENT_MSG_LOW_SPACE
 unset TMUX TMUX_PANE CODEX_HOME CLAUDE_CONFIG_DIR BR2_DL_DIR BR2_CCACHE_DIR REPO_URL REPO_REV
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 export HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/config" XDG_CACHE_HOME="$TEST_DIR/cache"
+export CLAUDE_CONFIG_DIR="$HOME"
 export AGENT_MSG_STATE_DIR="$TEST_DIR/state" AGENT_MSG_SELF_CHECK=0 GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
 export PATH="$TEST_DIR/bin:$PATH"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$AGENT_MSG_STATE_DIR" "$TEST_DIR/bin"
@@ -140,11 +142,24 @@ wait_for() {
   done
   fail "'$1' did not appear: $(view)"
 }
+# A resize or a new card can move the target between drawing and clicking.
+# Use the last sample even if the screen keeps changing for ten seconds.
+stable_view() {
+  local previous current i
+  current="$(view)" || return 1
+  for ((i=0; i<50; i++)); do
+    previous="$current"
+    sleep 0.2
+    current="$(view)" || return 1
+    [[ "$current" == "$previous" ]] && break
+  done
+  printf '%s\n' "$current"
+}
 # Send SGR mouse events in pane coordinates. Pick the left action or the button on the right.
 click() {
   local y x=3
   wait_for "$1"
-  y="$(view | awk -v text="$1" 'index($0,text) {print NR; exit}')"
+  y="$(stable_view | awk -v text="$1" 'index($0,text) {print NR; exit}')"
   [[ -n "$y" ]] || fail "missing row: $1"
   # The pages are laid out in at most 80 columns: the right side ends at min(width - 1, 79).
   if [[ "${2:-}" == right ]]; then x="$(t display-message -p -t "$sidebar" '#{pane_width}')"; x=$((x - 1 < 79 ? x - 3 : 77)); fi
@@ -163,18 +178,21 @@ at_widths() { # <what>: at 36, 26 and 60 columns, then as wide as before
   for width in 36 26 60; do
     t resize-pane -t "$sidebar" -x "$width"
     aligned "$1 at $width columns"
-    if [[ "$width" == 36 && "$(view)" == *'📦 repo 工作区'*'🪞'* ]]; then
-      rows="$(view | awk '/📦 repo 工作区/ { start = NR } /🪞/ && start { print NR - start; exit }')"
-      ((rows <= 4)) || fail "the repo workspace takes $rows rows with its note at 36 columns: $(view)"
+    # At 36 columns the repo row, its folder in one row and at most a warning about space, and
+    # then the mirror: no more than 4 rows from 📦 to 🪞. An error there is shown whole.
+    if [[ "$width" == 36 && "$(view)" == *'📦 Repo workspace'*'🪞'* && "$(view | sed -n '/📦 Repo workspace/,/🪞/p')" != *'❌'* ]]; then
+      rows="$(view | awk '/📦 Repo workspace/ { start = NR } /🪞/ && start { print NR - start; exit }')"
+      ((rows <= 4)) || fail "the repo workspace takes $rows rows before the mirror at 36 columns: $(view)"
     fi
+    if [[ -n "${2:-}" ]]; then "$2" "$width"; fi
   done
   t resize-pane -t "$sidebar" -x 112
   sleep 1
 }
 # A new repo team starts isolated even when no mirror has been chosen.
 expect_repo_default() {
-  wait_for '📦 repo 工作区'
-  expect "default repo isolation" "$(view | grep -F '📦 repo 工作区')" '🟢 on'
+  wait_for '📦 Repo workspace'
+  expect "default repo isolation" "$(view | grep -F '📦 Repo workspace')" '🟢 on'
 }
 proposal() {
   local output
@@ -183,22 +201,50 @@ proposal() {
   expect "proposal" "$output" "Nothing is open yet"
   sidebar="$(t list-panes -t "$2" -F '#{@agent_msg_sidebar} #{pane_id}' | awk '$1==1 {print $2}')"
   t resize-pane -t "$sidebar" -x 112
-  wait_for "组队申请 $1" # the companion proposal of the integration team may be listed already
+  wait_for "New team $1" # the companion proposal of the integration team may be listed already
   click 'Review' right
   expect_repo_default
-  [[ "$(view)" != *'git 独立工作区'* ]] || fail "git isolation in a repo workspace"
+  [[ "$(view)" != *'git worktree'* ]] || fail "git isolation in a repo workspace"
   wait_for '🪞'
-  wait_for '.xml @ main' # default.xml, or boards/foo.xml at the end
+  [[ "$(view)" != *'.xml @ main'* ]] || fail "old manifest row still visible"
   [[ "$(view)" != *file://* ]] || fail "the URL of the manifest is shown: $(view)"
+}
+# Click a particular button when multiple rows or buttons share the same text.
+click_action() {
+  local place
+  place="$(stable_view | MODULE="$PROGRAM_DIR/markdown.mjs" ROW="$1" ACTION="$2" node --input-type=module -e '
+    import fs from "node:fs";
+    const {widthOf} = await import(process.env.MODULE);
+    const rows = fs.readFileSync(0, "utf8").split("\n");
+    const row = rows.findIndex(line => line.includes(process.env.ROW) && line.includes(process.env.ACTION));
+    const index = rows[row]?.indexOf(process.env.ACTION);
+    if (row < 0 || index < 0) process.exit(1);
+    console.log((widthOf([["text", rows[row].slice(0,index)]]) + 1) + ";" + (row + 1));
+  ')" || fail "no $2 on $1: $(view)"
+  t send-keys -t "$sidebar" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+  sleep 0.3
 }
 select_mirror() {
   click '🪞'
-  wait_for '🪞 选 repo 镜像'
+  wait_for 'Use this'
   click 'Leader dir'
   click '🔼 ..'
   click "📁 $1"
   click 'Use this' right
-  wait_for '📦 repo 工作区'
+  wait_for '📦 Repo workspace'
+}
+# Keep any mirror, access and other preferences while changing the workspace setting.
+set_repo_root() {
+  mkdir -p "$XDG_CONFIG_HOME/agent-msg"
+  node - "$XDG_CONFIG_HOME/agent-msg/team.json" "$1" <<'JS'
+const fs = require("node:fs");
+const [file, path] = process.argv.slice(2);
+const settings = fs.existsSync(file) ? require(file) : {};
+settings.repo ??= {};
+if (path) settings.repo.workspaces = path;
+else delete settings.repo.workspaces;
+fs.writeFileSync(file, JSON.stringify(settings));
+JS
 }
 snapshot() {
   cat "$leader/.repo/manifest.xml"
@@ -209,6 +255,12 @@ snapshot() {
   done
 }
 named() { t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n "s/ $1\$//p"; }
+check_cache() {
+  local args="$TEST_DIR/args-$(named "$1")"
+  [[ "$(sed -n '1p' "$args")" == "$2" && "$(sed -n '2p' "$args")" == "$3" ]] ||
+    fail "wrong cache for $1: $(head -2 "$args")"
+  [[ -d "$2" && -d "$3" ]] || fail "missing cache directories"
+}
 check_dir() {
   local pane
   pane="$(named "$1")"
