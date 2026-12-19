@@ -135,6 +135,9 @@ async function checkFiles(top, run, files) {
     if (file.startsWith("/") || file.startsWith("-") || file.startsWith(":")) refuse(`文件名不能以 /、- 或 : 开头：${shown}`);
     if (/[*?[\0\\]/.test(file)) refuse(`文件名不能含 * ? [ \\ 或空字符：${shown}`);
     if (file.split("/").includes("..")) refuse(`文件名不能含 ..：${shown}`);
+    // Git on macOS (core.precomposeunicode) gives names back composed (NFC); one written decomposed
+    // would not match them in checks 4 and 5, nor when the index is put back.
+    if (process.platform === "darwin" && file !== file.normalize("NFC")) refuse(`文件名要用组合形式（NFC）：${shown}`);
     const path = posix.normalize(file).replace(/\/+$/, "");
     const parts = path.split("/");
     if (!path || path === "." || parts.includes("..") || parts.includes(".")) refuse(`文件名不对：${shown}`);
@@ -182,8 +185,9 @@ function checkMessage(message) {
 // Returns a function that writes the index entries of paths back as they are now.
 async function indexKeeper(run, paths) {
   const listed = await gitOk(run, ["ls-files", "-s", "-z", "--", ...paths], "读不出暂存区的条目");
-  const format = (await gitOk(run, ["rev-parse", "--show-object-format"], "读不出对象格式")).trim();
-  const none = "0".repeat(format === "sha256" ? 64 : 40);
+  // An object name of zeros as long as HEAD's (40 for SHA-1, 64 for SHA-256): rev-parse
+  // --show-object-format would need git 2.25 or later.
+  const none = "0".repeat((await gitOk(run, ["rev-parse", "--verify", "HEAD"], "读不出 HEAD")).trim().length);
   const entries = new Map(); // path -> "<mode> <object> <stage>\t<path>", stage 0, as check 3 allows no conflicts
   for (const record of listed.split("\0").filter(Boolean)) entries.set(record.slice(record.indexOf("\t") + 1), record);
   const info = paths.map((path) => entries.get(path) ?? `0 ${none}\t${path}`);
