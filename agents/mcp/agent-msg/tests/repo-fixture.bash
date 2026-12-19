@@ -23,7 +23,7 @@ unset TMUX TMUX_PANE CODEX_HOME CLAUDE_CONFIG_DIR BR2_DL_DIR BR2_CCACHE_DIR REPO
 [[ "$(uname)" == Darwin ]] && export LC_ALL=en_US.UTF-8 || export LC_ALL=C.UTF-8
 export HOME="$TEST_DIR/home" XDG_CONFIG_HOME="$TEST_DIR/config" XDG_CACHE_HOME="$TEST_DIR/cache"
 export CLAUDE_CONFIG_DIR="$HOME"
-export AGENT_MSG_STATE_DIR="$TEST_DIR/state" AGENT_MSG_SELF_CHECK=0 GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
+export AGENT_MSG_STATE_DIR="$TEST_DIR/state" AGENT_MSG_SELF_CHECK=0 GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 AGENT_MSG_NO_INTEGRATION_OFFER=1
 export PATH="$TEST_DIR/bin:$PATH"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$AGENT_MSG_STATE_DIR" "$TEST_DIR/bin"
 t() { tmux -u -L "${TEST_DIR##*/}" -f /dev/null "$@"; }
@@ -122,6 +122,8 @@ claude() {
 RC
 export NODE_LIB="$node_lib" FAKE_AGENT="$PROGRAM_DIR/tests/fake-agent.mjs"
 t new-session -d -s work -x 240 -y 90 -c "$leader" 'exec /bin/bash -ic claude'
+# No companion proposal of the integration team: its card would get in the way of the clicks.
+t set-environment -g AGENT_MSG_NO_INTEGRATION_OFFER 1
 t set-option -g default-shell /bin/bash
 screen new-session -d -s screen -x 240 -y 92 "unset TMUX; exec tmux -u -L '${TEST_DIR##*/}' attach -t work"
 msg() {
