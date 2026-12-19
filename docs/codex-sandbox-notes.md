@@ -198,6 +198,7 @@
 - 隐藏：上面九处，所以 SSH、gh 推送会失败，Codex 和 Claude 的登录凭据也读不到。
 - 去掉：名字含 TOKEN、SECRET、KEY 的环境变量。
 - 没放开：`.git` 仍然只读，提交仍然会走审核。
+- 没放开：Claude 的登录（`~/.claude`、`~/.claude.json`）读不到，沙箱里跑真实 `claude` 会认证失败。`tests/real-agents.sh` 的 Claude 部分和其他用真实 Claude 的命令只能出沙箱，仍会走审核（集成验证 #1448 指出）。
 - 没挡住：
   - 任意网络访问；
   - 名字不含这三个词的秘密变量；
