@@ -148,6 +148,7 @@
     - 环境变量：沙箱里的命令拿不到名字含 TOKEN、SECRET、KEY 的变量（不分大小写），包括 `CLAUDE_CODE_MESSAGING_TOKEN`。agent-msg 自己的 `AGENT_MSG_*` 不受影响。名字里不含这几个词的秘密挡不住。
     - 仍然拒绝：写 `~/.ssh`、`~/.codex`、`~/.zsh.secrets`、`~/.claude*` 和 `~/.local/state/agent-msg`（团队工作区除外）。
     - `.git` 仍然只读：`git commit` 每次都要出沙箱，所以提交仍会走审核。
+    - 读不到 Claude 的登录：`~/.claude` 和 `~/.claude.json` 都藏起来了，沙箱里跑真实 `claude` 会认证失败。`tests/real-agents.sh` 的 Claude 部分，以及其他要用真实 Claude 的命令，只能出沙箱，所以仍会走审核。
     - 实验记录和证据见 `docs/codex-sandbox-notes.md`。
   - Codex 在一个 git 项目里第一次打开时，仍会问一次是否信任这个目录，要你确认；它会记住，以后在这个项目里不再问，恢复团队时也不问。
   - Claude 在上级目录里信任过一次就不再问，例如先在 `~/workspace` 里打开一次 Claude 并选择信任，那下面的项目都不问了。主目录 `~` 的信任只当次有效，不算。
