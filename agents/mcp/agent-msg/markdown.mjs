@@ -30,7 +30,7 @@ export function plainColors() {
 if (plain) plainColors();
 
 // Checked against tmux 3.8.
-const wide = /[\u2329\u232a\u2630-\u2637\u268a-\u268fᄀ-ᅟ⺀-꓏가-힣豈-﫿︰-﹯＀-｠￠-￦\u{20000}-\u{3fffd}\ufe0f]|\p{Emoji_Presentation}|\p{Emoji_Modifier_Base}|\p{RI}{2}/u;
+const wide = /[\u2329\u232a\u2630-\u2637\u268a-\u268fᄀ-ᅟ⺀-꓏가-힣\uF900-\uFAFF︰-﹯＀-｠￠-￦\u{20000}-\u{3fffd}\ufe0f]|\p{Emoji_Presentation}|\p{Emoji_Modifier_Base}|\p{RI}{2}/u;
 const segmenter = new Intl.Segmenter();
 // What a reader sees as one character: an emoji can be several code points.
 const characters = (text) => (/^[\x20-\x7e]*$/.test(text) ? [...text] : Array.from(segmenter.segment(text), ({ segment }) => segment));
