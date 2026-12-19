@@ -147,7 +147,7 @@
       `~/.codex` 不能整个藏起来：沙箱的 helper 在 `~/.codex/tmp` 里，藏了就启动不了。所以它的会话记录、history 等仍能读到，但不能写。
     - 环境变量：沙箱里的命令拿不到名字含 TOKEN、SECRET、KEY 的变量（不分大小写），包括 `CLAUDE_CODE_MESSAGING_TOKEN`。agent-msg 自己的 `AGENT_MSG_*` 不受影响。名字里不含这几个词的秘密挡不住。
     - 仍然拒绝：写 `~/.ssh`、`~/.codex`、`~/.zsh.secrets`、`~/.claude*` 和 `~/.local/state/agent-msg`（团队工作区除外）。
-    - `.git` 仍然只读：`git commit` 每次都要出沙箱，所以提交仍会走审核。
+    - `.git` 仍然只读：在 shell 里 `git commit` 每次都要出沙箱，会走审核。所以 Codex 成员改用 agent-msg 的 `commit` 工具提交（见下面的“commit 工具”），简报里也这样告诉它们。
     - 读不到 Claude 的登录：`~/.claude` 和 `~/.claude.json` 都藏起来了，沙箱里跑真实 `claude` 会认证失败。`tests/real-agents.sh` 的 Claude 部分，以及其他要用真实 Claude 的命令，只能出沙箱，所以仍会走审核。
     - 实验记录和证据见 `docs/codex-sandbox-notes.md`。
   - Codex 在一个 git 项目里第一次打开时，仍会问一次是否信任这个目录，要你确认；它会记住，以后在这个项目里不再问，恢复团队时也不问。
@@ -400,7 +400,35 @@
 
 ## 命令
 
-agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan`、`write_retro`、`propose_rule` 和 `propose_skill` 使用，平时不需要手动输入命令。
+**commit 工具**：让 Codex 成员不经审核就能提交到自己团队的分支。
+- 为什么：Codex 沙箱里 `.git` 只读，在 shell 里 `git commit` 每次都要走审核。MCP 服务由 Codex 在沙箱外启动，调用 MCP 工具不走审核（实验见 `docs/codex-sandbox-notes.md` 的“#1457 MCP 审批”）。所以由 MCP 服务代为提交。
+- 参数：
+  - `files`：1 到 200 个，相对团队工作区的路径，只提交这些文件。工作区里其他改动不提交。
+  - `message`：原样作为提交信息，署名行由调用的 agent 自己写。
+  - 没有 `from`。
+  - 成功时回复 `Committed <短号> on <分支>` 和 `git show --stat`。
+- 只为调用者自己：
+  - 调用者的 pane 只从进程关系判定：MCP 服务是 Codex 的子进程，往上找到所在的 pane。不看调用者说的话。
+  - `--from` 一律拒绝；环境里的 `TMUX_PANE` 和找到的 pane 不一致也拒绝；找不到 pane 也拒绝。
+  - 只提交到这个 pane 记录的团队工作区和分支。
+- 拒绝时什么都不改，回复以 `NOT COMMITTED:` 开头，写明原因：
+  - 不在有独立 git 工作区的团队里，或者是 repo 工作区（多项目，暂不支持）；
+  - HEAD 不在分支上，或者不是团队记录的分支，或者不是 `team/…` 分支；
+  - 有进行中的 merge、rebase、cherry-pick、revert，或者有冲突文件；
+  - 文件名以 `/`、`-`、`:` 开头，含 `*?[\` 或 `..`，在 `.git` 里，所在目录经符号链接指向工作区外，是目录，或者没有改动；
+  - 暂存区里有不在 `files` 里的文件（可能是别人加的）；
+  - `core.hooksPath` 指向工作区里（成员能改那里的 hook）；
+  - 提交信息为空，或超过 10000 字。
+- 怎么提交：
+  - 环境里的 `GIT_*` 全部去掉，再加 `GIT_LITERAL_PATHSPECS=1`，所以文件名不会被当成通配或特殊写法。
+  - 执行 `git add -- <文件>` 和 `git commit -F - --no-edit -- <文件>`，不经 shell，不加 `-a`、`--amend`、`--author`、`--no-verify`。
+  - hook 照常运行。作者是 git 配置里的用户（因为 `GIT_AUTHOR_*` 也去掉了）。
+  - 不信任工作区里的 `.git` 文件：从团队记录的仓库找到 `<仓库>/.git/worktrees/` 下属于这个工作区的目录，之后每次 git 都带 `--git-dir=<那个目录> --work-tree=<工作区>`。工作区的 `.git` 不再指向那里时拒绝（“工作区的 .git 被改过”）。
+  - `git add` 前先记下这些文件原来的暂存条目（`git ls-files -s`）。hook 拒绝等原因导致 `git add` 或 `git commit` 失败时，用 `git update-index --index-info` 原样写回：事先暂存的中间版本不会丢，原来不在暂存区的文件会被移出。其他文件的条目不动。然后原样转出 git 的输出。
+  - 它从不推送、合并、rebase、amend 或 reset。
+- 注意：MCP 服务在沙箱外，有你的全部权限，所以上面这些检查是唯一的防线。
+
+agent 通过 MCP 工具 `list_agents`、`send_message`、`propose_team`、`list_experts`、`update_team_plan`、`write_retro`、`propose_rule`、`propose_skill` 和 `commit`（Codex 成员提交用）使用，平时不需要手动输入命令。
 
 | 命令 | 作用 |
 |---|---|

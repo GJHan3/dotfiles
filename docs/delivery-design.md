@@ -737,3 +737,85 @@ Claude 2.1.352：
 - 环境变量：用 `-c shell_environment_policy.exclude=[…]`（或该版本等价的键）把 `CLAUDE_CODE_MESSAGING_TOKEN` 及名字含 TOKEN/SECRET/KEY 的变量从沙箱命令的环境里去掉；先实验确认生效且不影响 agent-msg 测试（测试脚本自己设的 AGENT_MSG_* 不能被去掉）。做不到就在 docs/agent-msg.md 写明“这个令牌能读到、也能发出去”。
 - 接口不变：`codexSandboxArgs()` 无参数，返回 argv 数组。
 - 验证：研发用 `codex sandbox -P` 复测拒绝项（新增五项）和 tmux 通过；再用真实 Codex 跑一次 layout.sh，附 rollout 证据。测试更新断言，跑 syntax.sh、team.sh、restore.sh。
+
+# 任务 #1457：Codex 成员通过 agent-msg 的 MCP 工具提交（方案 A）
+
+## 背景
+- #1414 之后 Codex auto 成员的 tmux 测试不再审核，但 worktree 的 .git 在领导仓库里，沙箱内只读，`git commit` 每次都要出沙箱、走审核。
+- MCP 服务 `agent-msg mcp`（mcp.mjs）由 Codex 在沙箱外启动；若调用 MCP 工具不走审核，就可以由它代为提交。
+- 基于 f6b8e9b（本分支 HEAD e82b0ee 在其上，只多一个文档提交）。
+
+## 目标 / 不做的事
+- 目标：新 MCP 工具 `commit`，只能把列出的文件提交到调用者自己团队的分支。
+- 不做：push、merge、rebase、amend、reset、改作者、改其他分支或 main；repo 工作区（kind=repo，多项目）暂不支持，调用时拒绝并说明；不放开沙箱里的 .git。
+
+## 第一步：实验（研发，最关键，失败就停）
+- 私有 tmux，真实 Codex 0.177.4、真实 ~/.codex，`--approve-for-me` + `codexSandboxArgs()`，并让它连一个 agent-msg MCP 服务（用本分支的 mcp.mjs，可经 `-c mcp_servers.<名>.command=…` 指定，不改 config.toml）。让它调用一个只读工具（list_agents）和一个有写入的工具（如向测试 pane 发 notice）。
+- 观察：屏幕是否出现批准框或 `Reviewing approval request`；rollout 里该调用的记录（是否有审批/guardian 相关字段）。
+- 若会走审核：查 0.177.4 有无对单个 MCP 服务或工具免审批的 `-c` 设置（如 `mcp_servers.<名>.…approval…`、tool 级 annotations 影响），逐个试；都不行 → 停下回架构，任务转方案 B。
+- 顺带确认：MCP 服务进程的环境里有没有 TMUX/TMUX_PANE，以及 find_self 的祖先进程回溯能否找到调用者 pane（记录结果，决定下面“调用者”的实现）。
+- 结果写进 docs/codex-sandbox-notes.md 新一节“#1457 MCP 审批”。
+
+## 第二步：接口（实验通过后实现）
+### mcp.mjs（工具定义 + 转发，只加这一段）
+```
+name: "commit"
+description: 只把 files 提交到你自己团队的分支，在沙箱外执行；Codex 成员用它代替 git commit。
+inputSchema: { files: string[] (1–200 个，工作区相对路径), message: string (非空，原样作为提交信息，署名行由调用者写) }
+additionalProperties: false；不接受 from。
+annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+转发：run(["commit"], JSON.stringify({ files, message }))
+```
+### agent-msg.sh
+- 子命令 `commit`：`--from` 一律拒绝（“commit 只能由调用者自己的 pane 发起”）；SELF 必须来自 TMUX_PANE 或祖先回溯，不能来自 FROM；然后 `exec node commit.mjs "$SELF"`，stdin 透传 JSON。
+- PROGRAM_FILES 加 commit.mjs；common.mjs 的 PROGRAM 列表同理。
+### commit.mjs（新模块，全部逻辑在这里）
+`node commit.mjs <pane>`，stdin `{files, message}`；成功退出 0，stdout：`Committed <短号> on <分支>` + `git show --stat --format=… HEAD`；拒绝退出 1，stderr 一行中文原因，开头 `NOT COMMITTED:`。
+检查顺序（任一不满足就拒绝，不改任何东西）：
+1. pane 的 `@team_worktree` 存在、kind 不是 repo、path 是目录；cwd 固定为该 path。
+2. `git symbolic-ref HEAD` 成功（非 detached），且等于记录里的 branch，且以 `refs/heads/team/` 开头。
+3. 没有进行中的 merge/rebase/cherry-pick/revert（MERGE_HEAD、REBASE_HEAD、rebase-merge/、rebase-apply/、CHERRY_PICK_HEAD、REVERT_HEAD，按 `git rev-parse --git-path` 找），`git diff --name-only --diff-filter=U` 为空。
+4. files 每一项：字符串、非空、不以 `/` 或 `-` 开头、不含 `*?[` 和 `\0`、不以 `:` 开头；`path.normalize` 后不含 `..` 段、不是 `.git` 或 `.git/…`（任意一段叫 `.git` 都拒绝）；父目录 realpath 在工作区内（最后一段不跟随符号链接）；该路径在工作区有改动（`git status --porcelain -- <file>` 非空），否则拒绝“没有改动”。
+5. 暂存区：`git diff --cached --name-only` 里有不在 files 中的路径 → 拒绝，列出这些路径（“暂存区里有别人加的文件”）。
+6. hooks：有效的 `core.hooksPath` 若解析到工作区内（成员在沙箱里能写的地方）→ 拒绝；否则 hooks 照常运行（它们在 .git 里，沙箱写不了）。
+7. message：非空、不超过 10000 字符。
+执行：环境去掉所有 `GIT_*` 后加 `GIT_LITERAL_PATHSPECS=1`；`git add -- <files>`，`git commit -F -`（stdin 给 message）`--no-edit -- <files>`（不加 -a/--amend/--author/--no-verify/-n）。commit 失败（hook 拒绝等）原样转出 git 的输出，退出 1。
+### team 简报
+- Codex 成员（只对 codex，所有权限）的简报加一句：“提交用 agent-msg 的 commit 工具（列出你改的文件和提交信息），不要在 shell 里 git commit。”Claude 成员不加。研发找到简报文字所在位置（team.mjs 或 roles.mjs），只加这一句。
+### 文档
+- docs/agent-msg.md：commit 工具的用途、参数、拒绝条件、它在沙箱外运行这一点。
+
+## 第三步：测试（测试，只改 tests/；卡审核超过 5 分钟按领导要求 Esc，改由研发跑）
+- 新 tests/commit.sh（私有 tmux、临时仓库和团队 worktree，fake agent pane 设好 @team_worktree）：
+  - 成功：只提交列出的文件；工作区另有未列出的改动时不被提交；输出含提交号和 stat。
+  - 拒绝：detached HEAD；分支与记录不符；分支是 main；有 MERGE_HEAD；有冲突文件；路径含 `..`、绝对路径、`.git/…`、通配、`:` 开头、`-` 开头；符号链接父目录指向工作区外；没有改动；暂存区有别人的文件；core.hooksPath 指向工作区；空 message；`--from` 调用；pane 没有 @team_worktree；repo 工作区。每种拒绝后 HEAD 和其他分支、main 都不变。
+  - MCP：通过 mcp.mjs 的 tools/list 能看到 commit，tools/call 转发成功。
+- 只跑：syntax.sh、commit.sh、team.sh（简报改了）；真实 Codex 用 commit 工具提交一次（研发第一步的脚本可复用），附 rollout 证据：无 Reviewing、无 require_escalated。
+
+## 分工
+| 成员 | 文件 |
+|---|---|
+| 架构 | docs/delivery-design.md |
+| 研发 | commit.mjs（新）、mcp.mjs（commit 一段）、agent-msg.sh（commit 子命令、PROGRAM_FILES）、common.mjs（PROGRAM）、简报所在文件（一句）、docs/agent-msg.md、docs/codex-sandbox-notes.md |
+| 测试 | agents/mcp/agent-msg/tests/ |
+
+## 完成标准
+- 实验证据：Codex 调用 agent-msg MCP 工具不进审核（或找到 -c 层面的免审批设置）。
+- 上面测试全部通过；真实 Codex 用 commit 工具提交一次不进 Reviewing。
+
+## #1457 实验后的决定（研发 #1464，notes 0033815）
+- 实验通过：Codex 调 agent-msg MCP 工具（含 readOnly:false 的 send_message）不进审核，也不用免审批设置。commit 的 annotations 必须保持 readOnly:false、destructive:false、openWorld:false（与实验一致）；destructive/openWorld 为 true 未验证，不许改。
+- MCP 服务在沙箱外拥有用户全部权限：commit.mjs 的检查是唯一防线，第二步的检查一条都不能省；任何 git 调用都不经 shell，参数用数组。
+- 调用者判定：只用祖先进程回溯（新函数 `find_ancestor_pane`，在 agent-msg.sh，逻辑同 find_self 的回溯部分，不看 FROM）。若环境里另有 TMUX_PANE 且与回溯结果不同 → 拒绝。回溯找不到 → 拒绝（“找不到调用者的 pane”）。`--from` 照旧拒绝。
+- 不加 `mcp_servers.agent-msg.env_vars`：现有工具在默认 tmux 服务器上已经可用，改它会影响所有 Codex 成员的全部工具，不在本任务范围。私有 socket 下 MCP 选错服务器是已有问题，在 notes 记一句即可。
+- tests/commit.sh 直接调用 `agent-msg.sh commit`（在 fake pane 里运行，TMUX 已设）和 mcp.mjs 的 tools/call；回溯由“在 pane 里启动的进程”自然满足。
+
+## #1457 检查实现后的修改（架构审 7a2ad25）
+- 接受的出入：简报那句只在有独立 git 工作区（非 repo）的 Codex 成员里加；第 1、4、6 项多做的检查；作者总是 git 配置里的用户。
+- 必须改 1（安全）：worktree 顶层的 `.git` 是一个文件（`gitdir: …`），位于工作区里。若沙箱能写它，成员可把它指向自己造的 git 目录（其中 config 可设 core.fsmonitor、hooksPath 等），commit 工具在沙箱外运行 git 时就会执行成员的命令。所以 commit.mjs 不能信任工作区里的 `.git`：
+  - 从记录里的 root（`@team_worktree` 第 1 段）求 common dir：`realpath(<root>/.git)`，必须是目录；
+  - 在 `<common>/worktrees/*/gitdir` 里找内容（realpath 后）等于 `<top>/.git` 的那一个，得到 admin 目录；找不到就拒绝；
+  - 之后所有 git 调用都带 `--git-dir=<admin> --work-tree=<top>`（GIT_* 已清掉），不再依赖 cwd 的发现；第 1 项的 show-toplevel 核对改为这个；
+  - 另外检查 `<top>/.git` 的内容是否仍指向该 admin 目录，不一致就拒绝（“工作区的 .git 被改过”），并在 notes 记录沙箱里 `<top>/.git` 文件能不能写。
+- 必须改 2：git commit 失败时用 `git restore --staged -- <files>` 把刚才 add 的退回暂存区之前的状态（第 5 项已保证暂存区里只有这些文件），错误信息照常转出；不用 reset。
+- 修改 3（测试 #1483 发现）：失败时不能用 `git restore --staged`，它会把调用者事先暂存的内容（与 HEAD、工作区都不同的中间版本）退回 HEAD 而丢掉。改为：`git add` 前用 `git ls-files -s -z -- <files>` 记下这些路径原来的暂存条目；失败时用 `git update-index --index-info` 原样写回（原来不在暂存区的路径写 mode 0 条目将其移除），路径以外的条目不动。期望：hook 拒绝后，暂存区与调用前逐条相同。

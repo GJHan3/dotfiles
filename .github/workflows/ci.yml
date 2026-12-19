@@ -68,7 +68,7 @@ jobs:
           - group: main
             tests: test.sh reviewing.sh box-speed.sh
           - group: team
-            tests: team.sh restore.sh integration.sh background.sh evolve.sh experts-race.sh model-button.sh
+            tests: team.sh commit.sh restore.sh integration.sh background.sh evolve.sh experts-race.sh model-button.sh
           - group: repo
             tests: repo.sh repo-fail.sh repo-cancel.sh repo-large.sh repo-screens.sh repo-demo.sh repo-trust.sh repo-root.sh repo-reference.sh tmux-missing.sh
     steps:
