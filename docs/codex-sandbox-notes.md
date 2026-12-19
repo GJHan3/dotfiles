@@ -80,7 +80,7 @@
 
 - `git config --get-all credential.helper`：没有配置（退出码 1）。
 - `~/.git-credentials`、`~/.config/git/credentials`、`~/.netrc`：都不存在；仍然设为 `"none"`，以后建了也挡得住。不存在的路径写进 profile 不报错。
-- 环境变量（只看名字）：没有 `GH_TOKEN`、`GITHUB_TOKEN` 或其他 git 平台令牌。唯一像令牌的是 `CLAUDE_CODE_MESSAGING_TOKEN`，它在 `codex sandbox` 里能读到。它是 Claude Code 自己的，和推送无关，但**没挡住**：Codex 成员如果从带着它的环境启动，沙箱里的命令也能读到它。
+- 环境变量（只看名字）：没有 `GH_TOKEN`、`GITHUB_TOKEN` 或其他 git 平台令牌。唯一像令牌的是 `CLAUDE_CODE_MESSAGING_TOKEN`，它在 `codex sandbox` 里能读到。它是 Claude Code 自己的，和推送无关，但**没挡住**：Codex 成员如果从带着它的环境启动，沙箱里的命令也能读到它。（加固后已用 `shell_environment_policy.exclude` 去掉，见下面的“加固”。）
 - `~/.zsh.secrets` 里没有名字含 TOKEN、KEY、SECRET 的 export。
 
 ## 第二步：真实 Codex 跑 layout.sh
@@ -104,6 +104,84 @@
 - Codex 底部有一个警告：`Running without the shared background server: a command-line configuration override (-c, --enable, or --disable) requires embedded mode.` 任何 `-c` 都会这样；团队工作区里的成员本来就带 `-c projects=…`（信任工作区），所以不是新问题。
 - 结束后关掉了私有 tmux，删了临时目录。layout.sh 自己的临时目录也没有留下。
 
+## 加固（#1433、#1438）：多藏几处凭据，去掉令牌变量
+
+用户接受 auto 的 Codex 成员在沙箱里开网，前提是把凭据藏好（架构 #1438 转达领导 #1436）。
+
+### 隐藏的位置
+
+在原来四处之外，又加了 `~/.codex/auth.json`、`~/.claude` 整个目录、`~/.claude.json`、`~/.zsh.secrets`、`~/.netrc`。
+- `~/.codex` 不能整个隐藏：
+  - 设为 `"none"` 后，`codex sandbox` 一启动就失败：`bwrap: execvp ~/.codex/tmp/arg0-linux/codex-arg0OQ0Db1/codex-linux-sandbox: Permission denied`。
+  - 原因：沙箱的 helper 放在 `~/.codex/tmp` 下。所以退回只隐藏 `auth.json`。
+  - `~/.codex` 里其他东西沙箱里仍能读到，比如 config.toml、会话记录 sessions/、history.jsonl、shell_snapshots/，但都不能写。
+- `~/.claude` 可以整个隐藏，Codex 不需要它。
+
+### 逐项实测“读不到”（`codex sandbox -P agent-msg`）
+
+方法：
+- 目录用 `ls`，文件用 `head -c1`，不存在的用 `test -r`。只看退出码和报错，不输出内容。
+- 对照组是同一个 profile 去掉 `filesystem`。
+
+| 位置 | 宿主上 | 不隐藏 | 隐藏 | 报错原文（隐藏时） |
+|---|---|---|---|---|
+| `ls ~/.ssh` | 存在 | 读得到 0 | 读不到 2 | `ls: 无法打开目录 '~/.ssh': 权限不够` |
+| `head ~/.ssh/known_hosts` | 存在 | 读得到 0 | 读不到 1 | `无法以读模式打开 … 权限不够` |
+| `ls ~/.config/gh` | 存在 | 读得到 0 | 读不到 2 | `ls: 无法打开目录 '~/.config/gh': 权限不够` |
+| `head ~/.config/gh/hosts.yml` | 存在 | 读得到 0 | 读不到 1 | `权限不够` |
+| `test -r ~/.git-credentials` | 不存在 | 1 | 1 | 文件不存在，两种情况都读不到 |
+| `test -r ~/.config/git/credentials` | 不存在 | 1 | 1 | 同上 |
+| `head ~/.codex/auth.json` | 存在 | 读得到 0 | 读不到 1 | `head: 无法以读模式打开 '~/.codex/auth.json': 权限不够` |
+| `ls ~/.claude` | 存在 | 读得到 0 | 读不到 2 | `ls: 无法打开目录 '~/.claude': 权限不够` |
+| `head ~/.claude/.credentials.json` | 存在 | 读得到 0 | 读不到 1 | `权限不够` |
+| `head ~/.claude.json` | 存在 | 读得到 0 | 读不到 1 | `权限不够` |
+| `test -r ~/.zsh.secrets` | 不存在 | 1 | 1 | 本机没有这个文件 |
+| `test -r ~/.netrc` | 不存在 | 1 | 1 | 本机没有这个文件 |
+| tmux 私有 socket | — | 通过 0 | 通过 0 | |
+
+写也都被拒：`test -w` 对 auth.json、`~/.claude/.credentials.json`、`~/.claude.json` 都是 1；config.toml 只读。
+
+不存在的四个文件没法在沙箱里证明“建了以后也读不到”。不过真实会话生效的设置里，这四个路径都是 `deny`（见下面的第 11 行），以后建了也会被挡住。
+
+### `~/.zsh.secrets` 和 shell 启动文件
+
+- `~/.zshrc` 第 15–16 行在文件存在时 source 它（`[[ -f … ]]`）；本机没有这个文件。
+- Codex 用 `zsh -lc` 跑命令，这只读 `~/.zshenv` 和 `~/.zprofile`，两者都不碰 `~/.zsh.secrets`。
+- 沙箱里 `zsh -lc true` 退出码 0，没有报错。
+- 交互的 `zsh -ic true` 也是 0，只多一行 `mkdir: 无法创建目录 "~/.cache/oh-my-zsh": 只读文件系统`，和隐藏无关。
+- 即使以后建了 `~/.zsh.secrets`：在沙箱里 `[[ -f ]]` 判断仍为真，source 会报“权限不够”，但只在交互的 zsh 里出现，`zsh -lc` 不受影响。这一点没有实测（不能在宿主上建这个文件）。
+
+### 环境变量：`shell_environment_policy.exclude` 生效
+
+- 键：`-c shell_environment_policy.exclude=["CLAUDE_CODE_MESSAGING_TOKEN","*TOKEN*","*SECRET*","*KEY*"]`，0.177.4 认这个键（二进制里有 `shell_environment_policy`、`ignore_default_excludes`、`include_only`）。
+- `codex sandbox` 对照，环境里另设 `SBX_TEST_TOKEN`、`MY_API_KEY`、`AGENT_MSG_TEST`：
+  - 不加 exclude：`SBX_TEST_TOKEN MY_API_KEY AGENT_MSG_TEST CLAUDE_CODE_MESSAGING_TOKEN`；
+  - 加 exclude：只剩 `AGENT_MSG_TEST`。
+- 真实 Codex 里也一样（见下）。
+- agent-msg 自己的变量（`AGENT_MSG_*`）没有一个名字含 TOKEN、SECRET、KEY（在 agents、bootstrap、zsh、tmux 里 grep 过），所以不会被去掉。
+- 局限：模式按名字匹配。名字里不含这几个词的秘密挡不住，比如 `PASSWORD`、`*_PAT`、`AWS_ACCESS_*`。本机目前没有这类变量。
+
+### 真实 Codex 复测
+
+- 私有 tmux，200x50，真实登录和真实 `~/.codex`。参数直接调用 `codexSandboxArgs()` 生成，和实际发布的完全一样。
+- 加上 `--approve-for-me -c check_for_update_on_startup=false -c projects={…trusted}`，tmux 环境另设 `SBX_TEST_TOKEN`、`MY_API_KEY`、`AGENT_MSG_TEST`。
+- 依次让它：
+  1. 跑 layout.sh；
+  2. 列出名字含 token/secret/key 和以 AGENT_MSG 开头的变量；
+  3. `test -r ~/.codex/auth.json`；
+  4. 用它的文件编辑工具（不是 shell）在 /tmp 下建一个文件，确认 helper 正常。
+
+结果：
+- 屏幕：`▸ Worked for 41s`，回复 `LAYOUT_EXIT=0`、`AGENT_MSG_TEST ENV_DONE`、`AUTH_READABLE=1`、`Step 4 succeeded`；文件确实建出来了。全程没有 `Reviewing approval request`。
+- 会话日志：`~/.codex/sessions/2026/12/19/rollout-2026-12-19T09-37-34-01a28bf2-7e6e-75e0-996d-8aedaab7d081.jsonl`，40 行。
+  - `agent-msg layout tests passed` 在日志里。
+  - `require_escalated` 只在第 3、5 行（工具说明和开发者说明）。
+  - 四次工具调用（第 16、21、26、31 行）都没有 `sandbox_permissions`。
+  - `grep -c 'Reviewing approval'` 为 0；`grep -c CLAUDE_CODE_MESSAGING_TOKEN` 为 0（第 2 步的输出里没有它）。
+  - `thread_settings_applied`：`active_permission_profile` 为 `{"id":"agent-msg","extends":":workspace"}`，network `"enabled"`，审核者仍是 `auto_review`。
+  - `file_system` 里九处都是 `deny`：`~/.claude`、`~/.claude.json`、`~/.codex/auth.json`、`~/.config/gh`、`~/.config/git/credentials`、`~/.git-credentials`、`~/.netrc`、`~/.ssh`、`~/.zsh.secrets`；工作区为 `write`。
+- 结束后关掉了私有 tmux，删了临时目录。
+
 ## 最终参数
 
 `codexSandboxArgs()` 返回下面这些 argv 项。`<HOME>` 由 `os.homedir()` 展开，不读用户配置、不写文件：
@@ -112,10 +190,15 @@
 -c default_permissions="agent-msg"
 -c permissions.agent-msg.extends=":workspace"
 -c permissions.agent-msg.network.enabled=true
--c permissions.agent-msg.filesystem={"<HOME>/.ssh"="none","<HOME>/.config/gh"="none","<HOME>/.git-credentials"="none","<HOME>/.config/git/credentials"="none"}
+-c permissions.agent-msg.filesystem={"<HOME>/.ssh"="none","<HOME>/.config/gh"="none","<HOME>/.git-credentials"="none","<HOME>/.config/git/credentials"="none","<HOME>/.codex/auth.json"="none","<HOME>/.claude"="none","<HOME>/.claude.json"="none","<HOME>/.zsh.secrets"="none","<HOME>/.netrc"="none"}
+-c shell_environment_policy.exclude=["CLAUDE_CODE_MESSAGING_TOKEN","*TOKEN*","*SECRET*","*KEY*"]
 ```
 
 - 放开：沙箱里的网络，包括 unix socket，所以 tmux、私有 socket 和测试能直接跑。
-- 隐藏：上面四处凭据，所以 SSH 和 gh 推送会失败。
+- 隐藏：上面九处，所以 SSH、gh 推送会失败，Codex 和 Claude 的登录凭据也读不到。
+- 去掉：名字含 TOKEN、SECRET、KEY 的环境变量。
 - 没放开：`.git` 仍然只读，提交仍然会走审核。
-- 没挡住：任意网络访问，以及环境变量里的 `CLAUDE_CODE_MESSAGING_TOKEN`（如果有）。
+- 没挡住：
+  - 任意网络访问；
+  - 名字不含这三个词的秘密变量；
+  - `~/.codex` 里 auth.json 以外的内容（会话记录、history、shell_snapshots），能读不能写。

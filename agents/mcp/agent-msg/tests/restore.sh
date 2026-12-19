@@ -57,9 +57,9 @@ for _ in $(seq 50); do ! grep -q 只写核心代码 "${AGENT_MSG_STATE_DIR}/team
 archive="$(cat "${AGENT_MSG_STATE_DIR}/teams.json")"
 for text in "$leader" "$lead" "$codex" 只写核心代码 做游戏; do expect "archive" "$archive" "$text"; done
 source "$PROGRAM_DIR/tests/codex-sandbox.bash"
-sandbox="$(expected_codex_sandbox "$HOME")"
-expect "auto Codex before restore" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "$sandbox"
-expect "the model by Settings" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" '-m gpt-6.2-astra'
+model_args='-m gpt-6.2-astra -c model_reasoning_effort="high"'
+auto_args="--approve-for-me -c check_for_update_on_startup=false $model_args $(expected_codex_sandbox "$HOME")"
+expect "auto Codex with the model by Settings" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "$auto_args 你是"
 expect "the archive keeps the model" "$archive" 'gpt-6.2-astra'
 # A member with the agent's own model says so: "Default", which an archive of an older version
 # does not have.
@@ -93,8 +93,7 @@ expect "the lead goes on" "$(arguments_of "$(pane_named 贪吃蛇:架构)")" "--
 expect "Codex goes on" "$(arguments_of "$(pane_named 贪吃蛇:开发)")" "resume ${codex}"
 # Both the model and the sandbox must precede resume, see TYPES in team.mjs.
 restored_args="$(arguments_of "$(pane_named 贪吃蛇:开发)")"
-model_args='-m gpt-6.2-astra -c model_reasoning_effort="high"'
-expect "restored auto Codex" "$restored_args" "--approve-for-me -c check_for_update_on_startup=false $model_args $sandbox resume $codex"
+expect "restored auto Codex" "$restored_args" "$auto_args resume $codex"
 expect_no_codex_sandbox "restored Claude" "$(arguments_of "$(pane_named 贪吃蛇:架构)")"
 [[ "$(arguments_of "$(pane_named 贪吃蛇:开发)")" != *gpt-6-luna* ]] || fail "restored with the new setting: $(arguments_of "$(pane_named 贪吃蛇:开发)")"
 archived() { # <id>: "<paused> <members>" of that team in teams.json

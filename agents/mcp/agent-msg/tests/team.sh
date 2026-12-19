@@ -341,7 +341,7 @@ expect "Codex with full access" "$(arguments_of "$reviewer")" '--dangerously-byp
 expect "the choice is kept" "$(t display-message -p -t "$reviewer" '#{@agent_access}')" full
 expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
 [[ "$(arguments_of "$reviewer")" != *approve-for-me* ]] || fail "Codex got two levels"
-expect "the architect as Codex" "$(arguments_of "$second")" "--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert $sandbox"
+expect "the architect as auto Codex" "$(arguments_of "$second")" "--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert $sandbox 你是"
 expect "the architect knows its job" "$(arguments_of "$second")" '你是团队的架构'
 expect "the members know the architect" "$(arguments_of "$first")" '架构是架构'
 

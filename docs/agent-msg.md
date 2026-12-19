@@ -139,7 +139,13 @@
   - **Codex 的 auto 能联网**：为了让测试在沙箱里直接跑 tmux，auto 的 Codex 成员启动时带一组命令行参数（`codex-sandbox.mjs`），使用 agent-msg 自己的权限 profile `agent-msg`。不改 `~/.codex` 下的任何文件。ask、full 的 Codex 和所有 Claude 成员不带这组参数。
     - 放开的：沙箱里的网络。Codex 的 Linux 沙箱把 unix socket 和网络一起关掉，tmux 连不上自己的 socket，只能申请出沙箱，于是进入“Reviewing approval request”，可能卡半小时（见下面的“卡在 Codex 的权限审核”）。打开网络后，tmux 和测试都在沙箱里直接跑。
     - 代价：沙箱里的命令可以访问任何网络、下载或上传数据。这个版本（codex-cli 0.177.4）的 `network.mode="limited"` 和域名名单不生效，限制不了去哪里。
-    - 挡住推送靠的是藏起凭据，不是关网：`~/.ssh`、`~/.config/gh`、`~/.git-credentials`、`~/.config/git/credentials` 在沙箱里看不到，所以 `git push` 和 `gh` 都认证失败。环境变量里的令牌挡不住；目前只有 `CLAUDE_CODE_MESSAGING_TOKEN` 这一个，它与推送无关。
+    - 挡住推送靠的是藏起凭据，不是关网。沙箱里读不到这些位置：
+      - `~/.ssh`、`~/.config/gh`、`~/.git-credentials`、`~/.config/git/credentials`，所以 `git push` 和 `gh` 都认证失败；
+      - Codex 的登录凭据 `~/.codex/auth.json`；
+      - `~/.claude` 整个目录和 `~/.claude.json`；
+      - `~/.zsh.secrets`、`~/.netrc`。
+      `~/.codex` 不能整个藏起来：沙箱的 helper 在 `~/.codex/tmp` 里，藏了就启动不了。所以它的会话记录、history 等仍能读到，但不能写。
+    - 环境变量：沙箱里的命令拿不到名字含 TOKEN、SECRET、KEY 的变量（不分大小写），包括 `CLAUDE_CODE_MESSAGING_TOKEN`。agent-msg 自己的 `AGENT_MSG_*` 不受影响。名字里不含这几个词的秘密挡不住。
     - 仍然拒绝：写 `~/.ssh`、`~/.codex`、`~/.zsh.secrets`、`~/.claude*` 和 `~/.local/state/agent-msg`（团队工作区除外）。
     - `.git` 仍然只读：`git commit` 每次都要出沙箱，所以提交仍会走审核。
     - 实验记录和证据见 `docs/codex-sandbox-notes.md`。

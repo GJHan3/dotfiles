@@ -728,3 +728,12 @@ Claude 2.1.352：
 - 代价（写进 docs/agent-msg.md，最终是否开启由用户在合并时决定）：沙箱内命令可访问任意网络；`network.mode="limited"`/域名名单在本版本不生效。推送靠隐藏凭据挡住，不是靠关网。
 - `.git` 不放开：worktree 的 .git 在领导仓库里，放开等于能改其他分支的 ref。提交仍会走审核，这一点在文档和回复里写明，不在本任务解决。
 - 第二步用真实 `~/.codex`（只会多出会话日志，不改 config.toml）；临时 CODEX_HOME 不能放 /tmp，也不再用。第二步必须先确认主命令里 `-c default_permissions=…` 不会被 `--approve-for-me` 的 workspace-write 覆盖；若被覆盖，按“失败时”处理。
+
+## #1414 加固（集成验证 #1430、领导 #1428 的建议；开不开网仍由用户定）
+- 网络开着时要挡的是“读得到又发得出去”的凭据。filesystem 表在原有四项外加 `"none"`：
+  `~/.codex/auth.json`、`~/.claude/.credentials.json`、`~/.claude.json`、`~/.zsh.secrets`、`~/.netrc`。
+  `~/.codex` 整个设 none 优先；若导致沙箱内的 codex helper（codex-linux-sandbox）或会话写入出错，退回只挡 auth.json，并在 notes 写明原因。`~/.claude*` 同理（优先整个 `~/.claude` 目录，再加 `~/.claude.json`）。
+- `~/.zsh.secrets` 设 none 后，Codex 用 `zsh -lc` 跑命令时若有启动文件 source 它，确认不会让每条命令报错或失败；会的话写清楚。
+- 环境变量：用 `-c shell_environment_policy.exclude=[…]`（或该版本等价的键）把 `CLAUDE_CODE_MESSAGING_TOKEN` 及名字含 TOKEN/SECRET/KEY 的变量从沙箱命令的环境里去掉；先实验确认生效且不影响 agent-msg 测试（测试脚本自己设的 AGENT_MSG_* 不能被去掉）。做不到就在 docs/agent-msg.md 写明“这个令牌能读到、也能发出去”。
+- 接口不变：`codexSandboxArgs()` 无参数，返回 argv 数组。
+- 验证：研发用 `codex sandbox -P` 复测拒绝项（新增五项）和 tmux 通过；再用真实 Codex 跑一次 layout.sh，附 rollout 证据。测试更新断言，跑 syntax.sh、team.sh、restore.sh。
