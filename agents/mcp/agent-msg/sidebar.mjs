@@ -214,7 +214,6 @@ let machinesTime = 0;
 let remote = {}; // what the daemon knows about the allowed ones
 let deciding; // id of the proposal for a team that is shown instead
 let choosing = false; // show the list of machines instead
-let first; // the message at the top of the list after scrolling; undefined follows the newest
 let opened; // the message that is shown in full
 let scrolled = 0; // lines of that message, or of the machines, above the pane
 let copied = ""; // what the copy button says after a click
@@ -306,27 +305,6 @@ const heading = (title, count, right = []) => ({
 const back = { parts: [button("secondary", "Back", { icon: ICONS.back })] };
 // The hint at the top of a page that is longer than the pane.
 const moreHint = (more) => [["dim", more ? "v more " : "^ top "]];
-
-// A card taller than the room it has: its start and its end, with "⋯ N more lines" between them.
-// The end starts at the first row marked "tail" (a note that asks for a second click, or the
-// buttons), else at the last row inside the frame, so that the buttons can always be clicked.
-function folded(card, room) {
-  const rows = Object.keys(card.at(-1)).length ? card : card.slice(0, -1);
-  if (rows.length <= room) return rows;
-  const bottom = rows.findLastIndex((row) => row.parts?.[0]?.[1] === "╰");
-  const marked = rows.findIndex((row) => row.tail);
-  const from = marked > 0 ? marked : bottom > 1 ? bottom - 1 : rows.length - 1;
-  const tail = rows.slice(from);
-  const head = room - tail.length - 1;
-  if (head < 0) return tail.slice(0, Math.max(room, 0)); // too low even for that: the buttons first
-  const inside = rows[head - 1]?.parts?.[0]?.[1] === "│ " ? rows[head - 1] : tail[0];
-  const boxed = inside.parts?.[0]?.[1] === "│ ";
-  const hidden = from - head;
-  const fold = boxed
-    ? { base: inside.base, parts: [inside.parts[0], ["dim", `⋯ ${hidden} more lines`]], right: [inside.right.at(-1)] }
-    : { parts: [["dim", `  ⋯ ${hidden} more lines`]] };
-  return [...rows.slice(0, head), fold, ...tail];
-}
 
 // A frame around rows; a click anywhere on it does "act", unless the row has its own.
 const frame = (rows, style, base, act) => [
@@ -1164,7 +1142,7 @@ const tabsFile = join(stateDir, "sidebar.json");
 let tabs; // read once; then only this sidebar changes its tab
 let saved = "";
 let evolveSub; // the sub-tab shown now, which may have been chosen for the user
-const offsets = {}; // tab, or "evolve:" and its sub-tab -> its first card, for all but the messages
+const offsets = {}; // tab, or "evolve:" and its sub-tab -> its first card
 // The tab and the seen ids, written only when they change. Another sidebar may have seen more.
 function remember(newest, pending) {
   const before = parse(read("sidebar.json"), {});
@@ -1196,7 +1174,6 @@ function chooseTab(tab, how) {
   if (tab === "evolve" && (tabs.tab !== tab || how)) enterEvolve(how);
   if (tabs.tab === tab) return;
   tabs.tab = tab;
-  first = undefined;
 }
 // A sub-tab that the user chose, by a click or with the arrow keys.
 function chooseSub(sub) {
@@ -1463,46 +1440,39 @@ function build(height, width) {
     tool = { evolve: [...evolveTabs(width, evolveSub, chooseSub), ...evolveLeftOver(evolved.shown, width)] };
   }
   const titled = tabs.tab !== "agents";
-  // 👥 has no title row, but "^ N above" at the top once it was scrolled down.
-  const above = !titled && offsets.agents > 0 ? 1 : 0;
-  const room = Math.max(height - out.length - (tool.evolve?.length ?? (titled ? 1 : above)), 1); // below the tool row
+  if (tool.evolve) out.push(...tool.evolve);
+  else if (titled) out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
+  if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
+  // One way of scrolling for all tabs: offsets[key] is the first card shown; the wheel and the
+  // arrows move it by one card (in 👥 a card is a row), "^ N above" and "v N more" by a page, the
+  // cards that fit between the two of them. A card taller than that page scrolls by its rows,
+  // so that all of it can be seen.
+  const key = tabs.tab === "evolve" ? `evolve:${evolveSub}` : tabs.tab;
+  const page = Math.max(height - out.length - 2, 1);
+  cards = cards.flatMap((card) => (card.length - (Object.keys(card.at(-1)).length ? 0 : 1) > page ? card.map((row) => [row]) : [card]));
+  const room = Math.max(height - out.length - (offsets[key] > 0 ? 1 : 0), 1); // below "^ N above"
   // The first card of the last page: from there on, all cards fit.
   let last = cards.length;
   for (let used = 0; last > 0 && used + cards[last - 1].length <= room; ) used += cards[--last].length;
   last = Math.min(last, Math.max(cards.length - 1, 0));
-  let start;
-  if (tabs.tab === "history") {
-    start = first === undefined ? 0 : Math.min(Math.max(entries.findIndex(({ id }) => id === first), 0), last);
-    scroll = (step) => {
-      const next = Math.min(Math.max(start + step, 0), last);
-      first = next ? entries[next].id : undefined;
-    };
-    if (start) tool = { right: [["wait", `^ ${start} new `]], rightAct: () => (first = undefined) };
-  } else {
-    const key = tabs.tab === "evolve" ? `evolve:${evolveSub}` : tabs.tab;
-    start = Math.min(Math.max(offsets[key] ?? 0, 0), last);
-    offsets[key] = start;
-    scroll = (step) => (offsets[key] = Math.min(Math.max(start + step, 0), last));
-  }
+  let start = Math.min(Math.max(offsets[key] ?? 0, 0), last);
+  const move = (to) => (offsets[key] = Math.min(Math.max(to, 0), last));
+  scroll = (step) => move(start + step);
   // A card whose button waits for its second click shows whole: the page starts later where it
-  // does not fit, or at that card when it is taller than the page. It stays there afterwards.
+  // does not fit. It stays there afterwards.
   const focus = cards.findIndex((card) => card.some((row) => row.focus));
   if (focus >= start) {
     const size = (from) => cards.slice(from, focus + 1).reduce((sum, card, index, list) => sum + card.length - (index === list.length - 1 && !Object.keys(card.at(-1)).length ? 1 : 0), 0) + (focus < cards.length - 1 ? 1 : 0);
-    let moved = start;
-    while (moved < focus && size(moved) > room) moved++;
-    if (moved !== start) {
-      start = moved;
-      if (tabs.tab === "history") first = entries[start]?.id;
-      else offsets[tabs.tab === "evolve" ? `evolve:${evolveSub}` : tabs.tab] = start;
-    }
+    while (start < focus && size(start) > room) start++;
   }
-  // In 👥, "^ N above" and "v N more" scroll by the rows that show between the two of them.
-  const page = Math.max(height - out.length - 2, 1);
-  if (tool.evolve) out.push(...tool.evolve);
-  else if (!titled) start && out.push({ parts: [["dim", `  ^ ${start} above`]], act: () => scroll(-page) });
-  else if (titled) out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
-  if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
+  offsets[key] = start;
+  // The cards of a page from "from" on, by +1 down or -1 up; at least one.
+  const fit = (from, by) => {
+    let [count, used] = [0, 0];
+    for (let at = from; at >= 0 && at < cards.length && used + cards[at].length <= page; at += by) [count, used] = [count + 1, used + cards[at].length];
+    return Math.max(count, 1);
+  };
+  if (start) out.push({ parts: [["dim", `  ^ ${start} above`]], act: () => move(start - fit(start - 1, -1)) });
   // A card that does not fit whole waits for the next page; below, how many there are. The
   // empty row at the end of a card is left out where it does not fit.
   let index = start;
@@ -1510,12 +1480,11 @@ function build(height, width) {
     const more = index < cards.length - 1 ? 1 : 0;
     const spaced = !Object.keys(cards[index].at(-1)).length;
     const body = spaced ? cards[index].slice(0, -1) : cards[index];
-    if (body.length + more > height - out.length) break;
+    if (body.length + more > height - out.length && index > start) break;
     out.push(...body);
     if (spaced && height - out.length > more) out.push({});
   }
-  if (index === start && index < cards.length) out.push(...folded(cards[index++], height - out.length - (index < cards.length ? 1 : 0)));
-  if (index < cards.length) out.push({ parts: [["dim", `  v ${cards.length - index} more`]], ...(titled ? {} : { act: () => scroll(page) }) });
+  if (index < cards.length) out.push({ parts: [["dim", `  v ${cards.length - index} more`]], act: () => move(start + fit(start, 1)) });
   return out.slice(0, height);
 }
 
