@@ -101,10 +101,13 @@ export function teamLayout(width, height, members, sidebar) {
 // Before members are opened in the session of "target", or beside it: when no terminal is
 // attached to that session, set its default-size to the larger of the size of the terminal that
 // was used last on this server (200x50 without one) and what "count" members need at least.
+// tmux uses default-size only for new windows: with "grow", the window of "target", which gets
+// members, is made that large where it is smaller, and window-size is unset at once, so that it
+// is not left "manual" and follows a terminal once one is attached.
 // Only a help: a failure leaves the session as it is.
-export async function sessionSize(tmux, target, count) {
+export async function sessionSize(tmux, target, count, { grow = false } = {}) {
   try {
-    const [attached, session, labels, sidebarOn] = (await tmux("display-message", "-p", "-t", target, "#{session_attached}\t#{session_id}\t#{pane-border-status}\t#{@agent_msg_sidebar_on}")).split("\t");
+    const [attached, session, labels, sidebarOn, windowWidth, windowHeight] = (await tmux("display-message", "-p", "-t", target, "#{session_attached}\t#{session_id}\t#{pane-border-status}\t#{@agent_msg_sidebar_on}\t#{window_width}\t#{window_height}")).split("\t");
     if (attached.trim() !== "0") return;
     const clients = (await tmux("list-clients", "-F", "#{client_activity} #{client_width} #{client_height}")).split("\n").filter(Boolean).map((line) => line.split(" ").map(Number));
     const [, lastWidth, lastHeight] = clients.sort((a, b) => b[0] - a[0])[0] ?? [0, NO_CLIENT_SIZE.width, NO_CLIENT_SIZE.height];
@@ -113,6 +116,10 @@ export async function sessionSize(tmux, target, count) {
     const width = Math.max(lastWidth, cols * MIN_WIDTH + (cols - 1) + (sidebarOn ? SIDEBAR_WIDTH + 1 : 0));
     const height = Math.max(lastHeight, rows * MIN_HEIGHT + (rows - 1) + (labels && labels !== "off" ? 1 : 0)); // the line between two rows holds the label of the lower one
     await tmux("set-option", "-t", session, "default-size", `${width}x${height}`);
+    if (grow && (Number(windowWidth) < width || Number(windowHeight) < height)) {
+      await tmux("resize-window", "-t", target, "-x", String(Math.max(width, Number(windowWidth))), "-y", String(Math.max(height, Number(windowHeight))));
+      await tmux("set-option", "-wu", "-t", target, "window-size");
+    }
   } catch {}
 }
 

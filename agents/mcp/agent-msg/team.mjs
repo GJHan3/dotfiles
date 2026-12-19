@@ -494,7 +494,7 @@ async function openMembers({ id, team, leader, beside }, members, text, opened) 
   const session = await show(leader, "#{session_id}");
   // A session without a terminal gives new windows only 80x24; see size.mjs.
   const there = beside ? (await tmux("list-panes", "-t", beside, "-F", "#{@team_name}")).split("\n").filter(Boolean).length : 0;
-  await sessionSize(tmux, beside ?? leader, there + members.length);
+  await sessionSize(tmux, beside ?? leader, there + members.length, { grow: Boolean(beside) });
   for (const member of members) {
     const place = beside ? ["split-window", "-t", beside] : ["new-window", "-n", team, "-t", `${session}:`];
     delete member.rules;
