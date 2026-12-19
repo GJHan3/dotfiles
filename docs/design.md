@@ -581,6 +581,8 @@ export function updateJson(path, fallback, change, { mode, indent } = {})
 | sidebar.mjs:557 saveSettings、repo-settings.mjs:33 saveRepoSettings、sidebar-models.mjs:58 | 固定 `.tmp`，无锁 | updateJson(settingsFile, {}, …)；saveSettings 仍去掉 `free` |
 | rules.mjs:51 saveRules，及每个 `loadRules()…saveRules()`（checkRound、propose 的 185–194 段、accept、reject、revoke、keep、edit） | 固定 `.tmp`，无锁 | saveRules 用 writeAtomic；每段读-改-写包进 `withFileLockSync(file("rules.json"), …)`；propose 里 await 在 load 之前，锁只包 185–194 的同步段 |
 | skills.mjs:83 saveSkills，及每个 `loadSkills()…saveSkills()` | 同上 | 同上，锁 `file("skills.json")` |
+| skills.mjs:339 checkSkillsRound（守护进程每轮结束调用） | load 和 save 之间有 `await runSelfcheck`（每个最多 10 秒） | 不能持锁等自检（会让 accept/reject 等 10 秒后抛错）：先在锁外读一次，对“在用、没改过、有 selfcheck、没有 user_input 步骤”的技能跑自检，得到 { id: 通过与否 }；再在 withFileLockSync 里重新 loadSkills()，按原逻辑走，用预先算好的结果代替 await。锁内才符合条件、锁外没算到的技能这一轮不跑自检，fails 不变。（研发 #1563 指出，架构同意）|
+| team.mjs stale()（task-arrived） | load 和 write 之间有 `await show(...)` 取团队名 | 锁前先取好名字，锁内再 loadPlans…writePlans（#1563）|
 | experts.mjs:210 Codex profile | 固定 `.tmp` | writeAtomic（整文件覆盖，不需要锁）|
 | models.mjs:87/143/149、ops.mjs:149、prompts.mjs:93、reviewing.mjs:30、retro.mjs:45、store.mjs:19/28、sidebar.mjs:1181 | 固定 `.tmp` | writeAtomic（不加锁）|
 - 行为不变：写出的内容、mode、缩进都和原来一样。
