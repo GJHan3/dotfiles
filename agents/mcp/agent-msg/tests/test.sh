@@ -214,8 +214,11 @@ steady() {
 # The row moves with the cards above it, so it is found anew each time.
 active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
 open_tab() { # <👥|📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
-  local place i j
+  local place i j end
   for ((i = 0; i < 5; i++)); do
+    # A sidebar that has just opened may still be blank, and steady: wait for the tab bar.
+    end=$((SECONDS + 15))
+    until steady | node "${PROGRAM_DIR}/tests/tabs.mjs" bar >/dev/null || ((SECONDS >= end)); do sleep 0.2; done
     [[ "$(active_tab)" != "$1" ]] || return 0
     place="$(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" place "$1")" || fail "no tabs: $(tmux capture-pane -p -t "$sidebar")"
     mouse 0 "${place#*;}" "${place%;*}"

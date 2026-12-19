@@ -140,8 +140,11 @@ aligned() { # aligned <what> [edges]: with "edges", what is at the right side of
 # one row, the current one after ▌ (or [ without colors); see docs/sidebar-design.md §12.
 active_tab() { steady "$(sidebar_pane)" | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
 open_tab() { # <👥|📜|❓|🔁|🌱>: a click on it, unless it is the current tab already
-  local pane place at i j
+  local pane place at i j end
   for ((i = 0; i < 5; i++)); do
+    # A sidebar that has just opened may still be blank, and steady: wait for the tab bar.
+    end=$((SECONDS + 15))
+    until steady "$(sidebar_pane)" | node "${PROGRAM_DIR}/tests/tabs.mjs" bar >/dev/null || ((SECONDS >= end)); do sleep 0.2; done
     [[ "$(active_tab)" != "$1" ]] || return 0
     pane="$(sidebar_pane)"
     place="$(steady "$pane" | node "${PROGRAM_DIR}/tests/tabs.mjs" place "$1")" || fail "no tabs: $(view)"

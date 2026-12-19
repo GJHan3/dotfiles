@@ -250,6 +250,9 @@ steady() { # the sidebar once two captures in a row are the same
 }
 active_tab() { steady | node "${PROGRAM_DIR}/tests/tabs.mjs" active || true; }
 for ((i = 0; i < 5; i++)); do
+  # A sidebar that has just opened may still be blank, and steady: wait for the tab bar.
+  end=$((SECONDS + 15))
+  until steady | node "${PROGRAM_DIR}/tests/tabs.mjs" bar >/dev/null || ((SECONDS >= end)); do sleep 0.2; done
   [[ "$(active_tab)" != ❓ ]] || break
   place="$(steady | node "${PROGRAM_DIR}/tests/tabs.mjs" place ❓)" || fail "no tabs: $(tmux capture-pane -p -t "$sidebar")"
   tmux send-keys -t "$sidebar" -l $'\e[<0;'"${place}M"$'\e[<0;'"${place}m"
