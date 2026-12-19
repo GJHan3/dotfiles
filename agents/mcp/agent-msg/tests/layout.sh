@@ -151,6 +151,7 @@ ids="$(members)"
 shown="$(screens)"
 for _ in $(seq 100); do [[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] && break; sleep 0.1; done
 [[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] || fail "the team window was not marked again"
+for _ in $(seq 100); do [[ -n "$(t show-options -wqv -t work:marked @agent_msg_arranged)" ]] && break; sleep 0.1; done
 [[ -n "$(t show-options -wqv -t work:marked @agent_msg_arranged)" ]] || fail "no layout recorded with the mark"
 sleep 4 # longer than FOLLOW_MS of size.mjs: the daemon has looked at the window again
 [[ "$(members)" == "$ids" ]] || fail "the members changed while marking: $ids -> $(members)"
@@ -159,5 +160,6 @@ sleep 4 # longer than FOLLOW_MS of size.mjs: the daemon has looked at the window
 # A new size: the members share it evenly again, as @agent_msg_arranged says.
 client resize-window -x 150 -y 40
 wait_grid work:marked 3 150x40 attached
+for _ in $(seq 100); do [[ "$(t display-message -pt work:marked '#{@agent_msg_arranged}')" == 150x40* ]] && break; sleep 0.1; done
 [[ "$(t display-message -pt work:marked '#{@agent_msg_arranged}')" == 150x40* ]] || fail "the marked window was not arranged at 150x40: $(t display-message -pt work:marked '#{@agent_msg_arranged}')"
 echo "agent-msg layout tests passed"
