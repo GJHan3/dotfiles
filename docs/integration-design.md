@@ -107,6 +107,19 @@ state.proposals = [...state.proposals.filter((other) => !replaced(other)), propo
 
 侧边栏列申请卡片时，companion 申请排在其他申请后面（稳定排序，其余顺序不变）：用户点开的第一张应该是领导刚申请、正在等的那个团队，连带的集成团队不急。
 
+**只给测试用的开关 `AGENT_MSG_NO_INTEGRATION_OFFER`**（repo隔离 #1540 提出，集成验证定）：
+- 值为 `1` 时，`offerIntegration()` 不连带提出，返回 `""`。判断放在 `if (!isolated || team === INTEGRATION_TEAM) return "";` 之后的第一行：
+
+  ```js
+  if (process.env.AGENT_MSG_NO_INTEGRATION_OFFER === "1") return ""; // tests only: see 4.3 in docs/integration-design.md
+  ```
+
+  其他值、没有设置时，行为完全不变。不写 integration.json 的 offered，所以测试结束后不留记录。
+- 为什么要它：repo*.sh 的领导在测试里会开两个以上隔离团队，于是侧边栏多出一张连带卡片。点击后卡片翻页，测试等的卡片被它挤掉（第十六、十八轮本地，CI 50432487632 macOS repo-screens.sh:275）。等画面稳定再点（repo-isolation-design §20）解决不了这一类。预先写 integration.json 的 offered 要猜领导的 key，删专家要改程序副本，都比这个开关更脆。
+- 谁设：`tests/repo-fixture.bash` 在私有 tmux 启动后 `export`，再 `tmux set-environment -g`，让侧边栏和它启动的 team.mjs 都拿到。专门测连带提出的 team.sh、integration.sh 不设；restore.sh 不经过侧边栏点击，也不设。
+- 验证：repo 测试里至少有一处断言，在开第二个隔离团队之后，屏幕和 `agent-msg` 的申请列表里都没有「集成验证」；integration.sh 原有的连带提出断言照旧通过，说明不设时行为没变。
+- 文档：docs/agent-msg.md 的测试说明里提一句，用户手册不提。
+
 ### 4.4 状态文件 `<state>/integration.json`
 
 ```json
@@ -217,7 +230,7 @@ git 命令用 `execFile("git", ["-C", dir, ...])`，超时 20 秒；本机 git �
 
 `集成负责人/instructions.md` 必须写清：
 
-1. 登记来源：AI中心 的 `[集成登记]` 通知，或领导手动发来的分支；维护一张待办表（团队、仓库、分支、提交、状态），一次只处理一条，多条排队。
+1. 登记来源：AI中心 的 `[集成登记]` 通知、领导手动发来的分支，或用户允许直接登记的团队组长发来的登记（三者同等对待；有问题直接问该组长，结论仍报给领导）；维护一张待办表（团队、仓库、分支、提交、状态），一次只处理一条，多条排队。
 2. 6 关：登记 → 收件检查（团队工作区干净且已提交；`git merge-base` 看基于哪个 main；和其他待合分支有没有都新增同名文件，例如 `docs/design.md`）→ 单独验收（`git worktree add --detach <临时目录> <提交>`，在里面让验证员跑项目全套测试，用完 `git worktree remove --force`）→ 冲突预测（旧版 git 写法 `git merge-tree $(git merge-base A B) A B`，和 main、和其他待合分支两两试合，列出冲突文件）→ 合并验证（`git worktree add -b integration/<日期-序号> <临时目录> <base>`，按顺序合进来，冲突自己解决、两边改动都保留，合完再跑全套测试）→ 汇报。
 3. 汇报给领导（send_message type=notice，to=领导名）：合并顺序、每处冲突怎么解决、每项测试最后一行实际输出、偶发失败清单、结论“可以合（integration 分支名和提交号）”或“退回给谁、为什么”。
 4. 规则：失败自动重跑 3 次（机器忙时可能偶发失败，先在空闲时重跑确认）（3 次都过记“偶发”并建议修测试，每次都挂是“真问题”退回原团队）；功能 bug 不自己改；只解决冲突；不碰 main、不推送、不改远程、不删团队分支；临时目录和 integration 分支是自己建的，汇报后保留 integration 分支供用户合并，临时目录删掉；合并由用户决定，用户确认后由领导把 main 快进到验证过的提交，并通知还在做的团队 `git merge main`（提醒领导做，不自己通知）。
