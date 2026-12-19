@@ -68,7 +68,7 @@ jobs:
         group: [main, team, repo]
         include:
           - group: main
-            tests: test.sh reviewing.sh box-speed.sh state-io.sh agents-tab.sh two-clients.sh
+            tests: test.sh reviewing.sh box-speed.sh state-io.sh agents-tab.sh two-clients.sh tab-wheel.sh
           - group: team
             tests: team.sh commit.sh start-dir.sh restore.sh integration.sh background.sh evolve.sh experts-race.sh model-button.sh
           - group: repo
