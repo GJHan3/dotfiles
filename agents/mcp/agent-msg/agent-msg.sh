@@ -89,15 +89,22 @@ check_tmux() {
 # The pane this command belongs to. Some agents drop the tmux variables from the
 # environment, so fall back to the pane whose process is an ancestor of this one.
 find_self() {
-  local panes pid=$$ pane
+  local pane
   if [[ -n "${TMUX:-}" && -n "${TMUX_PANE:-}" ]]; then echo "$TMUX_PANE"; return; fi
-  panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}')
+  pane=$(find_ancestor_pane)
+  if [[ -n "$pane" ]]; then echo "$pane"; return; fi
+  [[ -z "$FROM" ]] || tmux list-panes -a -F '#{pane_id}' | LC_ALL=C awk -v p="$FROM" '$1 == p { print $1 }'
+}
+# The pane whose process this one descends from, or nothing: only the processes, never what the
+# caller says. Codex starts its MCP servers outside of the sandbox, without TMUX_PANE, as a child.
+find_ancestor_pane() {
+  local panes pid=$$ pane
+  panes=$(tmux list-panes -a -F '#{pane_pid} #{pane_id}') || return 0
   while [[ -n "$pid" ]] && ((pid > 1)); do
     pane=$(LC_ALL=C awk -v p="$pid" '$1 == p { print $2 }' <<<"$panes")
     if [[ -n "$pane" ]]; then echo "$pane"; return; fi
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
   done
-  [[ -z "$FROM" ]] || LC_ALL=C awk -v p="$FROM" '$2 == p { print $2 }' <<<"$panes"
 }
 
 # An ssh pane counts as the agent that was opened through it. The daemon learns from the
@@ -581,7 +588,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs models.mjs models.json sidebar-models.mjs codex-sandbox.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs models.mjs models.json sidebar-models.mjs codex-sandbox.mjs commit.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -1242,6 +1249,15 @@ if [[ "${1:-}" == reply && -z "${TMUX:-}" && $# -ge 3 ]]; then
 fi
 check_tmux
 SERVER=$(tmux display-message -p '#{socket_path},#{pid},0')
+# The commit tool, see commit.mjs: it commits outside of the sandbox, so only for the pane that the
+# process descends from, never one that the caller names.
+if [[ "${1:-}" == commit ]]; then
+  [[ -z "$FROM" && $# == 1 ]] || die "NOT COMMITTED: commit 只能由调用者自己的 pane 发起，不接受 --from 或其他参数"
+  SELF=$(find_ancestor_pane)
+  [[ -n "$SELF" ]] || die "NOT COMMITTED: 找不到调用者的 pane"
+  [[ -z "${TMUX_PANE:-}" || "$TMUX_PANE" == "$SELF" ]] || die "NOT COMMITTED: TMUX_PANE（${TMUX_PANE}）和调用者的 pane（${SELF}）不一致"
+  exec node "${PROGRAM_DIR}/commit.mjs" "$SELF"
+fi
 if [[ "${1:-}" == address ]]; then address "$2"; exit; fi
 SELF=$(find_self)
 # A question records which pane it was sent to, so a reply does not need --from.

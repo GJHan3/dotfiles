@@ -224,6 +224,25 @@ const tools = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
+  {
+    // See commit.mjs: it runs outside of the sandbox of Codex, for the caller's own pane only, so it takes no "from".
+    // Codex did not review a call of a tool with these annotations (docs/codex-sandbox-notes.md): keep them.
+    name: "commit",
+    description:
+      "Commit only the listed files to your own team's branch. It runs outside your sandbox: Codex members use it instead of git commit in the shell, which would need an approval each time. " +
+      "List every file you changed for this commit, as paths relative to the team's work tree; files that are not listed are not committed. The message is used as it is, so write your own sign-off lines. " +
+      "It refuses, and changes nothing, when you are not in a team with a git work tree of its own (a repo workspace is not supported), HEAD is not on the team's branch, a merge or rebase is in progress, a file has no changes or lies outside the work tree, or something else is staged. It never pushes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        files: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 200, description: "The files to commit, relative to the work tree, such as src/main.js. No patterns, no absolute paths, nothing in .git." },
+        message: { type: "string", minLength: 1, description: "The commit message, used as it is." },
+      },
+      required: ["files", "message"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
 ];
 
 function run(args, input, env = {}) {
@@ -249,6 +268,7 @@ async function call(name, args = {}) {
   if (name === "propose_rule") return run(["rules", ...self, "propose"], JSON.stringify({ round: args.round, roles: args.roles, text: args.text, target: args.target, refs: args.refs, replaces: args.replaces }));
   if (name === "propose_skill") return run(["skills", ...self, "propose"], JSON.stringify({ round: args.round, name: args.name, description: args.description, roles: args.roles, steps: args.steps, selfcheck: args.selfcheck, refs: args.refs, extends: args.extends, replaces: args.replaces }));
   if (name === "write_retro") return run(["retro", ...self, "write"], JSON.stringify({ round: args.round, items: args.items }));
+  if (name === "commit") return args.from === undefined ? run(["commit"], JSON.stringify({ files: args.files, message: args.message })) : invalid("NOT COMMITTED: commit takes no from: it commits for your own pane only"); // see commit.mjs
   if (name === "answer_prompt") {
     if (typeof args.member !== "string" || typeof args.prompt !== "string" || !Number.isInteger(args.choice)) return invalid("member, prompt and choice are required");
     return run(["answer-prompt", ...self, args.member, args.prompt, String(args.choice)]);
