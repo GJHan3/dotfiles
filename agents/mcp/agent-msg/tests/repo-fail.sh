@@ -126,8 +126,15 @@ for team in 移走 损坏; do
   wait_for 'Clear'
   origin="$mirror"
   if [[ "$team" == 损坏 ]]; then origin="$mirror/.repo/manifests.git/config"; fi
+  # Each redraw checks the mirror again and greys out Open 2: pause the sidebar, so that the click
+  # lands on the screen drawn before the mirror broke and team open has to refuse it (§22).
+  wait_for '🚀 Open 2'
+  pid="$(t display-message -p -t "$sidebar" '#{pane_pid}')"
+  [[ "$(ps -o comm= -p "$pid")" == *node* ]] || fail "the sidebar is not node: $(ps -o comm= -p "$pid")"
+  kill -STOP "$pid"
   mv "$origin" "$TEST_DIR/away"
-  approve
+  (approve) || { kill -CONT "$pid"; exit 1; }
+  kill -CONT "$pid"
   wait_for '不能用'
   mv "$TEST_DIR/away" "$origin"
   retry_open '不能用'

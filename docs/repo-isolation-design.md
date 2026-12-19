@@ -1017,3 +1017,17 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 3. repo-screens.sh 连跑 3 次，repo.sh、repo-root.sh 各 2 次；syntax.sh；git diff --check main...HEAD。
 
 分工：测试成员这时已关、正在补回，按领导 #1539 改由研发做：integration.mjs、tests/repo-fixture.bash、tests/repo-root.sh 都归研发，测试也由研发跑。docs → 架构。
+
+## 22. 镜像改坏后点 Open 落空：`missing row: 🚀 Open 2`（#1770）
+
+CI 50456319087 第一次（main c39f5e8）macOS repo-fail.sh 在「损坏」一例失败。和滚动、👥 Agents 标签无关。repo-fail.sh 末尾的 移走/损坏 循环先把镜像（或它的 manifests.git/config）挪走，再点 Open，好测 team open 的第二次校验。但侧边栏每次重画（refresh 约 1 秒一次）都会在 repo-view.mjs 里重新 checkMirror，镜像坏了就把 draft.badMirror 设上，「🚀 Open 2」变成灰的「🚀 Open」，点了也不动。只要挪走和点击之间有一次重画，wait_for 还看得见旧画面，stable_view 却已经读到新画面，于是报错。§20 的 stable_view 至少多等 0.2 秒，把这个窗口拉长了。
+
+设计（只改测试，产品不改，断言不放宽）：
+- tests/repo-fail.sh 的 移走/损坏 循环：先 `wait_for '🚀 Open 2'`，取侧边栏的 `#{pane_pid}`，确认它是 node 进程（不是就 fail），然后 `kill -STOP` 让侧边栏暂停，再挪走镜像、`approve`，之后 `kill -CONT`。暂停时画面不变，click 读到的就是挪走之前画的那一屏，侧边栏恢复后先处理已经到达的点击（按最后一次画的行和按钮），这时还认为镜像是好的，于是交给 team open，由它报「不能用」。
+- approve 失败时也要先 `kill -CONT` 再退出，不留停着的进程：`(approve) || { kill -CONT "$pid"; exit 1; }`。
+- 只停这个测试自己私有 tmux 里的侧边栏进程，不动别的进程。
+- 后面的 `wait_for '不能用'` 和 retry_open 照旧，证明报错来自 team open（侧边栏自己的提示是「镜像不对…」）。
+
+验证：repo-fail.sh 连跑 3 次；syntax.sh；git diff --check main...HEAD。
+
+分工：tests/repo-fail.sh → 研发；跑测试 → 测试-2；docs → 架构。
