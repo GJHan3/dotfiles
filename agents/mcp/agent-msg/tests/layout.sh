@@ -131,4 +131,33 @@ manual="$(t display-message -pt work:remembered '#{window_layout}')"
 [[ "$manual" != "$before" ]] || fail "resize-pane did not move a border"
 sleep 4
 [[ "$(t display-message -pt work:remembered '#{window_layout}')" == "$manual" ]] || fail "manual resize was lost"
+
+# A team window opened by an older version has neither @agent_msg_team_window nor
+# @agent_msg_arranged: the daemon marks every window with members of a team (@team_name panes)
+# within a few seconds, and records the layout it has then, so that marking moves nothing, not even
+# a layout that is not even. Only a new size arranges the members again.
+open_team marked 3
+t select-window -t work:marked
+wait_grid work:marked 3 201x51 attached
+members() { t list-panes -t work:marked -F '#{pane_id}'; }
+sizes() { t list-panes -t work:marked -F '#{pane_id} #{pane_left},#{pane_top} #{pane_width}x#{pane_height}'; }
+screens() { local pane; for pane in $(members); do t capture-pane -p -t "$pane"; echo "--- $pane"; done; }
+t set-option -wu -t work:marked @agent_msg_team_window
+t set-option -wu -t work:marked @agent_msg_arranged
+t resize-pane -t "$(members | head -n 1)" -R 20
+uneven="$(sizes)"
+grid_matches work:marked 3 201x51 attached && fail "the layout is still even: $uneven"
+ids="$(members)"
+shown="$(screens)"
+for _ in $(seq 100); do [[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] && break; sleep 0.1; done
+[[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] || fail "the team window was not marked again"
+[[ -n "$(t show-options -wqv -t work:marked @agent_msg_arranged)" ]] || fail "no layout recorded with the mark"
+sleep 4 # longer than FOLLOW_MS of size.mjs: the daemon has looked at the window again
+[[ "$(members)" == "$ids" ]] || fail "the members changed while marking: $ids -> $(members)"
+[[ "$(sizes)" == "$uneven" ]] || fail "marking moved the panes:"$'\n'"$uneven"$'\n---\n'"$(sizes)"
+[[ "$(screens)" == "$shown" ]] || fail "the screens of the members changed while marking:"$'\n'"$shown"$'\n---\n'"$(screens)"
+# A new size: the members share it evenly again, as @agent_msg_arranged says.
+client resize-window -x 150 -y 40
+wait_grid work:marked 3 150x40 attached
+[[ "$(t display-message -pt work:marked '#{@agent_msg_arranged}')" == 150x40* ]] || fail "the marked window was not arranged at 150x40: $(t display-message -pt work:marked '#{@agent_msg_arranged}')"
 echo "agent-msg layout tests passed"

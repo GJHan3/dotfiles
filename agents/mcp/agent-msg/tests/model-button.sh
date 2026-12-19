@@ -85,7 +85,7 @@ gone '📨 New team 选模型'
 click Pause ':模型'
 click '! Pause'
 for _ in $(seq 100); do [[ "$(msg list --all)" == *'team: 模型 (lead)'* ]] || break; sleep 0.2; done
-t send-keys -t "$button" -l 4 # 🔁 Resume
+t send-keys -t "$button" -l 5 # 🔁 Resume
 wait_sidebar '👥 模型'
 click Resume '👥 模型'
 wait_sidebar '! Delete'

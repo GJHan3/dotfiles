@@ -231,8 +231,6 @@ function proposalButtons(item, inner) {
         },
   ];
 }
-// The end of a card, from its first row: kept when a tall card is folded (see folded in sidebar.mjs).
-const tailed = (rows) => rows.map((row, index) => (index ? row : { ...row, tail: true }));
 // Above an Accept that waits for its second click: which steps have dangerous commands.
 function acceptNote(item, inner) {
   if (!item.dangers?.length || !confirmed(`${item.id}:accept`)) return [];
@@ -243,9 +241,10 @@ function revokeButton(item) {
   const asking = confirmed(`${item.id}:revoke`);
   return button("danger", asking ? "! Revoke?" : "! Revoke", { act: act(item, "revoke", true) });
 }
-// A card whose button waits for its second click: the sidebar scrolls so that it shows whole.
+// A card whose button waits for its second click: the sidebar scrolls so that the row of its
+// buttons, the last inside the frame, shows.
 const focused = (item, card) => {
-  if (confirmed(`${item.id}:revoke`) || confirmed(`${item.id}:accept`)) card[1].focus = true;
+  if (confirmed(`${item.id}:revoke`) || confirmed(`${item.id}:accept`)) card.at(-2).focus = true;
   return card;
 };
 const revokeNote = (item, inner) => (confirmed(`${item.id}:revoke`) ? lines("再点一次撤掉，之后新开的成员不再看到它", inner, "bad") : []);
@@ -265,7 +264,7 @@ function ruleProposal(rule, rules, width) {
     ...(same.length ? lines(`same target as ${same.map(({ id }) => id).join(" ")} — merge?`, inner, "wait", 2) : []),
     ...(rule.replaces ? lines(`replaces ${rule.replaces}`, inner, "wait", 2) : []),
     ...statusRows(rule, inner),
-    ...tailed(proposalButtons(rule, inner)),
+    ...proposalButtons(rule, inner),
   ];
   return focused(rule, frame(rows, "wait", "card"));
 }
@@ -297,7 +296,7 @@ function skillProposal(skill, width) {
     ...(refsOf(skill.source) ? labeled("refs", refsOf(skill.source), inner, "dim", 2) : []),
     ...hints.flatMap((hint) => lines(hint, inner, "wait", 2)),
     ...statusRows(skill, inner),
-    ...tailed(proposalButtons(skill, inner)),
+    ...proposalButtons(skill, inner),
   ];
   return focused(skill, frame(rows, skill.dangers?.length ? "bad" : "wait", "card"));
 }
@@ -314,15 +313,13 @@ function suggestionCard(item, width) {
     ...lines(clean(item.text ?? item.description), inner, "text", 2),
     ...(item.evidence ? labeled("evidence", clean(item.evidence), inner, "dim", 2) : []),
     ...statusRows(item, inner),
-    ...tailed([
-      ...revokeNote(item, inner),
+    ...revokeNote(item, inner),
       ...(expired ? acceptNote(item, inner) : []),
       ...(busy === item.id
         ? working(inner)
         : expired
           ? [{ parts: [revokeButton(item)], right: [choiceButton(MARKS.accept, confirmed(`${item.id}:accept`) ? "Accept?" : "Accept", "primary")], rightAct: act(item, "accept", (item.dangers?.length ?? 0) > 0) }]
           : [{ parts: [button("secondary", "Keep", { act: act(item, "keep") })], right: [revokeButton(item)] }]),
-    ]),
   ];
   // The right button of the last row is a part with its own act, so it needs no rightAct.
   const last = rows.at(-1);
@@ -357,7 +354,8 @@ function activeCard(item, width) {
     ...phrases("", [item.added && `since ${day(item.added)}`, `seen ${item.seen?.length ?? 0}/${item.window}`], inner),
     ...(item.evidence ? labeled("evidence", clean(item.evidence), inner) : []),
     ...statusRows(item, inner),
-    ...tailed([...revokeNote(item, inner), busy === item.id ? working(inner)[0] : { right: [revokeButton(item)] }]),
+    ...revokeNote(item, inner),
+    busy === item.id ? working(inner)[0] : { right: [revokeButton(item)] },
   ].filter((row) => row.parts?.length || row.right?.length);
   const last = rows.at(-1);
   if (last.right?.length) last.rightAct = last.right[0][2];
