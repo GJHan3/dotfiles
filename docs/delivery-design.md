@@ -841,3 +841,4 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 
 ## 完成标准
 - 研发跑：bootstrap/tests/syntax.sh、tests/reviewing.sh（失败的单独重跑 3 次）、git diff --check，贴最后一行和退出码。改了 agent-msg.sh 的 list，所以再跑 tests/test.sh。
+- 有意接受（集成验证 #1588 提出）：两次审核之间回到 Working 的时间如果不到 MISSES 次扫描（默认 20 秒），第二次审核沿用第一次的 since。这样提前的最多只是中间那段不到 20 秒的 Working；连续审核、中间几乎不停，对成员来说本来就等于一直收不到消息，照样提醒是对的。
