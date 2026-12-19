@@ -142,11 +142,24 @@ wait_for() {
   done
   fail "'$1' did not appear: $(view)"
 }
+# A resize or a new card can move the target between drawing and clicking.
+# Use the last sample even if the screen keeps changing for ten seconds.
+stable_view() {
+  local previous current i
+  current="$(view)" || return 1
+  for ((i=0; i<50; i++)); do
+    previous="$current"
+    sleep 0.2
+    current="$(view)" || return 1
+    [[ "$current" == "$previous" ]] && break
+  done
+  printf '%s\n' "$current"
+}
 # Send SGR mouse events in pane coordinates. Pick the left action or the button on the right.
 click() {
   local y x=3
   wait_for "$1"
-  y="$(view | awk -v text="$1" 'index($0,text) {print NR; exit}')"
+  y="$(stable_view | awk -v text="$1" 'index($0,text) {print NR; exit}')"
   [[ -n "$y" ]] || fail "missing row: $1"
   # The pages are laid out in at most 80 columns: the right side ends at min(width - 1, 79).
   if [[ "${2:-}" == right ]]; then x="$(t display-message -p -t "$sidebar" '#{pane_width}')"; x=$((x - 1 < 79 ? x - 3 : 77)); fi
@@ -199,7 +212,7 @@ proposal() {
 # Click a particular button when multiple rows or buttons share the same text.
 click_action() {
   local place
-  place="$(view | MODULE="$PROGRAM_DIR/markdown.mjs" ROW="$1" ACTION="$2" node --input-type=module -e '
+  place="$(stable_view | MODULE="$PROGRAM_DIR/markdown.mjs" ROW="$1" ACTION="$2" node --input-type=module -e '
     import fs from "node:fs";
     const {widthOf} = await import(process.env.MODULE);
     const rows = fs.readFileSync(0, "utf8").split("\n");
