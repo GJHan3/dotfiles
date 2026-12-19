@@ -52,6 +52,7 @@ jobs:
           ./tmux/tests/rename-inline.sh
           ./tmux/tests/reload.sh
           ./tmux/tests/status-arrows.sh
+          ./tmux/tests/resize-hook.sh
 
   # The agent-msg tests take about 18 minutes in a row, more than a job's time limit allows
   # with room to spare. Three groups of similar length run side by side instead (on
@@ -124,6 +125,7 @@ jobs:
           ./tmux/tests/rename-inline.sh
           ./tmux/tests/reload.sh
           ./tmux/tests/status-arrows.sh
+          ./tmux/tests/resize-hook.sh
       - name: Second update keeps current tools
         env:
           GITHUB_TOKEN: ${{ github.token }}
