@@ -1661,24 +1661,17 @@ process.stdin.on("data", (data) => {
   const click = release && release[2] === pressed && release;
   if (release) pressed = 0;
   const row = (click && rows[click[2] - 1]) || {};
+  // What was clicked: a part with its own action, on the left or on the right (both by the
+  // same rule, see hitPart), else rightAct anywhere on the right, else the row's act.
+  const x = click ? Number(click[1]) : 0;
+  const rightFrom = layoutWidth - widthOf(row.right ?? []) + 1;
+  const onRight = click && row.right?.length && x >= rightFrom && x <= layoutWidth;
+  const own = (part) => (typeof part?.[2] === "function" ? part[2] : undefined);
+  const chosen = click && (own(hitPart(row.parts, 1, x)) ?? (onRight ? own(hitPart(row.right, rightFrom, x)) ?? row.rightAct : undefined));
   // A click on anything but a button that waits for its second click turns that one back.
-  if (click) {
-    let at = 1;
-    const hit = (row.parts ?? []).find(([style, text]) => click[1] >= at && click[1] < (at += widthOf([[style, text]]))) ?? [];
-    const onRight = row.rightAct && click[1] > layoutWidth - widthOf(row.right) && click[1] <= layoutWidth;
-    if (!(hit[2]?.confirm || (onRight && row.rightAct.confirm))) clearConfirm();
-  }
-  let column = 1;
-  for (const [style, text, choose] of row.parts ?? []) {
-    const width = widthOf([[style, text]]);
-    if (choose && click[1] >= column && click[1] < column + width) {
-      choose(click[2] - 1);
-      return draw();
-    }
-    column += width;
-  }
-  if (row.rightAct && click[1] > layoutWidth - widthOf(row.right) && click[1] <= layoutWidth) {
-    row.rightAct(click[2] - 1);
+  if (click && !chosen?.confirm) clearConfirm();
+  if (chosen) {
+    chosen(click[2] - 1);
     return draw();
   }
   if (opened !== undefined && (click || data === "\x1b")) {
@@ -1692,6 +1685,15 @@ process.stdin.on("data", (data) => {
   }
   if (pane?.startsWith("%")) run("tmux", ["switch-client", "-t", pane]);
 });
+// The part of a row that column x is on, counting from column "from"; for parts and right alike.
+function hitPart(list = [], from, x) {
+  let column = from;
+  for (const part of list) {
+    const width = widthOf([[part[0], part[1]]]);
+    if (x >= column && x < column + width) return part;
+    column += width;
+  }
+}
 // Drawing at an odd size must not end the sidebar; the next resize or round draws again.
 function safeDraw() {
   try {

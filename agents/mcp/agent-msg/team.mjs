@@ -19,6 +19,7 @@ import { buildrootEnv } from "./repo-settings.mjs";
 import { installedTypes, memberType } from "./roles.mjs";
 import { checkModel, cliSupports, modelArgs, modelFor, modelLabel, modelProblem, roleKey } from "./models.mjs";
 import { sweepClaudeTrust, trustClaude, untrustClaude } from "./claude-trust.mjs";
+import { codexSandboxArgs } from "./codex-sandbox.mjs";
 import { briefingRules, rulesFor } from "./rules.mjs";
 import { installFor } from "./skills.mjs";
 
@@ -383,6 +384,7 @@ function briefing(member, { goal, dir: project, from }, team, all) {
     branch &&
       tree.kind !== KIND &&
       `你们在独立的 git 工作区里工作，分支是 ${branch}，和领导的 ${root} 互不影响：它从当时最新的提交开始，没提交的改动和 .env 这类没提交的文件都不在里面。整个团队共用这一个分支，所以只在这个分支上提交，不要切换分支、不要 stash、不要 reset --hard、不要强制推送，也不要改领导的目录。${lead ? "全部完成后，向领导汇报分支名和提交，怎么合并回去由领导和用户决定。" : ""}`,
+    member.type === "codex" && branch && tree.kind !== KIND && "提交用 agent-msg 的 commit 工具（列出你改的文件和提交信息），不要在 shell 里 git commit。",
     goal && `团队目标：${goal}`,
     `你的职责：${role}`,
     architect
@@ -469,6 +471,7 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   if (type === "claude" && skillArgs?.length) setup.args = [...setup.args, ...skillArgs]; // the team's skills, see skills.mjs
   if (lead && type === "claude") setup.args = [...setup.args, "--settings", JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: `'${script.replaceAll("'", "'\\''")}' plan-check` }] }] } })];
   if (type === "codex") setup.args = [...setup.args, ...(await codexTrust(dir, worktree))];
+  if (type === "codex" && access === "auto") setup.args = [...setup.args, ...codexSandboxArgs()]; // tmux in its sandbox, see codex-sandbox.mjs
   let start = TYPES[type][conversation ? 1 : 0];
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex

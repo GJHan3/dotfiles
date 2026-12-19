@@ -332,12 +332,16 @@ command_line() {
   fi
 }
 arguments_of() { command_line "$(pgrep -P "$(t display-message -p -t "$1" '#{pane_pid}')" | head -n 1)"; }
+source "$PROGRAM_DIR/tests/codex-sandbox.bash"
+sandbox="$(expected_codex_sandbox "$TEST_DIR/home")"
+expect_no_codex_sandbox "full Codex" "$(arguments_of "$reviewer")"
+expect_no_codex_sandbox "auto Claude" "$(arguments_of "$first")"
 expect "Codex with full access" "$(arguments_of "$reviewer")" '--dangerously-bypass-approvals-and-sandbox -c check_for_update_on_startup=false'
 [[ "$(arguments_of "$first")" != *dangerously* ]] || fail "Claude got an option it does not need"
 expect "the choice is kept" "$(t display-message -p -t "$reviewer" '#{@agent_access}')" full
 expect "Claude decides itself" "$(arguments_of "$first")" 'fake-agent.mjs --permission-mode auto 你是'
 [[ "$(arguments_of "$reviewer")" != *approve-for-me* ]] || fail "Codex got two levels"
-expect "the architect as Codex" "$(arguments_of "$second")" '--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert'
+expect "the architect as auto Codex" "$(arguments_of "$second")" "--approve-for-me -c check_for_update_on_startup=false --profile agent-msg-expert $sandbox 你是"
 expect "the architect knows its job" "$(arguments_of "$second")" '你是团队的架构'
 expect "the members know the architect" "$(arguments_of "$first")" '架构是架构'
 
@@ -496,6 +500,7 @@ member_of_team="$(t list-panes -t 支付 -F '#{pane_id} #{@agent_name}' | sed -n
 # The reviewer is a Codex expert, the architect a Claude one.
 expect "Codex with full access" "$(arguments_of "$other")" '--dangerously-bypass-approvals-and-sandbox'
 expect "a Codex expert" "$(arguments_of "$other")" '--profile agent-msg-expert'
+expect_no_codex_sandbox "full Claude" "$(arguments_of "$(named 支付:架构)")"
 expect "Claude with full access" "$(arguments_of "$(named 支付:架构)")" '--dangerously-skip-permissions'
 expect "a Claude expert" "$(arguments_of "$(named 支付:架构)")" '--plugin-dir'
 expect "a Claude lead has the hook" "$(arguments_of "$(named 支付:架构)")" "plan-check"
@@ -517,10 +522,18 @@ printf '{"type":"agy","description":"写作"}' >"${experts}/写手/expert.json" 
 [[ "$(msg experts)" != *写手* ]] || fail "an expert for agy is offered"
 propose %0 '{"team":"资料","goal":"g","members":[{"expert":"库专家"}]}' >/dev/null
 click 'Review'
+wait_for '库专家'
+choose_after '库专家' '🔒 ask'
+wait_for '照常询问'
+choose_after 'claude >' '🔒 ask'
 click '🚀 Open 2'
 for _ in $(seq 100); do [[ "$(msg list --all)" != *'team: 资料 (lead)'* ]] || break; sleep 0.2; done
 sleep 1
 database="$(t list-panes -a -F '#{pane_id} #{@team_name}:#{@pane_name}' | sed -n 's/ 资料:库专家$//p')"
+for pane in "$database" "$(named 资料:架构)"; do
+  expect "ask access" "$(t display-message -pt "$pane" '#{@agent_access}')" ask
+  expect_no_codex_sandbox "ask member $pane" "$(arguments_of "$pane")"
+done
 expect "a Codex expert" "$(arguments_of "$database")" '--profile agent-msg-expert'
 # It has a Codex directory of its own: links to the real one, and the skills of the expert.
 home="$(dirname "$(grep -l 只用只读查询 "${AGENT_MSG_STATE_DIR}"/codex/*/agent-msg-expert.config.toml)")"
