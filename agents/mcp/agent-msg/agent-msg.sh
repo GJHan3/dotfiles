@@ -233,7 +233,8 @@ Reviewing approval request …	the same, cut before the time
 Reviewing approval request…	the same, cut right after the words'
 # After read_screen: returns 0 when the last line of ABOVE that starts with a bullet, the status line
 # of Codex, is such a line. Sets REVIEW_SECS to the time that it shows in seconds, or to nothing when
-# it shows none, and REVIEW_CMD to the command on the line "└ ..." right below it, without the shell
+# it shows none: that is how long the whole turn has taken, not the review (#1577), so list does not
+# show it, and reviewing.mjs counts from when it first sees the review; and REVIEW_CMD to the command on the line "└ ..." right below it, without the shell
 # that runs it, in 80 characters at most; a cut one keeps its "…".
 screen_reviewing() {
   local found status command pattern _ word secs=0 n
@@ -274,10 +275,6 @@ screen_reviewing() {
   ((${#command} <= 80)) || command="${command:0:80}…"
   REVIEW_CMD=$command
   return 0
-}
-# A number of seconds in short: 45s, 5m, 1h2m.
-short_time() {
-  if (($1 < 60)); then echo "${1}s"; elif (($1 < 3600)); then echo "$(($1 / 60))m"; else echo "$(($1 / 3600))h$(($1 % 3600 / 60))m"; fi
 }
 
 screen_state() {
@@ -588,7 +585,7 @@ on_host() {
 
 # Give another machine the same version of this program. The daemon runs this before it
 # connects. A copy that something else manages, such as a dotfiles checkout, is left alone.
-PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs models.mjs models.json sidebar-models.mjs codex-sandbox.mjs commit.mjs'
+PROGRAM_FILES='agent-msg.sh mcp.mjs sidebar.mjs markdown.mjs team.mjs integration.mjs repo.mjs repo-settings.mjs repo-view.mjs claude-trust.mjs archive.mjs experts.mjs common.mjs store.mjs ssh.mjs remote.mjs daemon.mjs size.mjs roles.mjs prompts.mjs waiting.mjs retro.mjs retro-view.mjs rules.mjs ops.mjs skills.mjs reviewing.mjs models.mjs models.json sidebar-models.mjs codex-sandbox.mjs commit.mjs state-io.mjs'
 install_there() {
   local host=$1 found errors own
   errors=$(mktemp) || return 1
@@ -1291,7 +1288,6 @@ case ${1:-} in
       host=$(ssh_host "$pane")
       [[ -z "$host" ]] || note="  (on $host through ssh)"
       [[ "$STATE" != bg ]] || STATE="bg:$BG" # one word, with the number of commands
-      [[ "$STATE" != reviewing || -z "$REVIEW_SECS" ]] || STATE="reviewing:$(short_time "$REVIEW_SECS")" # without a time in a narrow pane
       printf '  %-5s %-7s %-7s %s%s\n' "$pane" "$kind" "$STATE" "$name" "$note"
       [[ "$STATE" != reviewing* || -z "$REVIEW_CMD" ]] || printf '        reviewing: %s\n' "$REVIEW_CMD"
       role=$(show "$pane" '#{@agent_role}')

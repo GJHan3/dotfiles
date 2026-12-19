@@ -548,3 +548,62 @@ syntax.sh（bootstrap/tests/syntax.sh）、改了断言或新增断言的测试�
   - 本机试过，tmux 对不存在的窗格 `display-message -p -t %99` 返回空输出、退出码 0。所以 `run` 返回 null，说明的是 tmux 命令本身失败了（负载下超时或启动失败），不是窗格不在了。
   - 现在 paneGone() 把 null 也当成“不在了”。客户端离开时的 SIGHUP 碰上一次失败的查询，侧边栏就会误退出。
   - 因此 quitWhenGone 只在查询成功、且结果显示窗格不在或已不是这个进程时才 quit。查询失败（null）就继续按 0.5 秒重查，10 次都失败（tmux 服务器多半已经没了）才 quit。refresh 里连续 3 轮失败再查的逻辑不变。
+
+# 设计：共用的状态文件写入 state-io.mjs（领导 #1557，审查报告 22b929a 第 1 条）
+## 目标和不做的事
+- 目标：所有“临时文件 + rename”的写入改用一个函数，临时文件名每个进程不同；多个进程会“读-改-写”的文件加同一种锁。顺带修报告 §3 的 4 处：plans.json、team.json（设置）、rules.json/skills.json、Codex 专家 profile（experts.mjs:210）。
+- 不做：不改文件格式、不改锁目录名（teams.json 仍用 `teams.json.lock`，升级途中新旧进程互斥照旧）、不给只有守护进程写的文件加锁（queue、history/events、ops、prompts、reviewing）、不改目录的 rename（experts.mjs:103/225/230、claude-trust.mjs:204 已有自己的临时名和检查）、不动 repo.mjs:491 和 integration.mjs:59（已是 pid 临时名，可改用 writeAtomic 也可不改，研发定，行为一样）。其他重构一律不做。
+
+## 接口（新文件 agents/mcp/agent-msg/state-io.mjs，只依赖 node:fs 和 common.mjs 的 readJson）
+```js
+// Writes text to path through a temporary file of this process: `${path}.${process.pid}.tmp`,
+// then rename. options as writeFileSync's (mode). Two processes never share a temporary file.
+export function writeAtomic(path, text, options)
+// The lock of a file is the directory `${path}.lock` (mkdir is atomic). One older than 30 s was
+// left by a process that ended and goes; waiting more than 10 s throws
+// `${basename(path)} is locked by another process`. Both return what fn returns.
+export async function withFileLock(path, fn)    // waits with setTimeout(50); fn may be async
+export function withFileLockSync(path, fn)      // waits with Atomics.wait(50); fn must be sync
+// Under withFileLockSync: change(readJson(path, fallback)) and writeAtomic of the result
+// (JSON.stringify(result, null, indent)); returns the result.
+export function updateJson(path, fallback, change, { mode, indent } = {})
+```
+- 锁的常量和逻辑从 archive.mjs:31–51 原样搬来；`withArchiveLock(fn)` 保留为 `withFileLock(file("teams.json"), fn)`，错误文字保持“the archive of the teams is locked by another process”（研发可在 withFileLock 里接受可选的 message 参数）。
+- 锁可嵌套但顺序固定：teams.json 在外、plans.json 在内（team.mjs pause 现在就是在 archive 锁内写 plans）。同一文件不要在锁内再锁一次（mkdir 锁不可重入，会等 10 秒后抛错）。
+- common.mjs 加进 PROGRAM 清单：`state-io.mjs`；agent-msg.sh 的 PROGRAM_FILES 也加（两份清单本轮不合并）。
+
+## 各处改法（研发）
+| 文件:行 | 现状 | 改为 |
+|---|---|---|
+| archive.mjs:53 writeArchive、:66 writePlans | 固定 `.tmp` | writeAtomic；withArchiveLock 用 withFileLock |
+| team.mjs plans 的读-改-写：pause（约 815，已在 archive 锁内）、remove（约 841）、plan()（约 859）、stale/task-arrived（约 864 起） | 无锁 | 每处 `loadPlans()…writePlans()` 包进 `withFileLockSync(file("plans.json"), …)`（中间没有 await，现状已确认）|
+| team.mjs:182 writeOnce（model-once.json） | 固定 `.tmp`，无锁 | updateJson |
+| sidebar.mjs:557 saveSettings、repo-settings.mjs:33 saveRepoSettings、sidebar-models.mjs:58 | 固定 `.tmp`，无锁 | updateJson(settingsFile, {}, …)；saveSettings 仍去掉 `free` |
+| rules.mjs:51 saveRules，及每个 `loadRules()…saveRules()`（checkRound、propose 的 185–194 段、accept、reject、revoke、keep、edit） | 固定 `.tmp`，无锁 | saveRules 用 writeAtomic；每段读-改-写包进 `withFileLockSync(file("rules.json"), …)`；propose 里 await 在 load 之前，锁只包 185–194 的同步段 |
+| skills.mjs:83 saveSkills，及每个 `loadSkills()…saveSkills()` | 同上 | 同上，锁 `file("skills.json")` |
+| skills.mjs:339 checkSkillsRound（守护进程每轮结束调用） | load 和 save 之间有 `await runSelfcheck`（每个最多 10 秒） | 不能持锁等自检（会让 accept/reject 等 10 秒后抛错）：先在锁外读一次，对“在用、没改过、有 selfcheck、没有 user_input 步骤”的技能跑自检，得到 { id: 通过与否 }；再在 withFileLockSync 里重新 loadSkills()，按原逻辑走，用预先算好的结果代替 await。锁内才符合条件、锁外没算到的技能这一轮不跑自检，fails 不变。（研发 #1563 指出，架构同意）|
+| team.mjs stale()（task-arrived） | load 和 write 之间有 `await show(...)` 取团队名 | 锁前先取好名字，锁内再 loadPlans…writePlans（#1563）|
+| experts.mjs:210 Codex profile | 固定 `.tmp` | writeAtomic（整文件覆盖，不需要锁）|
+| experts.mjs:91 codexHome（同一 Codex 专家被两个团队同时打开） | 先删再建 skills/、删旧链接再 symlink、把替换过的文件移到 diverged/，并发时 EEXIST/ENOENT（测试成员 #1565 在旧代码上 3 次复现 15 次 EEXIST） | 整个函数体包进 `withFileLockSync(dir, …)`（锁目录 `${dir}.lock`）。只有文件系统操作，持锁毫秒级；不改里面的逻辑 |
+| models.mjs:87/143/149、ops.mjs:149、prompts.mjs:93、reviewing.mjs:30、retro.mjs:45、store.mjs:19/28、sidebar.mjs:1181 | 固定 `.tmp` | writeAtomic（不加锁）|
+- 行为不变：写出的内容、mode、缩进都和原来一样。
+
+## 回归测试（测试成员，只改 tests/ 和 .github/workflows/ci.yml）
+- 新 tests/state-io.sh（node 段，不起 tmux）：
+  1. writeAtomic：20 个子进程同时各写 50 次同一路径，没有 ENOENT，最后内容是某一次完整写入，目录里没有残留 `.tmp`。
+  2. updateJson：20 个子进程各给同一文件的计数器加 1 共 50 次，最后正好 1000。
+  3. 过期锁：预先建一个 mtime 早于 31 秒的 `x.lock`，updateJson 能拿到锁；新鲜的锁一直不放，withFileLockSync 约 10 秒后抛出含 “locked by another process” 的错误（等待用上限，不用固定 sleep 断言）。
+  4. 设置：两组子进程同时分别调用 saveRepoSettings 和 sidebar-models 的保存（或直接 updateJson 改不同键，若前两者不便单独调用），两个键都在。
+  5. rules/skills：并发调用 `rules.mjs accept`/`reject` 不同编号（用临时 AGENT_MSG_STATE_DIR 预置 rules.json），两条的状态都生效。
+  6. plans：两个 `team.mjs plan` 不便单独起时，用 updateJson 在 plans.json 上并发写不同团队，两个团队都在（覆盖 writePlans 的同一函数）。
+- experts-race.sh：加 Codex 专家并发准备同一 profile 的用例（对应 experts.mjs:210），没有 ENOENT，profile 完整。
+- ci.yml：把 state-io.sh 加进 main 组。
+- 相关检查：syntax.sh、state-io.sh、experts-race.sh、team.sh、restore.sh、evolve.sh、retro.sh、skills.sh、models.sh、sidebar.sh、test.sh、git diff --check。
+
+## 分工
+- 研发：state-io.mjs（新）、archive.mjs、team.mjs、sidebar.mjs、repo-settings.mjs、sidebar-models.mjs、rules.mjs、skills.mjs、experts.mjs、models.mjs、ops.mjs、prompts.mjs、reviewing.mjs、retro.mjs、store.mjs、common.mjs、agent-msg.sh（只加清单一项）。可选：repo.mjs、integration.mjs。
+- 测试：tests/state-io.sh（新）、tests/experts-race.sh、.github/workflows/ci.yml。
+
+## 完成标准
+- `grep -n 'renameSync(.*\.tmp' agents/mcp/agent-msg/*.mjs` 除目录 rename 和 claude-trust 外为空。
+- 上面的相关检查在最终提交上全部通过，贴最后一行和退出码。

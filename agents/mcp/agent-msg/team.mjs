@@ -4,13 +4,14 @@
 // approves the proposal in the sidebar, and then the team is opened here. Only agent-msg.sh starts this, after it
 // has checked who asks: "propose" is for agents, and everything else for the sidebar.
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PLAN_STATUS, conversationExists, firstLine, loadArchive, loadPlans, panes, planSummary, saveTeams, saveTeamsLocked, withArchiveLock, writeArchive, writePlans } from "./archive.mjs";
 import { file, readJson, request, requestOrStart, sleep, SYSTEM_SENDER } from "./common.mjs";
+import { updateJson, withFileLockSync } from "./state-io.mjs";
 import { expert, expertOptions, experts } from "./experts.mjs";
 import { arrangeTeam } from "./size.mjs";
 import { INTEGRATION_LEAD, architectFor, offerIntegration, onTeamDone } from "./integration.mjs";
@@ -180,9 +181,7 @@ function onceChoices(key) {
   return all && typeof all[key] === "object" && all[key] ? all[key] : {};
 }
 function writeOnce(change) {
-  const all = change(readJson(onceFile(), {}) ?? {});
-  writeFileSync(`${onceFile()}.tmp`, JSON.stringify(all), { mode: 0o600 });
-  renameSync(`${onceFile()}.tmp`, onceFile());
+  updateJson(onceFile(), {}, (all) => change(all ?? {}), { mode: 0o600 });
 }
 const dropOnce = (key) => {
   try {
@@ -476,8 +475,10 @@ async function openAgent({ type, dir, conversation, access, free, expert: called
   if (access !== "ask") start = start.replace(/^\S+ /, (program) => `${program}${ACCESS[type][access]} `);
   if (setup.home) start = `CODEX_HOME="$3" ${start}`; // $3: settings for agy, or this for Codex
   if (parseTree(worktree).kind === KIND) start = `${buildrootEnv()} ${start}`;
-  // @agent_exit: that the agent quit, and how, for the check after the start (see watch).
-  const command = [shell, "-ic", `${start}; tmux set-option -p -t "$TMUX_PANE" @agent_exit "$?" 2>/dev/null; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
+  // @agent_exit: that the agent quit, and how, for the check after the start (see watch). The cd
+  // first: once the directory of the tmux server is deleted, tmux 3.8a ignores -c, and the new pane
+  // is in the deleted one (#1606); a failed cd sets @agent_exit, and the agent does not start.
+  const command = [shell, "-ic", `cd -- '${dir.replaceAll("'", "'\\''")}' && ${start}; tmux set-option -p -t "$TMUX_PANE" @agent_exit "$?" 2>/dev/null; exec "$0" -i`, shell, text, conversation ?? "", setup.home ?? JSON.stringify({ trustedWorkspaces: [dir] }), ...setup.args];
   const pane = await tmux(...place, "-d", "-P", "-F", "#{pane_id}", "-c", dir.replaceAll("#", "##"), ...command);
   // "Default" for the agent's own, so that a restore tells it from a pane of an older version.
   const started = chosen && { "@agent_model": (supports.model && chosen.model) || "Default", "@agent_effort": (supports.effort && chosen.effort) || "Default" };
@@ -807,11 +808,13 @@ async function pause(pane) {
     return found;
   });
   // The task it was planning for is void now.
-  const { [team_id]: planned, ...others } = loadPlans();
-  if (planned?.stale) {
-    const { stale: _, ...kept } = planned;
-    writePlans(kept.steps.length ? { ...others, [team_id]: kept } : others);
-  }
+  withFileLockSync(file("plans.json"), () => {
+    const { [team_id]: planned, ...others } = loadPlans();
+    if (planned?.stale) {
+      const { stale: _, ...kept } = planned;
+      writePlans(kept.steps.length ? { ...others, [team_id]: kept } : others);
+    }
+  });
   await requestOrStart({ action: "drop", tmux: server, panes: members.map((member) => member.pane) });
   // In one command, so that the daemon never saves half of the team. Its record is marked only
   // then: a save that comes later finds no pane of it and keeps the record as it is.
@@ -832,8 +835,10 @@ async function forget(id) {
   for (const { server, pane } of team ? [team.leader, ...team.members] : []) if (server && pane) byServer.set(server, [...(byServer.get(server) ?? []), pane]);
   for (const [tmux, panes] of byServer) await request({ action: "drop", tmux, panes }).catch(() => null); // no daemon: nothing waits
   await withArchiveLock(() => writeArchive(loadArchive().filter((team) => team.id !== id)));
-  const { [id]: gone, ...plans } = loadPlans();
-  if (gone) writePlans(plans);
+  withFileLockSync(file("plans.json"), () => {
+    const { [id]: gone, ...plans } = loadPlans();
+    if (gone) writePlans(plans);
+  });
 }
 
 // The team lead writes the plan of its team: what happens now, and the steps.
@@ -851,21 +856,28 @@ async function plan(pane) {
   const [id, team] = (await show(pane, "#{@team_id}\t#{@team_name}")).split("\t");
   if (!id) throw new Error("your team has no id yet; try again in a minute");
   await tmux("set-option", "-p", "-t", pane, "@plan_saved", String(Math.floor(Date.now() / 1000)), ";", "set-option", "-p", "-u", "-t", pane, "@plan_due");
-  const plans = loadPlans();
-  // The whole plan is written again, so a mark of a new task ("stale") goes with the old one.
-  plans[id] = { team, now: oneLine(now, 200), steps: checked, updated: Date.now() };
-  writePlans(plans);
+  const plans = withFileLockSync(file("plans.json"), () => {
+    const all = loadPlans();
+    // The whole plan is written again, so a mark of a new task ("stale") goes with the old one.
+    all[id] = { team, now: oneLine(now, 200), steps: checked, updated: Date.now() };
+    writePlans(all);
+    return all;
+  });
   console.log(`Plan of 「${team}」 saved: ${planSummary(plans[id])}. The user and your leader see it. Update it whenever a step starts, ends, or is blocked.`);
 }
 
 // The lead in "pane" of team "id" got the task "question" from its leader: until the lead writes
 // a plan for it, the old one is out of date. Only agent-msg.sh runs this, see "task-arrived".
 async function stale(id, question, pane) {
-  const plans = loadPlans();
   const mark = { since: Date.now(), question: Number(question) };
-  const team = plans[id]?.team ?? (await show(pane, "#{@team_name}").catch(() => ""));
-  plans[id] = plans[id] ? { ...plans[id], stale: mark } : { team, now: "", steps: [], updated: Date.now(), stale: mark };
-  writePlans(plans);
+  // Asked before the lock, which waits for no tmux; used only when the team has no plan.
+  const name = loadPlans()[id]?.team ?? (await show(pane, "#{@team_name}").catch(() => ""));
+  withFileLockSync(file("plans.json"), () => {
+    const plans = loadPlans();
+    const team = plans[id]?.team ?? name;
+    plans[id] = plans[id] ? { ...plans[id], stale: mark } : { team, now: "", steps: [], updated: Date.now(), stale: mark };
+    writePlans(plans);
+  });
 }
 
 // "id<tab>summary" of the plans of the open teams, for "agent-msg list".

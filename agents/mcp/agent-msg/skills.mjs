@@ -7,11 +7,12 @@
 // variable, and a step that needs the user's input is marked so that members do not try it.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { file, readJson } from "./common.mjs";
+import { withFileLockSync, writeAtomic } from "./state-io.mjs";
 import { candidates, credentials, markProposed, signature } from "./ops.mjs";
 import { allRounds, checkRefs, loadRound, saveRound } from "./retro.mjs";
 import { BLOCKED, BYPASS, IN_FORCE, ROLES, ROLE_NAMES, rolesOf, scan } from "./rules.mjs";
@@ -81,9 +82,11 @@ export function runSelfcheck(text, dir) {
 
 export const loadSkills = () => ({ next: 1, skills: [], ...readJson(file("skills.json"), {}) });
 export function saveSkills(data) {
-  writeFileSync(file("skills.json.tmp"), JSON.stringify(data, null, 1), { mode: 0o600 });
-  renameSync(file("skills.json.tmp"), file("skills.json"));
+  writeAtomic(file("skills.json"), JSON.stringify(data, null, 1), { mode: 0o600 });
 }
+// Whoever loads the skills to change and save them does so in here, as the daemon, the sidebar
+// and members that start may at once: fn must not be async.
+const withSkillsLock = (fn) => withFileLockSync(file("skills.json"), fn);
 export const skillDir = (name) => file(join("skills", name));
 const charsOf = (text) => [...String(text ?? "")].length;
 const oneLine = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
@@ -228,29 +231,32 @@ async function propose(pane) {
   if (wrong) refuse(wrong);
   const repeats = matchRepeats(round, steps, refs, roundRefs);
   if (!repeats) refuse("none of its commands matches a repeated command of a round of your team that refs cites (this round, by its messages or events, or another round by its id), and no repeat item of your retrospective cites a message of a Codex member in refs");
-  const data = loadSkills();
-  const ours = inForce(data.skills);
-  if (input.extends !== undefined && !ours.some((skill) => skill.name === input.extends) && !otherNames().has(input.extends)) refuse(`there is no skill ${input.extends} to extend`);
-  if (otherNames().has(name)) refuse(`there is a skill ${name} already; give another name, and extends: "${name}" if it adds to it`);
-  if (ours.some((skill) => skill.name === name) && input.extends !== name) refuse(`skill ${name} is in force already; to change it, propose it again with extends: "${name}"`);
-  if (data.skills.some((skill) => skill.status === "proposed" && skill.name === name)) refuse(`a skill ${name} waits for the user already`);
-  const replaces = input.replaces;
-  if (replaces !== undefined && !ours.some(({ id }) => id === replaces)) refuse(`replaces must be a skill in force, not ${replaces}; see: agent-msg skills list`);
-  const skill = {
-    id: `S${data.next}`, name, description, roles: [...new Set(input.roles)], steps, selfcheck,
-    source: { round: round.round, team: round.team, name: round.name, refs },
-    sigs: repeats.sigs, messages: repeats.messages ?? [],
-    dangers: steps.flatMap(({ run }, index) => (run && dangers(run).length ? [{ step: index + 1, what: dangers(run) }] : [])),
-    ...(input.extends ? { extends: input.extends } : {}), ...(replaces ? { replaces } : {}),
-    similar: [...ours.filter((other) => other.name !== name && alike(other.description, description) >= SIMILAR).map(({ name: other }) => other)],
-    proposed: Date.now(), added: null, target: "repeats", guards: GUARDS, window: 3, status: "proposed", seen: [], rounds: [], used: [], fails: 0, verdict: null, evidence: "", fingerprint: "", history: [],
-  };
-  const limit = overLimit(data.skills, skill);
-  if (limit) refuse(`${limit}; propose it with replaces, the skill that it takes the place of`);
-  note(skill, "proposed", round.leadLabel ?? pane);
-  data.next++;
-  data.skills.push(skill);
-  saveSkills(data);
+  const { skill } = withSkillsLock(() => {
+    const data = loadSkills();
+    const ours = inForce(data.skills);
+    if (input.extends !== undefined && !ours.some((skill) => skill.name === input.extends) && !otherNames().has(input.extends)) refuse(`there is no skill ${input.extends} to extend`);
+    if (otherNames().has(name)) refuse(`there is a skill ${name} already; give another name, and extends: "${name}" if it adds to it`);
+    if (ours.some((skill) => skill.name === name) && input.extends !== name) refuse(`skill ${name} is in force already; to change it, propose it again with extends: "${name}"`);
+    if (data.skills.some((skill) => skill.status === "proposed" && skill.name === name)) refuse(`a skill ${name} waits for the user already`);
+    const replaces = input.replaces;
+    if (replaces !== undefined && !ours.some(({ id }) => id === replaces)) refuse(`replaces must be a skill in force, not ${replaces}; see: agent-msg skills list`);
+    const skill = {
+      id: `S${data.next}`, name, description, roles: [...new Set(input.roles)], steps, selfcheck,
+      source: { round: round.round, team: round.team, name: round.name, refs },
+      sigs: repeats.sigs, messages: repeats.messages ?? [],
+      dangers: steps.flatMap(({ run }, index) => (run && dangers(run).length ? [{ step: index + 1, what: dangers(run) }] : [])),
+      ...(input.extends ? { extends: input.extends } : {}), ...(replaces ? { replaces } : {}),
+      similar: [...ours.filter((other) => other.name !== name && alike(other.description, description) >= SIMILAR).map(({ name: other }) => other)],
+      proposed: Date.now(), added: null, target: "repeats", guards: GUARDS, window: 3, status: "proposed", seen: [], rounds: [], used: [], fails: 0, verdict: null, evidence: "", fingerprint: "", history: [],
+    };
+    const limit = overLimit(data.skills, skill);
+    if (limit) refuse(`${limit}; propose it with replaces, the skill that it takes the place of`);
+    note(skill, "proposed", round.leadLabel ?? pane);
+    data.next++;
+    data.skills.push(skill);
+    saveSkills(data);
+    return { skill };
+  });
   if (skill.sigs.length) markProposed(skill.sigs, skill.id);
   round.proposals = [...(round.proposals ?? []), skill.id];
   saveRound(round);
@@ -274,18 +280,21 @@ function overLimit(skills, skill) {
 // would change the trust of hooks in the user's real config.toml. A skill whose file changed
 // since the user accepted it is not given, but expired, so that the user is asked again.
 export function installFor(member) {
-  const data = loadSkills();
-  const roles = rolesOf(member);
-  const mine = inForce(data.skills).filter((skill) => skill.roles.some((role) => roles.has(role)));
-  const good = mine.filter(unchanged);
-  const changed = mine.filter((skill) => !good.includes(skill));
-  if (changed.length) {
-    for (const skill of changed) {
-      delete skill.kept;
-      note(skill, "expired", "agent-msg", "SKILL.md changed after the user accepted it");
+  const good = withSkillsLock(() => {
+    const data = loadSkills();
+    const roles = rolesOf(member);
+    const mine = inForce(data.skills).filter((skill) => skill.roles.some((role) => roles.has(role)));
+    const good = mine.filter(unchanged);
+    const changed = mine.filter((skill) => !good.includes(skill));
+    if (changed.length) {
+      for (const skill of changed) {
+        delete skill.kept;
+        note(skill, "expired", "agent-msg", "SKILL.md changed after the user accepted it");
+      }
+      saveSkills(data);
     }
-    saveSkills(data);
-  }
+    return good;
+  });
   if (!good.length) return { ids: [], args: [], text: "" };
   const list = good.map(({ name, description }) => `- ${name}：${description}`);
   if (member.type !== "claude")
@@ -337,8 +346,17 @@ export function judgeSkill(skill, rounds) {
 // For the daemon after each round (store.afterRound): the skills its members had. "dirOf" gives
 // the directory that a self-check runs in.
 export async function checkSkillsRound(round, dir) {
+  const ofRound = (data) => data.skills.filter(({ id, status }) => (round.skills ?? []).includes(id) && SKILL_IN_FORCE.includes(status));
+  const checks = (skill) => unchanged(skill) && skill.selfcheck && !skill.steps.some(({ user_input }) => user_input);
+  // The self-checks take seconds, so they run before the lock: { id: passed }. A skill that only
+  // needs one once in the lock runs none this round, and its fails stay.
+  const passed = {};
+  for (const skill of ofRound(loadSkills()).filter(checks)) passed[skill.id] = await runSelfcheck(skill.selfcheck, dir);
+  withSkillsLock(() => checkSkillsRoundLocked(round, ofRound, checks, passed));
+}
+function checkSkillsRoundLocked(round, ofRound, checks, passed) {
   const data = loadSkills();
-  const mine = data.skills.filter(({ id, status }) => (round.skills ?? []).includes(id) && SKILL_IN_FORCE.includes(status));
+  const mine = ofRound(data);
   if (!mine.length) return;
   const rounds = allRounds();
   for (const skill of mine) {
@@ -347,8 +365,8 @@ export async function checkSkillsRound(round, dir) {
     if (!unchanged(skill)) {
       next = "expired";
       skill.evidence = "SKILL.md 在批准后被改过，需要重新批准";
-    } else if (skill.selfcheck && !skill.steps.some(({ user_input }) => user_input)) {
-      skill.fails = (await runSelfcheck(skill.selfcheck, dir)) ? 0 : (skill.fails ?? 0) + 1;
+    } else if (checks(skill)) {
+      if (Object.hasOwn(passed, skill.id)) skill.fails = passed[skill.id] ? 0 : (skill.fails ?? 0) + 1;
       if (skill.fails >= FAILS) {
         next = "expired";
         skill.evidence = `自检 ${skill.selfcheck} 连续 ${skill.fails} 次失败，可能过期了`;
@@ -400,7 +418,8 @@ export function unchanged(skill) {
   }
 }
 
-function accept(id) {
+const accept = (id) => withSkillsLock(() => acceptLocked(id));
+function acceptLocked(id) {
   const data = loadSkills();
   const skill = find(data, id);
   if (!["proposed", "expired"].includes(skill.status)) throw new Error(`${skill.id} is ${skill.status}, not proposed`);
@@ -415,7 +434,8 @@ function accept(id) {
   console.log(`Skill ${skill.id} (${skill.name}) accepted and written to ${join(skillDir(skill.name), "SKILL.md")}: members opened from now on get it.`);
 }
 
-function reject(id) {
+const reject = (id) => withSkillsLock(() => rejectLocked(id));
+function rejectLocked(id) {
   const data = loadSkills();
   const skill = find(data, id);
   if (skill.status !== "proposed") throw new Error(`${skill.id} is ${skill.status}, not proposed`);
@@ -424,7 +444,8 @@ function reject(id) {
   console.log(`Skill ${skill.id} rejected.`);
 }
 
-function revoke(id) {
+const revoke = (id) => withSkillsLock(() => revokeLocked(id));
+function revokeLocked(id) {
   const data = loadSkills();
   const skill = find(data, id);
   if (["revoked", "rejected"].includes(skill.status)) throw new Error(`${skill.id} is ${skill.status} already`);
@@ -434,7 +455,8 @@ function revoke(id) {
 }
 
 // The user changes a proposed skill: { description, steps, selfcheck } on stdin, checked again.
-function edit(id) {
+const edit = (id) => withSkillsLock(() => editLocked(id));
+function editLocked(id) {
   const data = loadSkills();
   const skill = find(data, id);
   if (skill.status !== "proposed") throw new Error(`only a proposed skill can be changed; ${skill.id} is ${skill.status}`);
@@ -460,7 +482,8 @@ function edit(id) {
   console.log(`Skill ${skill.id} changed.`);
 }
 
-function keep(id) {
+const keep = (id) => withSkillsLock(() => keepLocked(id));
+function keepLocked(id) {
   const data = loadSkills();
   const skill = find(data, id);
   skill.kept = Date.now();

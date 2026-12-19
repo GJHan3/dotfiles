@@ -819,3 +819,46 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
   - 另外检查 `<top>/.git` 的内容是否仍指向该 admin 目录，不一致就拒绝（“工作区的 .git 被改过”），并在 notes 记录沙箱里 `<top>/.git` 文件能不能写。
 - 必须改 2：git commit 失败时用 `git restore --staged -- <files>` 把刚才 add 的退回暂存区之前的状态（第 5 项已保证暂存区里只有这些文件），错误信息照常转出；不用 reset。
 - 修改 3（测试 #1483 发现）：失败时不能用 `git restore --staged`，它会把调用者事先暂存的内容（与 HEAD、工作区都不同的中间版本）退回 HEAD 而丢掉。改为：`git add` 前用 `git ls-files -s -z -- <files>` 记下这些路径原来的暂存条目；失败时用 `git update-index --index-info` 原样写回（原来不在暂存区的路径写 mode 0 条目将其移除），路径以外的条目不动。期望：hook 拒绝后，暂存区与调用前逐条相同。
+
+# 任务 #1577/#1579：审核提醒把整轮的时间当成了审核时间
+
+## 根因（集成验证 %58 的会话 rollout-2026-12-19T11-20-10-01a28c50-6bf9-…）
+- 第 381 行 03:39:01：exec 跑 `set -e…` 清理命令，输入里没有 sandbox_permissions，也就是没有申请提权。
+- 第 383 行 03:39:07：codex-auto-review 审核了一次，用时约 6 秒。第 384 行：命令退出码 0。
+- events.jsonl E154 03:39:03：reviewing 提醒的 since=1797650784969，正好等于这一轮开始的时间（第 394 行 started_at 1797650784）。
+- 结论：审核是真的，但只有 6 秒。Codex 状态行 "Reviewing approval request (12m 39s …)" 里的时间是**这一轮已经用掉的时间**，和 "Working (…)" 是同一个计时，不是审核开始后的时间。reviewing.mjs 把它当成审核时长，一看到审核就算超时，马上发了"已 12 分钟"。#1093 的设计依据错了。
+- 简报加"不要申请 require_escalated"那一句（#1576）不做：成员本来就没有申请。
+
+## 修法（最简单）
+- reviewing.mjs：since 一律取第一次看到审核状态行的时间，不再用屏幕上的时间。记录本来就存在 reviewing.json 里，所以守护进程重启不会重新计时。"secs 变小就算另一次审核"的判断删掉：两次审核之间状态行会变回 Working，记录 MISSES 次扫描后自然清掉。
+- agent-msg.sh：list 里的状态只写 `reviewing`，不再带 `:<时间>`（那是整轮的时间，容易误导）。`agent-msg.sh reviewing` 的输出格式不变（第二列仍是屏幕上的秒数或 -），只是 reviewing.mjs 不再用它来算 since。
+- mcp.mjs：list_agents 的说明改成 `reviewing`：Codex 在等审核，不再说时间。sidebar.mjs 只改注释（如果显示依赖 list 的时间，就跟着显示 `reviewing`）。
+- 文档：docs/agent-msg.md 里 reviewing 时间的说法同步改。
+
+## 分工
+- 研发：reviewing.mjs、agent-msg.sh、mcp.mjs、sidebar.mjs（仅注释或最小改动）、docs/agent-msg.md。
+- 测试成员目前已关、还没补回，所以 tests/reviewing.sh 这次也由研发改（领导 #1492 的例外，汇报里写明）：断言改成"屏幕时间很大（如 12m）但刚出现审核时不提醒；连续出现超过阈值才提醒"，list 状态断言改成 `reviewing`。
+
+## 完成标准
+- 研发跑：bootstrap/tests/syntax.sh、tests/reviewing.sh（失败的单独重跑 3 次）、git diff --check，贴最后一行和退出码。改了 agent-msg.sh 的 list，所以再跑 tests/test.sh。
+- 有意接受（集成验证 #1588 提出）：两次审核之间回到 Working 的时间如果不到 MISSES 次扫描（默认 20 秒），第二次审核沿用第一次的 since。这样提前的最多只是中间那段不到 20 秒的 Working；连续审核、中间几乎不停，对成员来说本来就等于一直收不到消息，照样提醒是对的。
+
+# 任务 #1606/#1607：新成员落在已删除的目录里，启动即退出
+
+## 根因
+- 用户的 tmux 服务器（pid 810212，12-18 04:26 起）是在 ~/workspace/slashdocs 里启动的，这个目录后来被删了：/proc/810212/cwd 显示 (deleted)。
+- tmux 3.8a 在服务器自己的当前目录被删后，split-window/new-window 的 `-c <dir>` 不生效，新 pane 继承服务器那个已删除的目录。私有 socket 复现：服务器在 gone/ 里启动，删掉 gone/，再 `split-window -c <存在的目录>` 和 `new-window -c …`，新进程的 cwd 都是 gone (deleted)；服务器目录还在时 -c 正常。中文路径和 ASCII 路径结果一样。
+- 于是 Codex 一启动就报 `No such file or directory (os error 2)`，@agent_exit=1。%59、%60 都是这样，现在共有 6 个 pane 落在 (deleted) 里。不是 zsh 配置里的 cd，也不是 beside 的 pane。
+
+## 修法（最简单）
+- team.mjs openAgent：启动命令开头先进成员目录：`cd -- '<dir>' && <start>; tmux set-option … @agent_exit "$?" …; exec "$0" -i`。dir 用单引号转义（`'` 写成 `'\''`），和 plan-check 那里一样。cd 失败时 agent 不启动，@agent_exit 记成非 0，沿用现有的启动后检查。`-c` 保留。
+- 所有成员、组长和恢复都经过 openAgent，所以只改这一处。agent-msg.sh 的 check（new-session -c）用的是新服务器，不受影响，不改。
+- 文档：docs/agent-msg.md 加一句，说明成员 pane 启动时会自己 cd 到成员目录，以及原因（tmux 服务器目录被删后 -c 无效）。
+
+## 分工
+- 研发：team.mjs、docs/agent-msg.md。领导 #1607 要求测试先由研发跑，所以回归测试也由研发写：新文件 tests/start-dir.sh，加进 .github/workflows/ci.yml 的 team 组。
+- 测试成员：修好合进 main 之前不补回（#1607）。
+
+## 完成标准
+- tests/start-dir.sh：用私有 -S tmux，服务器在一个临时目录里启动，然后删掉这个目录；照 team.sh 的方式开一个成员，断言它的 agent 进程的 cwd（/proc/<pid>/cwd，macOS 用 lsof 或 `pwd` 输出）就是成员目录，并且 @agent_exit 没有设置。不用修改就应该失败，修改后通过。
+- 研发跑：bootstrap/tests/syntax.sh、tests/start-dir.sh（不修改时失败一次、修改后通过）、tests/team.sh、tests/restore.sh、git diff --check，贴最后一行和退出码。

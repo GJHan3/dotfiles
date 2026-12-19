@@ -4,12 +4,13 @@
 // files of daemon.mjs. "agent-msg sidebar" opens and closes it. It also lets the user choose
 // the other machines, and decide about a team that an agent proposes (see team.mjs).
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clean, color, line, markdown, plain, plainColors, preview, widthOf, wrap, wrapText } from "./markdown.mjs";
 import { readSettings, settingsFile } from "./common.mjs";
+import { updateJson, writeAtomic } from "./state-io.mjs";
 import { freeSpace, loadJobs } from "./repo.mjs";
 import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, repoRows } from "./repo-view.mjs";
 import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
@@ -45,8 +46,8 @@ const ICONS = {
 // An agent that is busy waits for the user: a dialog is open, or somebody is typing. "bg" is idle at
 // its prompt while commands run in the background, such as tests; it takes messages.
 // "browsing" shows a read-only view over its input box, such as the transcript of Codex: it takes
-// no messages until the user leaves it. "reviewing:5m" waits that long for the review of a command
-// in Codex, see reviewing.mjs.
+// no messages until the user leaves it. "reviewing" waits for the review of a command in Codex,
+// with no time: the one that Codex shows is that of the whole turn (#1577), see reviewing.mjs.
 const states = { ready: ["good", ICONS.idle, "dim", "idle"], working: ["question", ICONS.work, "question", "work"], busy: ["wait", ICONS.wait, "wait", "wait"], bg: ["question", ICONS.background, "question", "bg"], browsing: ["bad", ICONS.browsing, "bad", "browse"], reviewing: ["wait", ICONS.reviewing, "wait", "reviewing"] };
 // Why a pane cannot take messages, see "undeliverable" in daemon.mjs.
 const BLOCKED_WORDS = { browsing: "browsing", asks: "prompt" };
@@ -556,9 +557,7 @@ const levelsOf = () => ["ask", "auto", "full"];
 const settings = readSettings; // the daemon reads them the same way, see common.mjs
 function saveSettings(change) {
   mkdirSync(dirname(settingsFile), { recursive: true });
-  const { free, ...before } = settings();
-  writeFileSync(`${settingsFile}.tmp`, JSON.stringify({ ...before, ...change }));
-  renameSync(`${settingsFile}.tmp`, settingsFile);
+  updateJson(settingsFile, {}, ({ free, ...before }) => ({ ...before, ...change }));
 }
 const defaultAccess = () => {
   const { access, free } = settings();
@@ -1178,8 +1177,7 @@ function remember(newest, pending) {
   if (text === saved || text === JSON.stringify({ tab: before.tab, seen: before.seen, sub: before.sub, pendingSeen: before.pendingSeen, collapsed: before.collapsed })) return void (saved = text);
   try {
     mkdirSync(stateDir, { recursive: true });
-    writeFileSync(`${tabsFile}.tmp`, text);
-    renameSync(`${tabsFile}.tmp`, tabsFile);
+    writeAtomic(tabsFile, text);
     saved = text;
   } catch {} // the next draw tries again
 }
