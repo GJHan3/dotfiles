@@ -506,7 +506,7 @@ function closedTeamRows(team, width) {
     ...(busy ? [] : [{ parts: [button("danger", forgetting ? "! Delete?" : "! Delete")], act: () => forgetTeam(team), right: [button("primary", "Resume", { icon: ICONS.resume })], rightAct: () => revive(team) }]),
   ];
   const card = frame(rows, "on", "card", toggle);
-  if (forgetting) card[1].focus = true; // "! Delete?" waits for its second click
+  if (forgetting) card.at(-2).focus = true; // the row of "! Delete?", which waits for its second click
   return card;
 }
 
@@ -1458,8 +1458,9 @@ function build(height, width) {
   let start = Math.min(Math.max(offsets[key] ?? 0, 0), last);
   const move = (to) => (offsets[key] = Math.min(Math.max(to, 0), last));
   scroll = (step) => move(start + step);
-  // A card whose button waits for its second click shows whole: the page starts later where it
-  // does not fit. It stays there afterwards.
+  // A card whose button waits for its second click shows down to that button's row (marked
+  // "focus"): the page starts later where it does not fit, and stays there afterwards. A tall
+  // card was split into rows, so then that row and those above it that fit show.
   const focus = cards.findIndex((card) => card.some((row) => row.focus));
   if (focus >= start) {
     const size = (from) => cards.slice(from, focus + 1).reduce((sum, card, index, list) => sum + card.length - (index === list.length - 1 && !Object.keys(card.at(-1)).length ? 1 : 0), 0) + (focus < cards.length - 1 ? 1 : 0);
