@@ -981,3 +981,20 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 验证：repo.sh 在 `wait_for '🚫 canceled'` 之后立刻断言卡片里没有 “working…”，再 `close_job`。先在旧代码上看能否看到失败（Linux 上通知可能太快，看不到要如实说）。相关测试：repo.sh、repo-cancel.sh、repo-fail.sh。
 
 分工：sidebar.mjs → 研发（只动这几行）；tests/repo.sh → 测试。
+
+## 20. repo 测试的两种偶发：别的测试让侧边栏重启、点击时布局还在变（#1394）
+
+集成验证报了两次偶发，重跑都能过：
+
+1. 第十六轮 repo.sh："'🚀 Open 2' did not appear"，屏幕回到主页，只有「内核」的卡片，没有集成验证卡片。原因：evolve.sh 第 210 行为测“改代码后侧边栏自动重启”去 `touch "$PROGRAM_DIR/markdown.mjs"`，而这个 PROGRAM_DIR 是整个检出目录。同一检出里所有侧边栏（并行跑的其他测试的、用户自己的）都会看到 .mjs 变了而重启，重启后回到主页，打开着的提案页就丢了。集成日志里 evolve.sh（06:46:59–06:48:40）和 repo.sh（06:47:40–06:48:55）正好重叠。test.sh 早就为同一个问题先把程序复制到临时目录再 touch（test.sh 第 22–29 行），evolve.sh 漏了。
+2. 第十八轮 repo-screens.sh 第 275 行：重新打开侧边栏、resize 到 112 列后点 '🔧 Settings'，结果打开了集成验证提案（点卡片任意处都会打开它）。这时没有别的测试 touch .mjs。最可能的原因和 §19 同类：`click` 按某一刻的截屏算行号，侧边栏随后又按新宽度或新内容重画，行号对应的已是提案卡片。没能在本机复现，这一条是推断。
+
+不改 integration.mjs：连带提出和卡片顺序（连带提案排在领导自己的后面）都是对的；测试也不预先写 integration.json 屏蔽它，repo 测试照样要在有它的情况下点对。
+
+修法（只改测试）：
+- evolve.sh：照 test.sh 的做法，在 source team-fixture.bash 之后、start_sidebar_team 之前，把 `agents/experts` 和 agent-msg 程序目录复制进 `$TEST_DIR/agents/...`，把 PROGRAM_DIR 指向这份副本，于是 touch 只让本测试的侧边栏重启。
+- repo-fixture.bash 的 `click`：算行号前先等屏幕稳定，连续两次截屏（间隔 0.2 秒）一样才算，最多等 10 秒；算出行号后照旧发点击。`click_action` 同样处理。不放宽任何断言。
+
+验证：evolve.sh 跑一次；在它跑到 touch 的同时并行跑 repo.sh，确认 repo.sh 不再受影响（旧 evolve.sh 上先看能否让 repo.sh 失败）。repo.sh、repo-screens.sh、repo-cancel.sh 各跑一次。
+
+分工：tests/evolve.sh → 研发（只动复制 PROGRAM_DIR 那几行）；tests/repo-fixture.bash → 测试。
