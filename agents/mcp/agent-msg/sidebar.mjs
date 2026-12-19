@@ -1158,7 +1158,7 @@ function clearWaitingButton(count) {
 // sidebars. "seen" is the newest message id that the user had in front of them; "sub" the
 // sub-tab of 🌱 Evolve that the user last chose by hand, and "pendingSeen" the ids that waited
 // in its Pending page when the user last had it in front of them.
-const TABS = { agents: [ICONS.team, "Agents"], history: [ICONS.history, "Msgs"], waiting: [ICONS.question, "Wait"], resume: [ICONS.resume, "Resume"], evolve: [ICONS.retro, "Evolve"] };
+const TABS = { agents: [ICONS.team, "Agents"], evolve: [ICONS.retro, "Evolve"], history: [ICONS.history, "Msgs"], waiting: [ICONS.question, "Wait"], resume: [ICONS.resume, "Resume"] }; // in this order on the bar, for 1 to 5 and Tab
 const SUBS = ["pending", "active", "retros"];
 const tabsFile = join(stateDir, "sidebar.json");
 let tabs; // read once; then only this sidebar changes its tab
