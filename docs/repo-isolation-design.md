@@ -998,3 +998,22 @@ CI run 50373528191 里 repo-fail.sh「解析」用例两个平台都失败，本
 验证：evolve.sh 跑一次；在它跑到 touch 的同时并行跑 repo.sh，确认 repo.sh 不再受影响（旧 evolve.sh 上先看能否让 repo.sh 失败）。repo.sh、repo-screens.sh、repo-cancel.sh 各跑一次。
 
 分工：tests/evolve.sh → 研发（只动复制 PROGRAM_DIR 那几行）；tests/repo-fixture.bash → 测试。
+
+## 21. repo 测试不再有「集成验证」连带卡片（#1539）
+
+§20 让 click 等画面稳定，但 CI 50432487632（main 623395c）macOS repo-screens.sh 第 275 行又停在「集成验证」的申请页（New team 集成验证 2/2），和第十六、十八轮同一类。原因是 offerIntegration() 在领导的第一个隔离团队打开时连带提出「集成验证」，这张卡片在 repo 测试里一直挂着没人处理。具体哪一下点击把它打开没能确定；repo 测试不测连带提出，所以不在测试里绕它，直接不让它出现。
+
+设计（与集成验证架构 %32 商定，见 team/集成验证 b6120c3 的 docs/integration-design.md §4.3）：
+- integration.mjs `offerIntegration()`：紧接 `if (!isolated || team === INTEGRATION_TEAM) return "";` 之后加一行，注释照抄：
+  `if (process.env.AGENT_MSG_NO_INTEGRATION_OFFER === "1") return ""; // tests only: see 4.3 in docs/integration-design.md`
+  只有值为 "1" 才生效；不写 integration.json，不改别处。不设时产品行为不变。
+- tests/repo-fixture.bash：在第 26 行的 export 里加 `AGENT_MSG_NO_INTEGRATION_OFFER=1`。它在 `t new-session` 之前，tmux 服务器启动时把这时的环境放进全局环境，侧边栏、成员和同步进程都继承。再在 new-session 之后 `t set-environment -g AGENT_MSG_NO_INTEGRATION_OFFER 1`，确定不受 tmux 版本影响。
+- team.sh、integration.sh 专门测连带提出，不设；restore.sh 开隔离团队但不点侧边栏，不设。
+- 文档：docs/agent-msg.md「集成验证」的“默认会被提出”一条加一句（架构已改）。
+
+验证（断言不放宽）：
+1. repo-root.sh 在第二个隔离团队（乙组）打开之后，断言侧边栏屏幕上和 queue.json 的申请（或 `msg list --all`，如果它列出申请）里都没有「集成验证」，并断言 `t show-environment -g AGENT_MSG_NO_INTEGRATION_OFFER` 是 1。
+2. integration.sh 原有的连带提出断言照旧要过（不设时行为没变）；team.sh 也跑一次。
+3. repo-screens.sh 连跑 3 次，repo.sh、repo-root.sh 各 2 次；syntax.sh；git diff --check main...HEAD。
+
+分工：测试成员这时已关、正在补回，按领导 #1539 改由研发做：integration.mjs、tests/repo-fixture.bash、tests/repo-root.sh 都归研发，测试也由研发跑。docs → 架构。

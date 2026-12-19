@@ -125,6 +125,13 @@ for team in 甲组 乙组; do
   check_cache "$team:开发" "$HOME/override/buildroot/dl" "$HOME/override/buildroot/ccache"
 done
 [[ ! -e "$HOME/changed/$group" ]] || fail "setting won over environment"
+# The repo tests do not test the companion proposal of the integration team: its card would only
+# get in the way of their clicks (§21 of docs/repo-isolation-design.md). Once both teams opened, it
+# would have been proposed.
+proposals="$(node -p 'JSON.stringify(require(process.env.AGENT_MSG_STATE_DIR + "/queue.json").proposals ?? [])')"
+[[ "$proposals" != *集成验证* ]] || fail "the integration team was proposed: $proposals"
+[[ "$(view)" != *集成验证* ]] || fail "the sidebar shows the integration team: $(view)"
+[[ "$(t show-environment -g AGENT_MSG_NO_INTEGRATION_OFFER 2>&1)" == AGENT_MSG_NO_INTEGRATION_OFFER=1 ]] || fail "tmux: $(t show-environment -g AGENT_MSG_NO_INTEGRATION_OFFER 2>&1)"
 node --input-type=module - "$PROGRAM_DIR/repo.mjs" "$list" "$old" "$HOME/override/$group" <<'JS'
 import assert from "node:assert/strict";
 import fs from "node:fs";

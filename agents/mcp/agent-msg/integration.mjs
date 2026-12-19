@@ -89,6 +89,7 @@ export async function findIntegrationTeam(leader, key) {
 // companion proposal. Returns a sentence for the leader, or "".
 export async function offerIntegration({ server, leader, from, dir, team, isolated }) {
   if (!isolated || team === INTEGRATION_TEAM) return "";
+  if (process.env.AGENT_MSG_NO_INTEGRATION_OFFER === "1") return ""; // tests only: see 4.3 in docs/integration-design.md
   const [lead, checker] = [expert(INTEGRATION_LEAD), expert(INTEGRATION_CHECKER)];
   if (!lead || !checker) return ""; // the user removed them on this machine
   const key = await leaderKey(server, leader);
