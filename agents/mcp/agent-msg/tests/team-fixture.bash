@@ -126,3 +126,47 @@ wait_sidebar() {
   done
   fail "missing $1: $(t capture-pane -pt "$button")"
 }
+
+# The number on the tab 🌱 is the only sign of what waits there (no row above the bar, leader
+# #1782). These read the tab bar of the sidebar in $button.
+evolve_row() { t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/tabs.mjs" bar; }
+wait_badge() { # <count>: "🌱3", or "🌱 Evolve 3" where there is room; within 15 seconds
+  local i row
+  for ((i = 0; i < 75; i++)); do
+    row="$(evolve_row)" && [[ "$(t capture-pane -pt "$button" | sed -n "${row}p")" =~ 🌱(\ Evolve)?\ ?$1([^0-9]|$) ]] && return 0
+    sleep 0.2
+  done
+  fail "no 🌱$1 on the tab bar: $(t capture-pane -pt "$button")"
+}
+# The foreground color in which the tab 🌱 is drawn, as "38;2;r;g;b".
+badge_color() {
+  local row
+  row="$(evolve_row)" || return 0
+  t capture-pane -ept "$button" | sed -n "${row}p" | sed 's/🌱.*//' | grep -oE '38;2;[0-9]+;[0-9]+;[0-9]+' | tail -n 1
+}
+badge_background() { # the background in which the tab 🌱 is drawn, as "48;2;r;g;b"
+  local row
+  row="$(evolve_row)" || return 0
+  t capture-pane -ept "$button" | sed -n "${row}p" | sed 's/🌱.*//' | grep -oE '48;2;[0-9]+;[0-9]+;[0-9]+' | tail -n 1
+}
+wait_badge_color() { # <38;2;r;g;b> <what>
+  local i
+  for ((i = 0; i < 50; i++)); do [[ "$(badge_color)" != "$1" ]] || return 0; sleep 0.2; done
+  fail "$2: 🌱 is in $(badge_color), not $1: $(t capture-pane -pt "$button")"
+}
+# 🌱 Pending from its top, by a click on the tab 🌱 and then on its sub-tab 🔔.
+open_pending() { # <count on the tab>
+  local place i
+  wait_badge "$1"
+  place="$(t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/tabs.mjs" place 🌱)" || fail "no tab 🌱"
+  t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+  for ((i = 0; i < 25; i++)); do
+    [[ "$(t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/tabs.mjs" sub)" != 🔔 ]] || break
+    place="$(t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/tabs.mjs" subplace 🔔)" &&
+      t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+    sleep 0.2
+  done
+  [[ "$(t capture-pane -pt "$button" | node "$PROGRAM_DIR/tests/tabs.mjs" sub)" == 🔔 ]] || fail "Pending did not open: $(t capture-pane -pt "$button")"
+  for ((i = 0; i < 40; i++)); do t send-keys -t "$button" -l $'\e[A'; done
+  sleep 0.5
+}

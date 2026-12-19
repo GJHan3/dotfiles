@@ -54,12 +54,13 @@ for mode in color NO_COLOR; do
     t resize-pane -t "$button" -x "$width"
     sleep 1
     [[ "$(t display-message -pt "$button" '#{pane_width}')" == "$width" ]] || fail "expected $width columns"
-    # The cards are in 🌱 Pending, which the row on the main page opens; the proposal is below
-    # the expired skill, a card at a time.
+    # The cards are in 🌱 Pending; the proposal is below the expired skill, a card at a time.
+    # An expired skill colors the number on the tab 🌱 red.
     t send-keys -t "$button" -l 1
-    wait_sidebar '🌱 2 pending'
-    place="$(node "$PROGRAM_DIR/tests/retro-test.mjs" "$id" "$lead" click '🌱 2 pending' <<<"$(t capture-pane -pt "$button")")"
-    t send-keys -t "$button" -l $'\e[<0;'"$place"M$'\e[<0;'"$place"m
+    wait_badge 2
+    [[ $mode == NO_COLOR ]] || wait_badge_color '38;2;255;117;127' "an expired skill at $width columns"
+    [[ "$(t capture-pane -pt "$button")" != *pending* ]] || fail "a row of what is pending above the bar: $(t capture-pane -pt "$button")"
+    open_pending 2
     wait_sidebar 'Skill exp' # cut at 26 columns
     # A card taller than the tab is shown by its rows: ↓ goes down one, until its buttons are on
     # the screen. What was seen of it on the way, screen after screen, has all of it.
