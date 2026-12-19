@@ -13,7 +13,7 @@ import { readSettings, settingsFile } from "./common.mjs";
 import { updateJson, writeAtomic } from "./state-io.mjs";
 import { freeSpace, loadJobs } from "./repo.mjs";
 import { buildMirrors, buildRecipe, mirrorsOpen, recipeFor, repoProposalRows, repoRows } from "./repo-view.mjs";
-import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveNotice, evolveTabs } from "./retro-view.mjs";
+import { clearConfirm, evolveCards, evolveCount, evolveLeftOver, evolveLink, evolveTabs } from "./retro-view.mjs";
 import { reviewingNow } from "./reviewing.mjs";
 import { memberModelCell, modelPayload, modelsSection } from "./sidebar-models.mjs";
 import { SQUEEZED_WIDTH } from "./size.mjs";
@@ -1159,13 +1159,12 @@ function remember(newest, pending) {
     saved = text;
   } catch {} // the next draw tries again
 }
-// Which sub-tab 🌱 opens with: Pending when the notice on the main page was clicked, or when
-// something waits that the user has not seen there; else the last one the user chose.
+// Which sub-tab 🌱 opens with: Pending when something waits that the user has not seen there;
+// else the last one the user chose.
 function enterEvolve(how) {
   const { pending, ids } = evolveCount();
   const fresh = ids.some((id) => !tabs.pendingSeen?.includes(id));
-  if (how === "notice") [evolveSub, offsets["evolve:pending"]] = ["pending", 0];
-  else if (how === "settings") evolveSub = "active";
+  if (how === "settings") evolveSub = "active";
   else if (fresh) evolveSub = "pending";
   else evolveSub = tabs.sub === "pending" && !pending ? "active" : tabs.sub ?? (pending ? "pending" : "active");
 }
@@ -1188,14 +1187,14 @@ function chooseSub(sub) {
 function tabBar(counts) {
   const number = (count, most) => (count > most ? `${most}+` : String(count));
   const parts = Object.entries(TABS).flatMap(([tab, [icon, name]], index) => {
-    const [count, failed = 0, messages] = counts[tab];
+    const [count, failed = 0, messages, alarm] = counts[tab]; // alarm: in red, such as a harmful rule
     // Read messages leave no number; with none at all, and on the other tabs, 0 is shown. 👥
     // Agents has no number (null).
     const counted = (most) => (count === null ? "" : count || messages === undefined || !messages ? number(count, most) : "");
     const failures = (most) => (failed ? `${ICONS.failed}${number(failed, most)}` : "");
     const long = [counted(99), failures(99)].filter(Boolean).map((text) => ` ${text}`).join("");
     const chosen = tab === tabs.tab;
-    const style = chosen ? "onButton" : count === null || count || failed || messages ? "offButton" : "dim";
+    const style = chosen ? "onButton" : alarm ? "bad" : count === null || count || failed || messages ? "offButton" : "dim";
     const text = (body, spaced = true) => (chosen ? (plain ? `[${body}]` : `▌${body}${spaced ? " " : ""}`) : spaced ? ` ${body} ` : body);
     const part = giving([style, text(`${icon} ${name}${long}`), () => chooseTab(tab)], chosen ? 8 : 7, text(`${icon}${counted(99)}${failures(99)}`));
     part.then = [
@@ -1349,12 +1348,9 @@ function build(height, width) {
     ];
     out.push(...frame(rows, "wait", "card", () => showTeam(id)));
   }
-  // What waits in 🌱 Evolve for the user, on one row; see retro-view.mjs.
-  // Not while 🌱 is the tab: it shows all of that already.
   const openSettings = () => ((configuring = true), (scrolled = 0));
   const warning = limited ? wrapText(`${ICONS.blocked} ${limited} hit msg limit`, width - 2, 3) : [];
   if (limited) out.push(...[...warning, "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
-  if (tabs?.tab !== "evolve") out.push(...evolveNotice(width, () => chooseTab("evolve", "notice")));
   // Above, what always shows; the agents, made here, go to the tab 👥 Agents below.
   const top = out.length;
   section("Agent", agents.length, [button("secondary", "Settings", { icon: ICONS.settings })]);
@@ -1394,7 +1390,7 @@ function build(height, width) {
   const reserve = tabs.tab === "evolve" ? 8 : 7;
   if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
   if (out.length) out.push({});
-  out.push(tabBar({ agents: [null], history: [unread, failed, entries.length], waiting: [questions.length + jobs.length], resume: [closed.length], evolve: [evolving.pending] }));
+  out.push(tabBar({ agents: [null], history: [unread, failed, entries.length], waiting: [questions.length + jobs.length], resume: [closed.length], evolve: [evolving.pending, 0, undefined, evolving.danger] }));
 
   // Each page is a list of cards, of one row or more; the wheel moves it by one card.
   let cards, title, count, tool = {}, empty;

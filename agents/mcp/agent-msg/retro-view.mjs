@@ -461,26 +461,6 @@ export function evolveCards(sub, width) {
   return { cards, shown };
 }
 
-// The row on the main page while something waits for the user; a click opens Pending.
-export function evolveNotice(width, open) {
-  const { pending, danger } = evolveCount();
-  if (!pending) return [];
-  const { urgent } = itemsNow();
-  const harmful = urgent.filter(({ status: now }) => now === "harmful").length;
-  const expired = urgent.length - harmful;
-  const style = danger ? "bad" : "wait";
-  const what = [harmful && `${harmful} harmful`, expired && `${expired} expired`].filter(Boolean).join(" · ");
-  const row = {
-    base: danger ? "dangerCard" : "alert",
-    act: open,
-    // Without colors, " !" stands for what is harmful once there is no room to say it.
-    parts: [[style, ` ${ICONS.retro} ${pending} pending`], ...(what ? [giving([style, ` · ${what}`], 8, plain ? " !" : undefined)] : []), ["text", " "]],
-    right: [button("primary", "Open")],
-    rightAct: open,
-  };
-  return [row]; // the next section puts an empty row below it
-}
-
 // The row of the settings that leads to Active.
 export function evolveLink(width, open) {
   const { active } = evolveCount();
