@@ -131,4 +131,26 @@ manual="$(t display-message -pt work:remembered '#{window_layout}')"
 [[ "$manual" != "$before" ]] || fail "resize-pane did not move a border"
 sleep 4
 [[ "$(t display-message -pt work:remembered '#{window_layout}')" == "$manual" ]] || fail "manual resize was lost"
+
+# A team window opened by an older version has no @agent_msg_team_window: the daemon marks every
+# window with members of a team (@team_name panes) within a few seconds, and touches nothing else,
+# so that the window-resized hook arranges it again.
+open_team marked 3
+t select-window -t work:marked
+wait_grid work:marked 3 201x51 attached
+members() { t list-panes -t work:marked -F '#{pane_id}'; }
+screens() { local pane; for pane in $(members); do t capture-pane -p -t "$pane"; echo "--- $pane"; done; }
+ids="$(members)"
+shown="$(screens)"
+t set-option -wu -t work:marked @agent_msg_team_window
+[[ -z "$(t show-options -wqv -t work:marked @agent_msg_team_window)" ]] || fail "could not take the mark away"
+for _ in $(seq 100); do [[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] && break; sleep 0.1; done
+[[ "$(t show-options -wqv -t work:marked @agent_msg_team_window)" == 1 ]] || fail "the team window was not marked again"
+[[ "$(members)" == "$ids" ]] || fail "the members changed while marking: $ids -> $(members)"
+[[ "$(screens)" == "$shown" ]] || fail "the screens of the members changed while marking:"$'\n'"$shown"$'\n---\n'"$(screens)"
+# A new size: the members are arranged again for it, as @agent_msg_arranged says.
+client resize-window -x 150 -y 40
+wait_grid work:marked 3 150x40 attached
+for _ in $(seq 100); do [[ "$(t display-message -pt work:marked '#{@agent_msg_arranged}')" == 150x40* ]] && break; sleep 0.1; done
+[[ "$(t display-message -pt work:marked '#{@agent_msg_arranged}')" == 150x40* ]] || fail "the marked window was not arranged at 150x40: $(t display-message -pt work:marked '#{@agent_msg_arranged}')"
 echo "agent-msg layout tests passed"
