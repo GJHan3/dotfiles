@@ -71,7 +71,7 @@ const typeLabel = (type) => (type in typeNames ? `${ICONS[type]} ${typeNames[typ
 // of access on the page of a proposal, 7 the words of secondary
 // buttons, of the levels and of the tabs that are not chosen, 8 what a card can do without and
 // the words of the chosen tab, 9 numbers above 9 in tabs, as "9+", 10 the spaces inside tabs,
-// 11 without colors the number of failed messages in a tab. A part with "short" is shown so
+// 11 without colors the number of failed messages in a tab, 12 the columns between tabs. A part with "short" is shown so
 // instead, without it it goes; "then" lists the [step, short] that follow, for a part that
 // shortens more than once. Names are cut last: a part marked with "name" is cut where it is,
 // so that what comes after it stays; others lose their end.
@@ -80,7 +80,7 @@ const named = (part) => Object.assign(part, { name: true });
 function compact(row, width) {
   let { parts = [], right = [] } = row;
   const over = () => widthOf(parts) + widthOf(right) - width;
-  for (let step = 1; step <= 11 && over() > 0; step++) {
+  for (let step = 1; step <= 12 && over() > 0; step++) {
     const shorter = (part) => Object.assign([part[0], part.short, ...part.slice(2)], part.then?.length ? { step: part.then[0][0], short: part.then[0][1], then: part.then.slice(1) } : {});
     const give = (list) => list.flatMap((part) => (part.step !== step ? [part] : part.short === undefined ? [] : [shorter(part)]));
     [parts, right] = [give(parts), give(right)];
@@ -1159,7 +1159,7 @@ function clearWaitingButton(count) {
 // sidebars. "seen" is the newest message id that the user had in front of them; "sub" the
 // sub-tab of 🌱 Evolve that the user last chose by hand, and "pendingSeen" the ids that waited
 // in its Pending page when the user last had it in front of them.
-const TABS = { history: [ICONS.history, "Msgs"], waiting: [ICONS.question, "Wait"], resume: [ICONS.resume, "Resume"], evolve: [ICONS.retro, "Evolve"] };
+const TABS = { agents: [ICONS.team, "Agents"], history: [ICONS.history, "Msgs"], waiting: [ICONS.question, "Wait"], resume: [ICONS.resume, "Resume"], evolve: [ICONS.retro, "Evolve"] };
 const SUBS = ["pending", "active", "retros"];
 const tabsFile = join(stateDir, "sidebar.json");
 let tabs; // read once; then only this sidebar changes its tab
@@ -1170,7 +1170,7 @@ const offsets = {}; // tab, or "evolve:" and its sub-tab -> its first card, for 
 function remember(newest, pending) {
   const before = parse(read("sidebar.json"), {});
   const seenBefore = Array.isArray(before.pendingSeen) ? before.pendingSeen : [];
-  tabs ??= { tab: before.tab in TABS ? before.tab : "history", seen: Number(before.seen ?? newest) || 0, sub: SUBS.includes(before.sub) ? before.sub : undefined, pendingSeen: seenBefore };
+  tabs ??= { tab: before.tab in TABS ? before.tab : "agents", seen: Number(before.seen ?? newest) || 0, sub: SUBS.includes(before.sub) ? before.sub : undefined, pendingSeen: seenBefore };
   tabs.seen = Math.max(tabs.seen, Number(before.seen) || 0, tabs.tab === "history" ? newest : 0);
   if (tabs.tab === "evolve" && evolveSub === "pending") tabs.pendingSeen = pending;
   else tabs.pendingSeen = [...new Set([...tabs.pendingSeen, ...seenBefore])].filter((id) => pending.includes(id));
@@ -1212,14 +1212,15 @@ function chooseSub(sub) {
 // the newest 20 failed, and no number when all are read.
 function tabBar(counts) {
   const number = (count, most) => (count > most ? `${most}+` : String(count));
-  const parts = Object.entries(TABS).flatMap(([tab, [icon, name]]) => {
+  const parts = Object.entries(TABS).flatMap(([tab, [icon, name]], index) => {
     const [count, failed = 0, messages] = counts[tab];
-    // Read messages leave no number; with none at all, and on the other tabs, 0 is shown.
-    const counted = (most) => (count || messages === undefined || !messages ? number(count, most) : "");
+    // Read messages leave no number; with none at all, and on the other tabs, 0 is shown. 👥
+    // Agents has no number (null).
+    const counted = (most) => (count === null ? "" : count || messages === undefined || !messages ? number(count, most) : "");
     const failures = (most) => (failed ? `${ICONS.failed}${number(failed, most)}` : "");
     const long = [counted(99), failures(99)].filter(Boolean).map((text) => ` ${text}`).join("");
     const chosen = tab === tabs.tab;
-    const style = chosen ? "onButton" : count || failed || messages ? "offButton" : "dim";
+    const style = chosen ? "onButton" : count === null || count || failed || messages ? "offButton" : "dim";
     const text = (body, spaced = true) => (chosen ? (plain ? `[${body}]` : `▌${body}${spaced ? " " : ""}`) : spaced ? ` ${body} ` : body);
     const part = giving([style, text(`${icon} ${name}${long}`), () => chooseTab(tab)], chosen ? 8 : 7, text(`${icon}${counted(99)}${failures(99)}`));
     part.then = [
@@ -1227,7 +1228,7 @@ function tabBar(counts) {
       [10, text(`${icon}${counted(9)}${failures(9)}`, false)],
       ...(plain && failed ? [[11, text(`${icon}${counted(9)}${ICONS.failed}`, false)]] : []),
     ];
-    return [["text", " "], part];
+    return [index ? giving(["text", " "], 12, "") : ["text", " "], part];
   });
   return { base: "bar", parts };
 }
@@ -1347,8 +1348,12 @@ function build(height, width) {
   }
   // What waits in 🌱 Evolve for the user, on one row; see retro-view.mjs.
   // Not while 🌱 is the tab: it shows all of that already.
-  if (tabs?.tab !== "evolve") out.push(...evolveNotice(width, () => chooseTab("evolve", "notice")));
   const openSettings = () => ((configuring = true), (scrolled = 0));
+  const warning = limited ? wrapText(`${ICONS.blocked} ${limited} hit msg limit`, width - 2, 3) : [];
+  if (limited) out.push(...[...warning, "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
+  if (tabs?.tab !== "evolve") out.push(...evolveNotice(width, () => chooseTab("evolve", "notice")));
+  // Above, what always shows; the agents, made here, go to the tab 👥 Agents below.
+  const top = out.length;
   section("Agent", agents.length, [button("secondary", "Settings", { icon: ICONS.settings })]);
   out[out.length - 1].rightAct = openSettings;
   if (!agents.length) out.push({ parts: [["dim", "  no agents"]] });
@@ -1370,9 +1375,12 @@ function build(height, width) {
     else tree(there, "   ", doorsTo(host));
   }
 
-  // The tabs below everything else, down to the bottom: one of the messages, the questions that
-  // wait for a reply with the queued messages, and the teams to resume. At least 6 rows stay for
-  // them; the tree above is cut where needed.
+  const agentRows = out.splice(top);
+  if (!Object.keys(agentRows[0] ?? { x: 1 }).length) agentRows.shift(); // the row that section() left above
+
+  // The tabs below what always shows, down to the bottom: the agents, the messages, the
+  // questions that wait for a reply with the queued messages, the teams to resume and 🌱 Evolve.
+  // At least 6 rows stay for them.
   const entries = [...history.values()].reverse();
   const newest = Math.max(0, ...entries.map(({ id }) => Number(id) || 0));
   const evolving = evolveCount();
@@ -1381,15 +1389,15 @@ function build(height, width) {
   const closed = closedTeams();
   const failed = entries.slice(0, 20).filter(({ status }) => status === "failed" || status === "expired").length;
   const unread = entries.filter(({ id }) => Number(id) > tabs.seen).length;
-  const warning = limited ? wrapText(`${ICONS.blocked} ${limited} hit msg limit`, width - 2, 3) : [];
-  const reserve = (tabs.tab === "evolve" ? 8 : 7) + (limited ? warning.length + 1 : 0);
+  const reserve = tabs.tab === "evolve" ? 8 : 7;
   if (out.length > height - reserve) out.length = Math.max(height - reserve, 0);
-  out.push({}, tabBar({ history: [unread, failed, entries.length], waiting: [questions.length + jobs.length], resume: [closed.length], evolve: [evolving.pending] }));
-  if (limited) out.push(...[...warning, "点这里处理"].map((text) => ({ parts: [["bad", `  ${text}`]], act: openSettings })));
+  if (out.length) out.push({});
+  out.push(tabBar({ agents: [null], history: [unread, failed, entries.length], waiting: [questions.length + jobs.length], resume: [closed.length], evolve: [evolving.pending] }));
 
   // Each page is a list of cards, of one row or more; the wheel moves it by one card.
   let cards, title, count, tool = {}, empty;
-  if (tabs.tab === "history") {
+  if (tabs.tab === "agents") cards = agentRows.map((row) => [row]); // it scrolls by rows; no title row
+  else if (tabs.tab === "history") {
     [title, count, empty] = ["Recent", entries.length, "no messages"];
     cards = entries.map((entry) => {
       const [, mark] = statusOf(entry);
@@ -1429,7 +1437,8 @@ function build(height, width) {
     cards = evolved.cards;
     tool = { evolve: [...evolveTabs(width, evolveSub, chooseSub), ...evolveLeftOver(evolved.shown, width)] };
   }
-  const room = Math.max(height - out.length - (tool.evolve?.length ?? 1), 1); // below the tool row
+  const titled = tabs.tab !== "agents";
+  const room = Math.max(height - out.length - (tool.evolve?.length ?? (titled ? 1 : 0)), 1); // below the tool row
   // The first card of the last page: from there on, all cards fit.
   let last = cards.length;
   for (let used = 0; last > 0 && used + cards[last - 1].length <= room; ) used += cards[--last].length;
@@ -1462,7 +1471,7 @@ function build(height, width) {
     }
   }
   if (tool.evolve) out.push(...tool.evolve);
-  else out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
+  else if (titled) out.push({ parts: [["dim", `  ${title}`], ["dim", count ? ` ${count}` : ""], ["text", " "]], ...tool });
   if (!cards.length) out.push({ parts: [["dim", `  ${empty}`]] });
   // A card that does not fit whole waits for the next page; below, how many there are. The
   // empty row at the end of a card is left out where it does not fit.
@@ -1628,12 +1637,12 @@ process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (data) => {
   if (data === "q" || data === "\x03") return run(script, ["sidebar"]); // closes this pane
-  // On the main page, 1 to 4 choose a tab, Tab the next one and Shift-Tab the one before; in
+  // On the main page, 1 to 5 choose a tab, Tab the next one and Shift-Tab the one before; in
   // 🌱 Evolve, left and right choose a sub-tab, up to the first and down to the last; up and down
   // scroll like the wheel. Shift-Tab and the arrows start like Esc, so they come first.
   const main = deciding === undefined && !choosing && opened === undefined && !configuring && !planning;
   const order = Object.keys(TABS);
-  const tab = /^[1-4]$/.test(data) ? order[data - 1] : data === "\t" || data === "\x1b[Z" ? order[(order.indexOf(tabs?.tab) + (data === "\t" ? 1 : order.length - 1)) % order.length] : undefined;
+  const tab = /^[1-5]$/.test(data) ? order[data - 1] : data === "\t" || data === "\x1b[Z" ? order[(order.indexOf(tabs?.tab) + (data === "\t" ? 1 : order.length - 1)) % order.length] : undefined;
   if (tab) return main && (chooseTab(tab), draw());
   // Keys that come together, such as a held arrow key, count one by one.
   const arrows = [...data.matchAll(/\x1b\[([ABCD])/g)];
