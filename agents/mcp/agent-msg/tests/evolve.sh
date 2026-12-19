@@ -5,6 +5,13 @@
 # and the layout at 26, 36 and 60 columns, with and without colors. See docs/evolve-tab-design.md.
 set -euo pipefail
 source "$(dirname "$0")/team-fixture.bash"
+# The restart test below touches markdown.mjs: in a copy, so that only this sidebar restarts and
+# not those of other suites or agents that use this checkout. The experts stay next to it, where
+# experts.mjs looks for them. The cleanup removes TEST_DIR with the copy.
+mkdir -p "$TEST_DIR/agents/mcp"
+cp -R "$PROGRAM_DIR/../../experts" "$TEST_DIR/agents/experts"
+cp -R "$PROGRAM_DIR" "$TEST_DIR/agents/mcp/agent-msg"
+PROGRAM_DIR="$TEST_DIR/agents/mcp/agent-msg"
 start_sidebar_team 进化
 team="$(t display-message -pt "$(member 架构)" '#{@team_id}')"
 ev() { node "$PROGRAM_DIR/tests/evolve-test.mjs" "$@"; }
