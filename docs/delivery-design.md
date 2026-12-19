@@ -809,3 +809,12 @@ annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false
 - 调用者判定：只用祖先进程回溯（新函数 `find_ancestor_pane`，在 agent-msg.sh，逻辑同 find_self 的回溯部分，不看 FROM）。若环境里另有 TMUX_PANE 且与回溯结果不同 → 拒绝。回溯找不到 → 拒绝（“找不到调用者的 pane”）。`--from` 照旧拒绝。
 - 不加 `mcp_servers.agent-msg.env_vars`：现有工具在默认 tmux 服务器上已经可用，改它会影响所有 Codex 成员的全部工具，不在本任务范围。私有 socket 下 MCP 选错服务器是已有问题，在 notes 记一句即可。
 - tests/commit.sh 直接调用 `agent-msg.sh commit`（在 fake pane 里运行，TMUX 已设）和 mcp.mjs 的 tools/call；回溯由“在 pane 里启动的进程”自然满足。
+
+## #1457 检查实现后的修改（架构审 7a2ad25）
+- 接受的出入：简报那句只在有独立 git 工作区（非 repo）的 Codex 成员里加；第 1、4、6 项多做的检查；作者总是 git 配置里的用户。
+- 必须改 1（安全）：worktree 顶层的 `.git` 是一个文件（`gitdir: …`），位于工作区里。若沙箱能写它，成员可把它指向自己造的 git 目录（其中 config 可设 core.fsmonitor、hooksPath 等），commit 工具在沙箱外运行 git 时就会执行成员的命令。所以 commit.mjs 不能信任工作区里的 `.git`：
+  - 从记录里的 root（`@team_worktree` 第 1 段）求 common dir：`realpath(<root>/.git)`，必须是目录；
+  - 在 `<common>/worktrees/*/gitdir` 里找内容（realpath 后）等于 `<top>/.git` 的那一个，得到 admin 目录；找不到就拒绝；
+  - 之后所有 git 调用都带 `--git-dir=<admin> --work-tree=<top>`（GIT_* 已清掉），不再依赖 cwd 的发现；第 1 项的 show-toplevel 核对改为这个；
+  - 另外检查 `<top>/.git` 的内容是否仍指向该 admin 目录，不一致就拒绝（“工作区的 .git 被改过”），并在 notes 记录沙箱里 `<top>/.git` 文件能不能写。
+- 必须改 2：git commit 失败时用 `git restore --staged -- <files>` 把刚才 add 的退回暂存区之前的状态（第 5 项已保证暂存区里只有这些文件），错误信息照常转出；不用 reset。
